@@ -133,7 +133,7 @@ def bake(folder: Path) -> None:
         out.write(struct.pack('<4sIf',b'ALP1',n,5000))
         out.write(h.tobytes())
         out.write(rgba.tobytes())
-    np.rint(np.stack([layers[k] for k in ('flow','talus','wall')]).clip(0,1)*255).astype('u1').tofile(folder/'Relief.bin')
+    np.rint(np.stack([layers[k] for k in ('flow','talus')]).clip(0,1)*255).astype('u1').tofile(folder/'Relief.bin')
     refine(folder/'Land.tri',h,rgba,5000.)
     # Spline refinement can push uphill vertices through the shoulder.
     with (folder/'Land.tri').open('rb') as src:

@@ -106,17 +106,17 @@ bool charted=all(abs(surface.P.xz)<2495);
     coverage.xy=float2(cliff,1-cliff)*(1-shore)*(1-scree)*(1-deposit);
     coverage.z=max(shore,scree)*(1-deposit);
     coverage.w=deposit;
-    // Bedding shared with Tools/massif.py: beds dip gently to the south-west and fold over a kilometre.
-    float bed=P.y+.105*P.x-.05*P.z+46*rtNoise(P.xz/760)+11*rtNoise(P.xz/170)+1.6*fine;
+    // Bedding dips and folds like Tools/massif.py, so it crosses the skyline at an angle instead of ringing the mountain.
+    float bed=P.y+.19*P.x-.11*P.z+150*rtNoise(P.xz/760)+34*rtNoise(P.xz/170)+1.6*fine;
     float pixel=max(fwidth(bed),.001);
     float thick=rtNoise(float2(bed/17,.37)), thin=rtNoise(float2(bed/3.7,P.x/310));
     float thinFade=1-smoothstep(.9,3.2,pixel);
-    // Some faces show clear bedding, others are massive.
-    float bedded=smoothstep(.28,.72,rtNoise(P.xz/210+warp*.3));
-    float layerTone=((thick-.5)*.46+(thin-.5)*.34*thinFade)*lerp(.25,1.15,bedded);
+    // Most faces are massive. Bedding shows on a few and fades with distance, or the range looks stacked.
+    float bedded=smoothstep(.52,.86,rtNoise(P.xz/210+float2(P.y/160,0)+warp*.3))*lerp(1,.45,mountain);
+    float layerTone=((thick-.5)*.30+(thin-.5)*.30*thinFade)*lerp(.12,1,bedded);
     float layerEdge=(rtNoise(float2((bed+.55)/3.7,P.x/310))-rtNoise(float2((bed-.55)/3.7,P.x/310)))*thinFade
                    +(rtNoise(float2((bed+2.6)/17,.37))-rtNoise(float2((bed-2.6)/17,.37)))*1.25;
-    layerEdge*=lerp(.3,1,bedded);
+    layerEdge*=lerp(.10,.8,bedded);
     float4 w=rtHeightWeights(coverage,float4(stone.height,grass.height,gravel.height,ice.height),lerp(.33,.75,farMix));
     float wetness=1-smoothstep(.1,2.1,P.y+(fine-.5)*.7);
     // The source photo is dry upland. Shift it toward lush alpine pasture.
@@ -140,7 +140,8 @@ bool charted=all(abs(surface.P.xz)<2495);
     LayerSample ledge=(LayerSample)0;
     [branch] if(cliff>0) ledge=projectLayerGrad(material.userdata.x,q/19.5,N,dqdx/19.5,dqdy/19.5);
     float cavity=saturate((.53-ledge.height)*1.65+(.47-stone.height)*.65);
-    stone.albedo=lerp(stone.albedo,ledge.albedo,.24+.13*farMix)*(1-.32*cavity);
+    float ledgeTone=dot(ledge.albedo,float3(.30,.52,.18));
+    stone.albedo=lerp(stone.albedo,lerp(ledge.albedo,ledgeTone*float3(.98,1.04,1.10),.8),.24+.13*farMix)*(1-.32*cavity);
     // The rock skin already carries metre-sized facets, so the maps only add grain.
     stone.bump=stone.bump*lerp(.82,.40,farMix)+ledge.bump*(.52+.10*farMix);
     stone.rough=clamp(.74+.24*stone.rough+.045*cavity,.78,1);
@@ -174,6 +175,8 @@ bool charted=all(abs(surface.P.xz)<2495);
     float pebble=dot(gravel.albedo,float3(.30,.52,.18));
     gravel.albedo=lerp(gravel.albedo,pebble*lerp(float3(1.32,1.27,1.16),float3(1.62,1.65,1.68),scree),.85);
     float3 ground=stone.albedo*w.x+meadow*w.y+gravel.albedo*w.z*(.96-.45*wetness)+(ice.albedo*.78+.20)*w.w;
+    // Distant stands hide the scree and ledges between their trunks.
+    ground=lerp(ground,float3(.034,.047,.026),smoothstep(.10,.62,chart.b)*.80*farMix*(1-w.w)*(1-smoothstep(.36,.52,1-N.y)));
     float3 bump=stone.bump*w.x+grass.bump*w.y+gravel.bump*w.z+ice.bump*w.w;
     bump *= 1 + .10*w.x + .10*w.z;
     float3 relief=float3(warp.x,mineral-.5,warp.y);

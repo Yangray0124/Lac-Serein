@@ -52,7 +52,7 @@ def bake(folder: Path, table: Path) -> None:
     # Cavities a few cells wide are lost at half resolution. Add them back.
     hollow = np.clip((gaussian_filter(h, 2.2)-h)/9, 0, 1)
     sky = np.clip(sky*(1-.45*hollow), 0, 1)
-    flow, talus, _ = np.fromfile(folder/'Relief.bin', 'u1').reshape(3, n, n)
+    flow, talus = np.fromfile(folder/'Relief.bin', 'u1').reshape(2, n, n)
     trees = np.concatenate([np.fromfile(folder/(k+'.bin'), '<f4').reshape(-1, 3) for k in ('Forest', 'Fir')])
     cell = np.rint(np.stack([2500-trees[:, 2], trees[:, 0]+2500])*(n-1)/SPAN).astype(int).clip(0, n-1)
     canopy = np.bincount(cell[0]*n+cell[1], minlength=n*n).reshape(n, n).astype('f4')

@@ -101,7 +101,7 @@ def build(folder: Path) -> None:
     rng = np.random.default_rng(6107)
     folds = map_coordinates(rng.uniform(-1, 1, (24, 24)), (pos[:, [2, 0]].T+2500)/5000*20+1, order=3)
     beds = pos.copy()
-    beds[:, 1] += .105*pos[:, 0]-.05*pos[:, 2]+38*folds.astype('f4')
+    beds[:, 1] += .19*pos[:, 0]-.11*pos[:, 2]+75*folds.astype('f4')
     big, joint = blocks(beds, np.array([11.5, 6.2, 11.5], 'f4'), 11)
     small, crack = blocks(beds+big[:, None]*3, np.array([3.4, 1.5, 3.4], 'f4'), 29)
     push = .72+1.75*big+.62*small-.55*(1-joint)-.24*(1-crack)
@@ -112,7 +112,7 @@ def build(folder: Path) -> None:
     faces = faces[(grown[faces] > .02).any(1)]
     used, faces = np.unique(faces, return_inverse=True)
     faces = faces.reshape(-1, 3)
-    pos, extra = pos[used], extra[used]
+    pos, extra, grown = pos[used], extra[used], grown[used]
     clear = line.query(pos[:, ::2], workers=4)[0].min()
     print('Cliff skin', len(pos), len(faces), 'closest to centreline %.2f m' % clear)
     if clear < 11 or not np.isfinite(pos).all():
@@ -120,7 +120,10 @@ def build(folder: Path) -> None:
     with (folder/'Cliffs.bin').open('wb') as out:
         out.write(struct.pack('<II', len(pos), faces.size))
         pos.tofile(out)
-        normals(pos, faces).tofile(out)
+        # Shade like the ground where the rock sinks into it, so no outline shows on grass.
+        soft = ease((grown-.10)/.62)[:, None]
+        shade = normals(pos, faces)*soft+extra[:, 4:7]*(1-soft)
+        (shade/np.linalg.norm(shade, axis=1)[:, None]).astype('<f4').tofile(out)
         np.rint(extra[:, :4]).clip(0, 255).astype('u1').tofile(out)
         faces.astype('<u4').tofile(out)
 

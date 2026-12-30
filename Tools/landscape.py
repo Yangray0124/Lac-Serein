@@ -78,7 +78,7 @@ def landscape(folder: Path) -> None:
         return map_coordinates(grove_rng.uniform(-1,1,(cells+4,cells+4)),
             [1+(x+2500)*cells/5000,1+(z+2500)*cells/5000],order=1)
     grove=.57*patch(360)+.28*patch(117)+.15*patch(41)
-    stand=(d>53)&(y>18)&(y<465+grove*141)&(near>16)
+    stand=(d>53)&(y>18)&(y<560+grove*150)&(near>16)
     # Nearly closed forest on the lower benches, thinning toward the tree line.
     density=np.clip((grove+.40+.22*np.clip((330-y)/240,-1,1))*2.4,0,.96)
     # Take a root on the actual triangle. Area weighting removes subdivision bias.
@@ -91,7 +91,7 @@ def landscape(folder: Path) -> None:
         c=pos[ids[:,2]]-a
         normal=np.cross(c,b)
         area=normal[:,1]*.5
-        allowed=normal[:,1]>.712*np.linalg.norm(normal,axis=1)
+        allowed=normal[:,1]>.675*np.linalg.norm(normal,axis=1)
         rate=area*density[ids[:,0]]*allowed/30
         chosen=grove_rng.random(len(a))<rate
         u,v=grove_rng.random((2,chosen.sum(),1))

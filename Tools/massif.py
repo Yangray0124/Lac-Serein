@@ -1,7 +1,8 @@
-"""Limestone relief: stepped strata, erosion gullies and scree over a smooth massif. Metres."""
+"""Alpine relief: crests with ribs and gullies down the fall line, erosion, broken beds and scree. Metres."""
 import numpy as np
 from numpy.typing import NDArray
 from scipy.ndimage import gaussian_filter, map_coordinates, maximum_filter
+from scipy.spatial import cKDTree
 
 Field = NDArray[np.float64]
 SPAN = 5000.0
@@ -18,24 +19,18 @@ def ground(h: Field, step: float) -> Field:
     return np.hypot(gx, gy)
 
 
-def beds(s: Field, rng: np.random.Generator) -> tuple[Field, Field]:
-    """Squeeze every bed into a gentle ledge followed by a wall. Also return the wall mask."""
-    edges = [-300.0]
-    while edges[-1] < 1500:
-        edges.append(edges[-1]+float(rng.choice([46, 74, 118, 165, 232], p=[.14, .24, .28, .22, .12])*rng.uniform(.84, 1.18)))
+def beds(s: Field, rng: np.random.Generator) -> Field:
+    """Squeeze every bed into a gentler ledge followed by a steeper step."""
+    edges = [-400.0]
+    while edges[-1] < 1700:
+        edges.append(edges[-1]+float(rng.uniform(70, 260)))
     xs: list[float] = []
     ys: list[float] = []
-    wall: list[float] = []
     for low, high in zip(edges[:-1], edges[1:]):
-        tread, rise = float(rng.uniform(.54, .74)), float(rng.uniform(.12, .23))
+        tread, rise = float(rng.uniform(.38, .62)), float(rng.uniform(.14, .30))
         xs += [low, low+tread*(high-low)]
         ys += [low, low+rise*(high-low)]
-        wall += [tread]
-    mapped = np.interp(s, xs, ys)
-    k = np.clip(np.searchsorted(edges, s, side='right')-1, 0, len(wall)-1)
-    low, high = np.take(edges, k), np.take(edges, k+1)
-    f = (s-low)/(high-low)-np.take(wall, k)
-    return mapped, ease(f/.05+.5)*ease((1-np.take(wall, k)-f)/.04)
+    return np.interp(s, xs, ys)
 
 
 def erode(h: Field, weight: Field, step: float, rng: np.random.Generator,
@@ -60,7 +55,11 @@ def erode(h: Field, weight: Field, step: float, rng: np.random.Generator,
         water = np.ones(drops)
         load = np.zeros(drops)
         flat = h.ravel()
-        change = np.zeros(n*n)
+        cells: list[NDArray[np.int64]] = []
+        parts: list[Field] = []
+        paths: list[NDArray[np.int64]] = []
+        waters: list[Field] = []
+        rests: list[Field] = []
         for age in range(life):
             ix, iy = px.astype(np.int64), py.astype(np.int64)
             fx, fy = px-ix, py-iy
@@ -86,18 +85,24 @@ def erode(h: Field, weight: Field, step: float, rng: np.random.Generator,
             drop *= guard[at]
             load -= drop
             for cell, share in ((at, (1-fx)*(1-fy)), (at+1, fx*(1-fy)), (at+n, (1-fx)*fy), (at+n+1, fx*fy)):
-                part = np.bincount(cell, drop*share, n*n)
-                change += part
-            visits += np.bincount(at, water, n*n)
-            settled += np.bincount(at, np.maximum(drop, 0), n*n)
+                cells.append(cell)
+                parts.append(drop*share)
+            paths.append(at)
+            waters.append(water.copy())
+            rests.append(np.maximum(drop, 0))
             speed = np.sqrt(np.maximum(speed*speed+fall*.35, .05))
             speed = np.minimum(speed, 5)
             water *= .972
             px, py = qx, qy
             if age % 6 == 5 or age == life-1:
                 # Spread each group of steps so single cells cannot spike.
+                change = np.bincount(np.concatenate(cells), np.concatenate(parts), n*n)
                 h += np.clip(gaussian_filter(change.reshape(n, n), .75), -1.6, 1.6)
-                change[:] = 0
+                path = np.concatenate(paths)
+                visits += np.bincount(path, np.concatenate(waters), n*n)
+                settled += np.bincount(path, np.concatenate(rests), n*n)
+                for group in (cells, parts, paths, waters, rests):
+                    group.clear()
                 flat = h.ravel()
     return h, visits.reshape(n, n), settled.reshape(n, n)
 
@@ -116,14 +121,53 @@ def scree(h: Field, weight: Field, step: float) -> tuple[Field, Field]:
 
 PEAKS = [(-1890, 1220, 840), (-1040, 1970, 930), (92, 2100, 1000), (1030, 1810, 1000), (2150, 750, 880),
          (2120, -860, 740), (1390, -2120, 700), (-2110, -570, 770), (-1180, -1920, 630)]
-# Neighbours joined by a crest. The west and east gaps stay open for the railway and the lift.
-CRESTS = [(0, 1, .30, 640), (1, 2, .36, 660), (2, 3, .27, 620), (3, 4, .38, 640), (5, 6, .33, 600), (7, 8, .36, 600)]
+# Neighbours joined by a crest that sags between them. The gaps stay open for the railway and the lift.
+CRESTS = [(0, 1, .30), (1, 2, .36), (2, 3, .27), (3, 4, .38), (5, 6, .33), (7, 8, .36)]
 
 
 def segment(x: Field, z: Field, a: tuple[float, ...], b: tuple[float, ...]) -> tuple[Field, Field]:
     dx, dz = b[0]-a[0], b[1]-a[1]
     t = np.clip(((x-a[0])*dx+(z-a[1])*dz)/(dx*dx+dz*dz), 0, 1)
     return np.hypot(x-a[0]-t*dx, z-a[1]-t*dz), t
+
+
+def walls(x: Field, z: Field, bend: Field, rng: np.random.Generator) -> Field:
+    """Serrated crests. Ribs and gullies start there and run down the fall line, as rock faces drain."""
+    out = np.zeros_like(x)
+    tables = [rng.uniform(-1, 1, (9, 400)) for _ in range(6)]
+    start = 4000.0
+    for i, j, dip in CRESTS:
+        a, b = PEAKS[i], PEAKS[j]
+        size = float(np.hypot(b[0]-a[0], b[1]-a[1]))
+        dx, dz = (b[0]-a[0])/size, (b[1]-a[1])/size
+        along = (x-a[0])*dx+(z-a[1])*dz
+        across = np.abs((x-a[0])*dz-(z-a[1])*dx)
+        t = np.clip(along/size, 0, 1)
+        over = along-t*size
+        d = np.hypot(across, over)
+        # Position along the crest, continued around both end peaks.
+        s = start+t*size+np.arctan2(over, across+1e-6)*230+bend*ease(d/160)
+        start += size+900
+
+        def strip(k: int, where: Field, down: Field, period: float, stretch: float) -> Field:
+            return map_coordinates(tables[k], [1+np.clip(down/(period*stretch), 0, 6.9), (where/period+37*k) % 396+1.5], order=3)
+
+        line = (a[2]*(1-t)+b[2]*t)*(1-dip*np.sin(np.pi*t)**.7)-14
+        line += (62*strip(5, s, d*.2, 300, 9)+30*strip(5, s+9000, d*.2, 118, 9))*np.sin(np.pi*t)**.35
+        grow = ease(d/210)*(1-.55*ease((d-330)/330))
+        foot = 150+210*ease(.5+.9*strip(3, s, d, 310, 9))
+        steep = 1.34+.30*strip(4, s, d, 260, 9)
+        drop = steep*d-(steep-.62)*70*np.logaddexp(0, (d-foot)/70)
+        ribs = ((10+74*grow)*(1-2.3*np.abs(strip(0, s, d, 205, 5)))
+                + (9+25*grow)*(1-2.3*np.abs(strip(1, s, d, 88, 6)))
+                + (5+7*grow)*(1-2.3*np.abs(strip(2, s, d, 37, 8))))
+        out = np.maximum(out, line-drop+ribs)
+    return out
+
+
+def under(a: Field, b: Field, soft: float) -> Field:
+    """Smooth minimum."""
+    return -soft*np.logaddexp(-a/soft, -b/soft)
 
 
 def carve(h: Field, inland: Field, seed: int = 4471) -> tuple[Field, dict[str, Field]]:
@@ -141,39 +185,45 @@ def carve(h: Field, inland: Field, seed: int = 4471) -> tuple[Field, dict[str, F
     keep = np.minimum(segment(x, z, (-2009, -205), (-1915, -477))[0], segment(x, z, (1500, -300), (2200, -300))[0])
     # Lake shore, villages, engineered crossings and most of the road keep their surveyed ground.
     weight = ease((h-62-18*noise(260))/75)*ease((keep-55)/110)
-    # Join the lone cones into long walls with saddles and spurs.
-    wx, wz = x+120*noise(520)+42*noise(170), z+120*noise(480)+42*noise(150)
-    crest = np.zeros_like(h)
-    for i, j, dip, width in CRESTS:
-        d, t = segment(wx, wz, PEAKS[i], PEAKS[j])
-        line = (PEAKS[i][2]*(1-t)+PEAKS[j][2]*t)*(1-dip*np.sin(np.pi*t)**.7)
-        crest = np.maximum(crest, line*np.clip(1-d/width, 0, 1)**1.12)
-    spur = np.abs(noise(330)+.3*noise(140))
-    crest = (crest+95*(.42-spur)+34*(.42-np.abs(noise(96))))*ease(inland*1.15)*ease((keep-90)/240)
-    h = h+ease((crest-h)/60)*np.maximum(crest-h, 0)
+    wx, wz = x+125*noise(520)+38*noise(170)+9*noise(60), z+130*noise(480)+38*noise(150)+9*noise(60)
+    rock = walls(wx, wz, 78*noise(260)+34*noise(115)+14*noise(52), rng)
+    # Forested aprons steepen inland like a glacial trough. In places the wall comes right down.
+    u = np.interp(inland, ease(np.linspace(0, 1, 2001)), np.linspace(0, 1, 2001))
+    spur = .45-np.abs(noise(270)+.25*noise(110))
+    bold = ease(noise(640)*1.6-.95)
+    apron = 52+206*u+470*u**3.4+u*(150*spur+40*(.4-np.abs(noise(92))))+bold*ease(u/.45)*420
+    apron = np.where(inland >= .999, 1e4, apron)
+    gap = 58+np.maximum(keep-75, 0)*1.05+u*60*spur
+    rock = np.maximum(under(under(rock, apron, 28), gap, 20), 0)*ease(inland*9)
+    behind = np.minimum(np.minimum(gaussian_filter(h, 6)*.70, h), np.minimum(.6*apron, gap))
+    h = h+ease(inland/.35)*(np.maximum(rock, behind)-h)
     weight = np.maximum(weight, ease((h-90)/80)*ease((keep-55)/110)*ease((inland-.05)/.2))
-    top = 1-ease((h-925)/70)
-    # Large ravines first, on a coarse grid, so the beds step across them.
-    coarse = gaussian_filter(h, 1.2)[::2, ::2]
-    worn, _, _ = erode(coarse, (weight*top)[::2, ::2], step*2, rng, batches=9, drops=15000, life=60)
-    grid = np.mgrid[0:n, 0:n]/2.0
-    h = h+1.5*map_coordinates(gaussian_filter(worn-coarse, .7), grid, order=1, mode='nearest')
-    # Tilted, gently folded beds. Short noise breaks the rims into pillars and clefts.
-    slant = .105*x-.05*z+52*noise(980)+14*noise(300)
-    rim = 16*noise(74)+10*noise(33)+5*noise(17)
-    mapped, wall = beds(h+slant+rim, rng)
-    strength = ease(.66+.95*noise(620)+.35*noise(210))
-    pull = weight*top*(.16+.84*strength)
-    h = h+pull*(mapped-(h+slant+rim))
-    h, visits, settled = erode(h, weight*(.3+.7*top)*.55, step, rng, batches=9, drops=30000, life=34)
+    top = 1-ease((h-960)/60)
+    # Large ravines first, on a coarse grid.
+    coarse = gaussian_filter(h, .8)[::2, ::2]
+    worn, _, _ = erode(coarse, (weight*top)[::2, ::2], step*2, rng, batches=12, drops=16000, life=70)
+    h = h+1.25*map_coordinates(gaussian_filter(worn-coarse, .55), np.mgrid[0:n, 0:n]/2.0, order=1, mode='nearest')
+    # Broken rock on steep ground.
+    crack = 1.2*(13*(.4-np.abs(noise(64)))+8*(.4-np.abs(noise(31)))+4*(.4-np.abs(noise(16))))
+    h = h+weight*top*crack*ease((ground(gaussian_filter(h, 1.5), step)-.55)/.5)
+    # Beds are tilted, offset by faults and exposed only here and there. Continuous ones read as a layer cake.
+    sites = rng.uniform(-2600, 2600, (170, 2))
+    far, who = cKDTree(sites).query(np.column_stack((wx.ravel(), wz.ravel())), k=2, workers=4)
+    throw = rng.uniform(-70, 70, len(sites))
+    mix = .5+.5*ease((far[:, 1]-far[:, 0])/60)
+    fault = (throw[who[:, 0]]*mix+throw[who[:, 1]]*(1-mix)).reshape(n, n)
+    s = h+.19*x-.11*z+95*noise(900)+22*noise(300)+fault+18*noise(74)+11*noise(33)+6*noise(17)
+    h = h+weight*top*.45*ease(.30+1.15*noise(430)+.5*noise(160))*(beds(s, rng)-s)
+    h, visits, settled = erode(h, weight*(.3+.7*top)*.6, step, rng, batches=9, drops=30000, life=36)
+    # Trim needles that stand far above their surroundings.
+    h -= .8*np.maximum(h-gaussian_filter(h, 5)-34, 0)*weight
     h, talus = scree(h, weight, step)
     h = np.maximum(h, np.minimum(base, 60))
     crown = np.unravel_index(int(base.argmax()), base.shape)
     d = np.hypot(x-x[crown], z-z[crown])
-    # A broad summit pyramid with broken edges, not a lone spike.
-    summit = 1000-d*.92-ease(d/25)*(4+13*np.abs(noise(37))+9*np.abs(noise(19)))
-    h = np.where(d < 330, np.maximum(np.minimum(h, 985), summit), np.minimum(h, 985))
+    summit = 1000-d*1.12-ease(d/25)*(4+13*np.abs(noise(37))+9*np.abs(noise(19)))
+    h = np.minimum(h, 985)
+    h += (1-ease((d-45)/150))*(summit-h)
     h[crown] = 1000
     flow = ease(np.log1p(gaussian_filter(visits, .6))/np.log1p(np.percentile(visits, 99.6)))
-    return h, {'flow': flow, 'talus': np.maximum(talus, ease(gaussian_filter(settled, 1.1)/2.4-.25)*weight),
-               'wall': wall*pull}
+    return h, {'flow': flow, 'talus': np.maximum(talus, ease(gaussian_filter(settled, 1.1)/2.4-.25)*weight)}

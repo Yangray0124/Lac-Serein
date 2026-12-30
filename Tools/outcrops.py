@@ -53,7 +53,7 @@ def generate(folder: Path) -> None:
     clear=avoid.query(a[:,::2])[0]
     y=a[:,1]
     # Scree mask from Tools/massif.py. Blocks belong where the walls shed them.
-    grid=np.fromfile(folder/"Relief.bin","u1").reshape(3,1024,1024)[1]
+    grid=np.fromfile(folder/"Relief.bin","u1").reshape(2,1024,1024)[1]
     cell=np.rint(np.stack([2500-a[:,2],a[:,0]+2500])*1023/5000).astype(int).clip(0,1023)
     scree=grid[cell[0],cell[1]]>105
     used: set[tuple[int,int,int]]=set()

@@ -338,6 +338,22 @@ struct Viewer final : runtime::View
             }
             return;
         }
+        // Regenerated terrain moves the buildings. Look at the densest group from the lake side.
+        auto overlook=[&](const char *file,float away,float up) {
+            struct Site {float x,z,y,c,s;};
+            std::ifstream in(file,std::ios::binary);
+            std::vector<Site> sites;
+            for(Site p;in.read((char*)&p,sizeof p);) sites.push_back(p);
+            if(sites.empty()) return;
+            auto crowd=[&](const Site &p) {
+                return std::count_if(sites.begin(),sites.end(),[&](const Site &q){return hypotf(p.x-q.x,p.z-q.z)<75;});
+            };
+            auto p=*std::max_element(sites.begin(),sites.end(),[&](const Site &a,const Site &b){return crowd(a)<crowd(b);});
+            float d=hypotf(p.x,p.z);
+            fly.pos={p.x*(1-away/d),p.y+up,p.z*(1-away/d)};
+            fly.yaw=atan2f(p.x,p.z);
+            fly.pitch=-atan2f(up-3,away);
+        };
         if(look) {
             // Full HD captures of the same places for before and after comparisons.
             static constexpr const char *names[]={"lake","drive","cut","field","wide","station","bridge","village"};
@@ -365,7 +381,7 @@ struct Viewer final : runtime::View
             case 4: home(); break;
             case 5: along(2150,.36f,.05f); break;
             case 6: along(60,-.2f,0); break;
-            case 7: fly.pos={220,63,1137}; fly.yaw=.73f; fly.pitch=-.1f; break;
+            case 7: overlook("Serein/Village.bin",92,27); break;
             }
             if(readyFrames>settle && frame%hold==0 && mood!=moods.current) moods.apply(*scene,*this,mood);
             if(readyFrames>settle && frame%hold==hold-1)
@@ -395,7 +411,7 @@ struct Viewer final : runtime::View
                     fly.pos={p.x+15,4,p.z-26}; fly.yaw=-.41f; fly.pitch=-.11f;
                 }
                 if(v.distance==-4) {fly.pos=route.sample(1790); fly.yaw+=1.f; fly.pitch=-.23f;}
-                if(v.distance==-5) {fly.pos={-962,52,-741}; fly.yaw=-2.39f; fly.pitch=-.23f;}
+                if(v.distance==-5) overlook("Serein/Houses.bin",48,15);
                 if(v.distance==0) {fly.pos={-523,5,-961}; fly.yaw=2.39f; fly.pitch=-.12f;}
             }
             if(readyFrames%72==0 && index<std::size(views)) {
@@ -432,11 +448,11 @@ struct Viewer final : runtime::View
             log<<"view "<<readyFrames<<" FPS "<<fps<<std::endl;
             switch(readyFrames) {
             case 90: runtime::capture("lake.jpg"); home(); break;
-            case 180: runtime::capture("wide.jpg"); fly.pos={220,63,1137}; fly.yaw=.73f; fly.pitch=-.19f; break;
+            case 180: runtime::capture("wide.jpg"); overlook("Serein/Village.bin",92,27); break;
             case 270: runtime::capture("village.jpg"); fly.pos=route.sample(1300); break;
             case 360: runtime::capture("grove.jpg"); route.travel=4200; route.touring=true; break;
             case 450: runtime::capture("drive.jpg"); route.touring=false;
-                fly.pos={-993,41,-774}; fly.yaw=.73f; fly.pitch=-.05f; break;
+                overlook("Serein/Houses.bin",34,7); break;
             case 540: runtime::capture("chalet.jpg");
                 fly.pos={200,330,1405}; fly.yaw=.36f; fly.pitch=.09f; break;
             case 630: runtime::capture("cliff.jpg");
