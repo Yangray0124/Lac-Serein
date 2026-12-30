@@ -1,6 +1,8 @@
 #pragma once
 #include "WickedEngine.h"
 #include "Circuit.h"
+#include "Meadow.h"
+#include "Shrubs.h"
 #include <fstream>
 #include <map>
 #include <random>
@@ -22,18 +24,11 @@ struct Vegetation {
         std::vector<Slot> slots;
         ID material{};
     } branches;
-    ID blades[32]{};
-    std::map<Cell,std::vector<Point>> cache;
-    std::vector<ID> grassPool;
-
-    Point lastEye{0,-10000,0};
+    Meadow meadow;
+    Shrubs shrubs;
     struct Grove { std::vector<Point> points; ID object{}, coarse{}, mass{}; };
     std::map<Cell,Grove> forest;
     std::vector<ID> objects;
-    std::ifstream grass;
-    std::vector<uint32_t> offsets;
-    std::vector<float> tops;
-    std::streamoff dataStart{};
     std::mt19937 rng;
     float random() { return float(rng() >> 8) / 16777216.f; }
     static Cell cellOf(Point p,float span) {
@@ -46,32 +41,6 @@ struct Vegetation {
         m.vertex_colors.push_back(wi::Color::fromFloat3({color.x*shade,color.y*shade,color.z*shade}).rgba);
         m.vertex_windweights.push_back(uint8_t(255*wind));
         return k;
-    }
-    void tuft(Mesh &m,Point p) {
-        float h=.14f+.34f*random(), phase=6.283f*random();
-        float dry=std::clamp(.36f+.22f*sinf(p.x*.15f+p.z*.24f)+.35f*random(),0.f,1.f);
-        Point leaf{.69f+.31f*dry,.96f-.18f*dry,.83f-.43f*dry};
-        for(int i=0;i<12;i++) {
-            float a=phase+i*2.4f, x=cosf(a), z=sinf(a);
-            float length=h*(.65f+.65f*random()), bend=length*(.12f+.64f*random());
-            float r=.105f*random(), width=.025f+.022f*random();
-            Point normal{.48f*x,.877f,.48f*z};
-            float band=float(i%4);
-            auto blade=[&](float t,float side,float shade) {
-                float b=r+bend*t*t, w=side*width;
-                m.vertex_uvset_0.push_back({(band+.5f+.49f*side)*.25f,.988f-.976f*t});
-                m.vertex_tangents.push_back({-z,0,x,1});
-                return vertex(m,{p.x+b*x-w*z,p.y-.055f+length*t,p.z+b*z+w*x},
-                              normal,leaf,shade,t*t*length*.27f);
-            };
-            auto k=blade(0,-1,.36f);
-            blade(0,1,.36f);
-            blade(.56f,-1,.88f);
-            blade(.56f,1,.88f);
-            blade(1,-1,1.12f);
-            blade(1,1,1.12f);
-            m.indices.insert(m.indices.end(),{k,k+1,k+2,k+2,k+1,k+3,k+2,k+3,k+4,k+4,k+3,k+5});
-        }
     }
     static unsigned variant(Point p) {
         return (uint32_t((p.x+2600)*1031)^uint32_t((p.z+2600)*7919)) % 32;
@@ -215,23 +184,23 @@ struct Vegetation {
             throw std::runtime_error("Invalid foliage UV count");
         m.CreateRenderData();
     }
-    ID object(Scene &s,ID id,bool tree) {
-        ID e=s.Entity_CreateObject(tree?"Fir grove":"Grass patch");
+    ID object(Scene &s,ID id) {
+        ID e=s.Entity_CreateObject("Fir grove");
         auto &obj=*s.objects.GetComponent(e);
         obj.meshID=id;
-        obj.draw_distance=tree?1650.f:54.f;
-        // Lake reflections use the light distant cards. Modelled trees and tufts stay out of them,
+        obj.draw_distance=1650;
+        // Lake reflections use the light distant cards. Modelled trees stay out of them,
         // and out of the farthest shadow cascade, which starts behind the last modelled tree.
         obj.cascadeMask=1;
-        if(tree) objects.push_back(e);
+        objects.push_back(e);
         return e;
     }
     std::vector<std::pair<Point,float>> sites;
+    std::vector<Meadow::Plot> plots;
     bool occupied(Point p) const {
         for(auto &[c,r]:sites) if(abs(p.x-c.x)<r && abs(p.z-c.z)<r) return true;
         return false;
     }
-    std::vector<ID> meadowTiles;
     void biome(Scene &s,const char *name,int layer,float span,float range,ID mat) {
         std::ifstream in(std::string("Serein/")+name+".bin",std::ios::binary|std::ios::ate);
         in.exceptions(std::ios::failbit|std::ios::badbit);
@@ -251,12 +220,10 @@ struct Vegetation {
             auto &m=*s.meshes.GetComponent(mesh);
             for(auto p:points) {
                 float patch=.5f+.25f*sinf(p.x*.18f)+.25f*cosf(p.z*.23f);
-                float h=layer==0?.24f+.31f*random()+.13f*patch:
-                        layer==1?.69f+random()*1.32f:layer==2?treeHeight(variant(p)):4.f+random()*6;
-                float width=layer==0?.96f+.53f*random():layer==1?h*1.53f:layer==2?h*(.47f+.105f*patch):h*.91f;
+                float h=layer==2?treeHeight(variant(p)):4.f+random()*6;
+                float width=layer==2?h*(.47f+.105f*patch):h*.91f;
                 float angle=random()*6.283f;
-                int band=layer==0?(patch>.68f?1+int(random()*3):0):
-                         layer==1?6:layer==2?4+int(variant(p)%3!=0):7;
+                int band=layer==2?4+int(variant(p)%3!=0):7;
                 float shade=.76f+random()*.23f;
                 Point color{shade,shade*(.88f+.12f*patch),shade*(.72f+.27f*patch)};
                 // Match shaded needles rather than applying the warm meadow tint.
@@ -276,7 +243,7 @@ struct Vegetation {
                         if(j<6) m.indices.insert(m.indices.end(),{k,k+1,k+2,k+2,k+1,k+3});
                     }
                 }
-                int planes=layer==3?7:layer==0 || layer==2?2:3;
+                int planes=layer==3?7:2;
                 for(int j=0;j<planes;j++) {
                     if(layer==2) band=(variant(p)%3!=0?4:0)+2*int(variant(p)%2)+j;
                     float a=angle+j*(layer==3?2.4f:3.141593f/planes);
@@ -284,7 +251,7 @@ struct Vegetation {
                     uint32_t k=uint32_t(m.vertex_positions.size());
                     for(int t=0;t<=1;t++) for(float side:{-1.f,1.f}) {
                         float r=side*width*.5f*(layer==3?.66f:1.f);
-                        float depth=layer==0?.07f:layer==1?.23f:.54f;
+                        float depth=.54f;
                         float y=p.y+t*h-depth;
                         float offset=0;
                         if(layer==3) {
@@ -293,7 +260,7 @@ struct Vegetation {
                             offset+=h*(t-.5f)*.19f;
                         }
                         vertex(m,{p.x+r*dx-offset*dz,y,p.z+r*dz+offset*dx},{side*dx*.33f,.944f,side*dz*.33f},color,
-                               t?1.f:.67f,t?(layer==0?.12f:layer==1?.23f:.52f):0);
+                               t?1.f:.67f,t?.52f:0);
                         m.vertex_tangents.push_back({-dz,0,dx,1});
                         m.vertex_uvset_0.push_back({(band%4+.5f+side*.496f)*.25f,(band/4+.996f-.992f*t)*.5f});
                     }
@@ -302,7 +269,7 @@ struct Vegetation {
                 }
             }
             upload(m,mat,true);
-            ID e=object(s,mesh,layer>=2);
+            ID e=object(s,mesh);
             s.objects.GetComponent(e)->draw_distance=range;
             if(layer==2) {
                 forest.at(cell).object=e; forest.at(cell).coarse=mesh;
@@ -330,38 +297,25 @@ struct Vegetation {
                 upload(mass,mat,true);
                 forest.at(cell).mass=far_;
             }
-            if(layer<2) {
-                meadowTiles.push_back(e);
-                s.objects.GetComponent(e)->SetNotVisibleInReflections(true);
-            }
         }
     }
     void create(Scene &s,const Circuit &road) {
         for(float d:{900.f,8970.f}) {
             size_t i=std::lower_bound(road.arc.begin(),road.arc.end(),d)-road.arc.begin();
             sites.push_back({road.at(i,16.27f,0),25.f});
+            plots.push_back({road.at(i,16.27f,0),road.right[i],21.2f,9.7f});
         }
         for(float d:{535.f,2170.f,4495.f,6920.f,8370.f,980.f,2405.f,6130.f,7735.f,9130.f}) {
             size_t i=std::lower_bound(road.arc.begin(),road.arc.end(),d)-road.arc.begin();
             bool stop=d==535 || d==2170 || d==4495 || d==6920 || d==8370;
             sites.push_back({road.at(i,stop?9.6f:-10.65f,0),stop?4.1f:9.f});
+            plots.push_back({sites.back().first,road.right[i],stop?2.8f:8.2f,stop?2.f:3.7f});
         }
         for(size_t i=0;i<road.line.size();i+=4) if(road.arc[i]>3835 && road.arc[i]<4075)
-            sites.push_back({road.at(i,0,0),10.f});
+            sites.push_back({road.at(i,0,0),10.f}), plots.push_back({road.at(i,0,0),road.right[i],5,8.6f});
         static_assert(sizeof(Point)==12);
-        grass.exceptions(std::ios::badbit|std::ios::failbit);
-        grass.open("Serein/Grass.bin",std::ios::binary);
-        char tag[4];
-        grass.read(tag,4);
-        offsets.resize(320*320+1);
-        grass.read(reinterpret_cast<char*>(offsets.data()),offsets.size()*4);
-        tops.resize(offsets.size()-1);
-        grass.read(reinterpret_cast<char*>(tops.data()),tops.size()*4);
-        dataStart=grass.tellg();
-        grass.seekg(0,std::ios::end);
-        if(memcmp(tag,"GRS3",4) || offsets.front()!=0 || !std::is_sorted(offsets.begin(),offsets.end())
-           || grass.tellg()!=dataStart+std::streamoff(sizeof(Point)*offsets.back()))
-            throw std::runtime_error("Invalid meadow index");
+        meadow.create(s,plots);
+        shrubs.create(s,[&](Point p) {return occupied(p);});
         std::ifstream input("Serein/Fir.bin",std::ios::binary|std::ios::ate);
         input.exceptions(std::ios::badbit|std::ios::failbit);
         auto size=std::streamoff(input.tellg());
@@ -382,7 +336,7 @@ struct Vegetation {
         fol.SetDoubleSided(false);
         // Don't let the meadow's transmission light up entire trees.
         ID canopy=material(s,true);
-        shaded={atlas,canopy};
+        shaded={atlas,canopy,meadow.material,meadow.stone,shrubs.material};
         auto &crowns=*s.materials.GetComponent(canopy);
         auto &treeAtlas=crowns.textures[wi::scene::MaterialComponent::BASECOLORMAP];
         treeAtlas.name="Vegetation/Conifers.png";
@@ -395,10 +349,7 @@ struct Vegetation {
         crowns.userdata.x=0x54524545;
         biome(s,"Forest",2,groveSize,4200,canopy);
         biome(s,"Orchard",3,175,1500,atlas);
-        biome(s,"Brush",1,110,375,atlas);
-        biome(s,"Verge",0,72,142,atlas);
         branches.material=material(s,true);
-        ID grassMat=material(s,false);
         barkMat=material(s,true);
         pineMat=material(s,true);
         firBark=material(s,true);
@@ -420,104 +371,14 @@ struct Vegetation {
         maps(s,barkMat,"Bark",false);
         maps(s,pineMat,"Pine",true);
         s.materials.GetComponent(pineMat)->SetAlphaRef(.86f);
-        maps(s,grassMat,"Grass",true);
-        // The scanned blades are dry. Tint them to match the pasture beneath.
-        s.materials.GetComponent(grassMat)->SetBaseColor({1.25f,1.62f,.78f,1});
+        // NEED in SurfacePolicy.hlsli keeps foliage from glinting at a distance.
+        for(ID id:{pineMat,firNeedles,atlas,shrubs.material}) s.materials.GetComponent(id)->userdata.x=0x4e454544;
         for(unsigned i=0;i<32;i++) {
-            blades[i]=s.Entity_CreateMesh("Local tuft");
-            auto &blade=*s.meshes.GetComponent(blades[i]);
-            rng.seed(7283+i);
-            tuft(blade,{0,0,0});
-            upload(blade,grassMat);
             prototypes[i]=s.Entity_CreateMesh("Local fir");
             auto &m=*s.meshes.GetComponent(prototypes[i]);
             fir(m,i);
             upload(m,branches.material);
         }
-    }
-    // Immutable local meshes keep all grass indices inside a single tuft.
-    void streamGrass(Scene &s,Point eye) {
-        auto distance=[&](Point p) {
-            float x=p.x-eye.x,y=p.y-eye.y,z=p.z-eye.z;
-            return x*x+y*y+z*z;
-        };
-        if(distance(lastEye)<2.25f) return;
-        lastEye=eye;
-        auto [cx,cz]=cellOf(eye,16);
-        for(auto it=cache.begin();it!=cache.end();) {
-            auto [x,z]=it->first;
-            if(abs(cx-x)>3 || abs(cz-z)>3) it=cache.erase(it);
-            else ++it;
-        }
-        std::vector<Point> candidates;
-        for(int z=cz-3;z<=cz+3;z++) for(int x=cx-3;x<=cx+3;x++) {
-            if(x< -160 || x>=160 || z< -160 || z>=160) continue;
-            int key=(z+160)*320+x+160;
-            auto count=offsets[key+1]-offsets[key];
-            if(!count || eye.y>tops[key]+48) continue;
-            if(count>4096) throw std::runtime_error("Invalid grass count");
-            auto [entry,fresh]=cache.try_emplace(Cell{x,z});
-            auto &points=entry->second;
-            if(fresh) {
-                points.resize(count);
-                grass.seekg(dataStart+std::streamoff(sizeof(Point)*offsets[key]));
-                grass.read(reinterpret_cast<char*>(points.data()),sizeof(Point)*count);
-                for(auto p:points)
-                    if(!std::isfinite(p.x+p.y+p.z) || cellOf(p,16)!=Cell{x,z})
-                        throw std::runtime_error("Grass cell mismatch");
-                points.erase(std::remove_if(points.begin(),points.end(),[&](Point p){return occupied(p);}),points.end());
-            }
-            for(auto p:points) if(distance(p)<2304) candidates.push_back(p);
-        }
-        constexpr size_t cap=3072;
-        if(candidates.size()>cap) {
-            std::nth_element(candidates.begin(),candidates.begin()+cap,candidates.end(),
-                [&](Point a,Point b){return distance(a)<distance(b);});
-            candidates.resize(cap);
-        }
-        // Fade the outer ring even when dense roadside grass exhausts the pool.
-        float edge=48.f;
-        if(candidates.size()==cap) {
-            float d=0;
-            for(auto p:candidates) d=std::max(d,distance(p));
-            edge=sqrtf(d);
-        }
-        auto grow=[&](ID id,Point p) {
-            float t=std::clamp((edge-sqrtf(distance(p)))/std::min(13.f,edge*.36f),0.f,1.f);
-            float scale=.015f+.985f*t*t*(3-2*t);
-            auto &tr=*s.transforms.GetComponent(id);
-            if(tr.translation_local.x==p.x && tr.translation_local.z==p.z &&
-               tr.translation_local.y==p.y && tr.scale_local.y==scale) return;
-            tr.ClearTransform();
-            tr.Scale(Point{scale,scale,scale});
-            tr.Translate(p);
-        };
-        // Keep surviving instances in their original slots to avoid false motion vectors.
-        std::map<std::pair<float,float>,Point> pending;
-        for(auto p:candidates) pending[{p.x,p.z}]=p;
-        std::vector<size_t> vacant;
-        for(size_t i=0;i<grassPool.size();++i) {
-            auto id=grassPool[i];
-            auto p=s.transforms.GetComponent(id)->translation_local;
-            if(!pending.erase({p.x,p.z})) vacant.push_back(i);
-            else {grow(id,p);s.objects.GetComponent(id)->SetRenderable(true);}
-        }
-        for(auto &[key,p]:pending) {
-            ID mesh=blades[variant(p)];
-            ID id;
-            if(vacant.empty()) {
-                id=object(s,mesh,false);
-                grassPool.push_back(id);
-            } else {
-                id=grassPool[vacant.back()];
-                vacant.pop_back();
-            }
-            grow(id,p);
-            auto &obj=*s.objects.GetComponent(id);
-            obj.meshID=mesh;
-            obj.SetRenderable(true);
-        }
-        for(auto i:vacant) s.objects.GetComponent(grassPool[i])->SetRenderable(false);
     }
     enum class TreeView { Auto, Detailed, Distant };
     Point lastSurvey{0,-10000,0};
@@ -603,7 +464,7 @@ struct Vegetation {
             s.objects.GetComponent(g.object)->SetRenderable(false);
             // The main view swaps this grove for modelled trees, so keep its cards for the lake.
             if(!slot.mirror) {
-                slot.mirror=object(s,g.coarse,true);
+                slot.mirror=object(s,g.coarse);
                 auto &copy=*s.objects.GetComponent(slot.mirror);
                 copy.SetNotVisibleInMainCamera(true);
                 copy.draw_distance=4200;
@@ -615,7 +476,7 @@ struct Vegetation {
                 Point p=g.points[i];
                 ID mesh=prototypes[variant(p)];
                 if(i==slot.instances.size()) {
-                    slot.instances.push_back(object(s,mesh,true));
+                    slot.instances.push_back(object(s,mesh));
                     s.objects.GetComponent(slot.instances.back())->SetNotVisibleInReflections(true);
                 }
                 ID id=slot.instances[i];
@@ -633,9 +494,8 @@ struct Vegetation {
         }
     }
     void visible(Scene &s,bool enabled,bool grassEnabled) {
-        for(auto id:meadowTiles) s.objects.GetComponent(id)->SetRenderable(grassEnabled);
-        for(auto id:grassPool) s.objects.GetComponent(id)->SetRenderable(false);
-        if(grassEnabled) lastEye={0,-10000,0};
+        shrubs.show(s,grassEnabled);
+        if(!grassEnabled) meadow.hide(s);
         for(auto id:objects) s.objects.GetComponent(id)->SetRenderable(enabled);
         if(!enabled) return;
         for(auto &slot:branches.slots) {

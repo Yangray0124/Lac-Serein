@@ -16,15 +16,15 @@ def ease(v: Array) -> Array:
     return u*u*(3-2*u)
 
 
-def split(pos: Array, extra: Array, faces: Index) -> tuple[Array, Array, Index]:
-    """One to four subdivision. Neighbours share their edge midpoints, so no seams open."""
+def split(pos: Array, extra: Array, faces: Index) -> tuple[Array, Array, Index, Index]:
+    """One to four subdivision. Neighbours share their edge midpoints, so no seams open. Also returns each midpoint's edge."""
     edges = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
     keys, at = np.unique(edges[:, 0]*len(pos)+edges[:, 1], return_inverse=True)
     a, b = np.divmod(keys, len(pos))
     ab, bc, ca = (at+len(pos)).reshape(3, -1)
     i, j, k = faces.T
     out = np.concatenate([np.stack(t, axis=1) for t in ((i, ab, ca), (ab, j, bc), (ca, bc, k), (ab, bc, ca))])
-    return np.concatenate((pos, (pos[a]+pos[b])/2)), np.concatenate((extra, (extra[a]+extra[b])/2)), out
+    return np.concatenate((pos, (pos[a]+pos[b])/2)), np.concatenate((extra, (extra[a]+extra[b])/2)), out, np.column_stack((a, b))
 
 
 def normals(pos: Array, faces: Index) -> Array:
@@ -86,18 +86,23 @@ def build(folder: Path) -> None:
     weight[rim] = 0
     extra = np.column_stack((colour, face_up, weight, away))
     print('Cliff base triangles', len(faces))
+    hang = ends = np.empty(0, np.int64)
     for _ in range(2):
         # Fine joints matter near the road. Leave farther walls one level coarser.
         fine = extra[faces, 8].min(1) < 165
         if _ == 1:
             keep = faces[~fine]
-            pos, extra, faces = split(pos, extra, faces[fine])
+            first = len(pos)
+            pos, extra, faces, parents = split(pos, extra, faces[fine])
+            # Midpoints on the edge of a coarse triangle must stay on that edge.
+            rims = np.sort(np.concatenate([keep[:, [0, 1]], keep[:, [1, 2]], keep[:, [2, 0]]]), axis=1)
+            hang = np.flatnonzero(np.isin(parents[:, 0]*first+parents[:, 1], rims[:, 0]*first+rims[:, 1]))
+            ends = parents[hang]
+            hang = hang+first
             faces = np.concatenate((faces, keep))
         else:
-            pos, extra, faces = split(pos, extra, faces)
+            pos, extra, faces, _edges = split(pos, extra, faces)
     grown = extra[:, 7]
-    # The coarse and fine halves meet at 165 m. Close that line by keeping it flat.
-    grown = np.where((extra[:, 8] > 158) & (extra[:, 8] < 178), 0, grown)*np.maximum(ease((158-extra[:, 8])/16), ease((extra[:, 8]-178)/16))
     rng = np.random.default_rng(6107)
     folds = map_coordinates(rng.uniform(-1, 1, (24, 24)), (pos[:, [2, 0]].T+2500)/5000*20+1, order=3)
     beds = pos.copy()
@@ -108,11 +113,14 @@ def build(folder: Path) -> None:
     offset = np.where(grown > 0, grown*np.clip(push, -.2, 2.3)-.30*(1-grown), -.30)
     way = extra[:, 4:7]/np.maximum(np.linalg.norm(extra[:, 4:7], axis=1), 1e-6)[:, None]
     pos = (pos+way*offset[:, None]).astype('f4')
+    pos[hang] = pos[ends].mean(1)
+    shade = normals(pos, faces)
+    shade[hang] = shade[ends].mean(1)
     # Drop parts that never rise above the terrain.
     faces = faces[(grown[faces] > .02).any(1)]
     used, faces = np.unique(faces, return_inverse=True)
     faces = faces.reshape(-1, 3)
-    pos, extra, grown = pos[used], extra[used], grown[used]
+    pos, extra, grown, shade = pos[used], extra[used], grown[used], shade[used]
     clear = line.query(pos[:, ::2], workers=4)[0].min()
     print('Cliff skin', len(pos), len(faces), 'closest to centreline %.2f m' % clear)
     if clear < 11 or not np.isfinite(pos).all():
@@ -122,7 +130,7 @@ def build(folder: Path) -> None:
         pos.tofile(out)
         # Shade like the ground where the rock sinks into it, so no outline shows on grass.
         soft = ease((grown-.10)/.62)[:, None]
-        shade = normals(pos, faces)*soft+extra[:, 4:7]*(1-soft)
+        shade = shade*soft+extra[:, 4:7]*(1-soft)
         (shade/np.linalg.norm(shade, axis=1)[:, None]).astype('<f4').tofile(out)
         np.rint(extra[:, :4]).clip(0, 255).astype('u1').tofile(out)
         faces.astype('<u4').tofile(out)

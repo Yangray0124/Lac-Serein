@@ -11,16 +11,58 @@ bool charted=all(abs(surface.P.xz)<2495);
     float moss=smoothstep(.62,.9,surface.N.y+.35*(rtNoise(surface.P.xz*2.3)-.5));
     surface.baseColor.rgb*=lerp(float3(1,1,1),float3(.60,.74,.42),moss*.7);
 }
+[branch] if(material.userdata.x==0x5255424cu) {
+    // Fresh talus has the pale grey of the scree below it.
+    float tone=dot(surface.baseColor.rgb,float3(.30,.52,.18));
+    surface.baseColor.rgb=tone*float3(1.36,1.38,1.40)*(1-.35*rtMood.x);
+}
+[branch] if(material.userdata.x==0x4e454544u) {
+    // A waxy needle shines on its own. A few metres away they point everywhere, and the crown has no glare.
+    // A flat spray of them would otherwise flash like a mirror against the light.
+    surfaceMap.a*=lerp(.6,.05,smoothstep(3,30,dist));
+    surfaceMap.g=max(surfaceMap.g,lerp(.6,.95,smoothstep(3,30,dist)));
+}
 [branch] if(material.userdata.x==0x54524545u) {
+    surfaceMap.a*=.15;
+    // Light the flat card as a round crown, with a sunny and a shaded side like the modelled trees.
+    // The normal of Vegetation.h holds the offset from the trunk, .33 at the card edge.
+    float2 facing=normalize(surface.V.xz+1e-4), across=float2(-facing.y,facing.x);
+    float rim=clamp(1.5*dot(surface.N.xz/max(.2,surface.N.y)*2.86,across),-.95,.95);
+    float2 outward=across*rim+facing*sqrt(1-rim*rim);
+    surface.N=normalize(lerp(float3(outward.x*.55,.75,outward.y*.55),surface.N,smoothstep(300,1000,dist)));
     // Far crowns merge into one canopy colour. Single trees two kilometres away are finer than the eye resolves.
     float blend=smoothstep(200,1000,dist);
     float light=dot(surface.baseColor.rgb,float3(.30,.52,.18))/.040;
+    // Flat crowns lack the shade between real boughs. Darken their gaps to match the modelled trees at the switch.
+    surface.baseColor.rgb*=lerp(.63*clamp(pow(max(light,.01),.65),.38,1.5),1,smoothstep(220,900,dist));
     surface.baseColor.rgb=lerp(surface.baseColor.rgb,float3(.036,.054,.028)*lerp(1,clamp(light,.4,1.8),.45),blend*.85);
     surface.N=normalize(lerp(surface.N,float3(0,1,0),blend*.5));
 }
+[branch] if(material.userdata.x==0x47524153u) {
+    // Blades follow the slow colour changes of the terrain below, so grass and ground meet without a border.
+    float2 xy=surface.P.xz+float2(.31,-.46)*surface.P.y;
+    float2 warp=rtWarp(xy/38);
+    float variation=.58*rtNoise(xy/155+warp*.35)+.42*rtNoise(xy/18+warp*.65);
+    surface.baseColor.rgb*=lerp(float3(.70,.90,.92),float3(1.26,1.10,.98),variation)*(.80+.40*variation);
+    float basin=rtNoise(surface.P.xz/230+warp*.22);
+    float dry=saturate(.48*basin+.52*rtNoise(surface.P.xz/56+float2(basin,-basin)*1.6)+.00025*surface.P.y);
+    surface.baseColor.rgb*=lerp(1,lerp(float3(.61,.80,.72),float3(1.44,1.13,.81),dry),smoothstep(28,240,dist));
+    [branch] if(charted) {
+        float litter=smoothstep(.12,.75,material.textures[SHEENCOLORMAP].IsValid()?material.textures[SHEENCOLORMAP].SampleLevel(sampler_linear_clamp,reliefUV.xyxy,0).b:0);
+        surface.baseColor.rgb*=lerp(float3(1,1,1),float3(.62,.66,.70),litter);
+    }
+    // Wind shows as light bands that run across the field.
+    float gust=rtNoise(surface.P.xz/float2(18,6)+GetTime()*float2(.24,.095)+warp);
+    surface.baseColor.rgb*=1+.22*(gust-.5);
+    surface.N=normalize(lerp(surface.N,float3(0,1,0),smoothstep(12,90,dist)*.8));
+    surfaceMap.a*=lerp(1,.1,smoothstep(3,30,dist));
+    surface.baseColor.rgb*=1-.25*rtMood.x;
+}
 [branch] if(material.userdata.x==0x5241494cu) {
     float3 world=surface.P;
-    float2 mark=world.xz+world.y*float2(.4,.8);
+    // Lay the grain flat on walls. One slanted projection smears it into stripes on some headings.
+    float2 along=normalize(float2(-surface.N.z,surface.N.x)+1e-5);
+    float2 mark=abs(surface.N.y)>.7?world.xz:float2(dot(world.xz,along),world.y);
     float pit=rtNoise(mark*24);
     float grime=rtNoise(mark*.69);
     float paintMask=smoothstep(.56,.73,surface.baseColor.g);
@@ -139,7 +181,7 @@ bool charted=all(abs(surface.P.xz)<2495);
     float2 driftUV=float2(P.x+.47*P.z-.18*P.y,P.z-.47*P.x+.55*P.y)/61+warp*.12;
     float4 fracture=float4(.45,.45,.45,.5);
     float3 broken=0;
-    float hollow=0, shade=0, blocky=cliff*smoothstep(4,30,dist);
+    float hollow=0, shade=0, blocky=smoothstep(0,.45,cliff)*smoothstep(4,30,dist);
     float nearby=1-smoothstep(130,260,dist);
     [branch] if(blocky>0 && material.textures[SHEENROUGHNESSMAP].IsValid()) {
         fracture=0;
@@ -232,12 +274,33 @@ bool charted=all(abs(surface.P.xz)<2495);
     float fissure=mountain*saturate((.45-fracture.a)*1.6);
     stone.albedo*=1-.36*fissure;
     stone.ao*=1-.45*fissure;
+    // Scree is a heap of blocks. Three sizes of them keep the slope rough from the kerb to the far shore.
+    [branch] if(w.z>.02 && scree>.02 && material.textures[SHEENROUGHNESSMAP].IsValid()) {
+        float3 lean=0; float hole=0, pale=0;
+        static const float3 heap[3]={float3(5.3,1,0),float3(17,.75,.8),float3(63,.55,.6)};
+        [unroll] for(int k=0;k<3;++k) {
+            float2 turn=float2(cos(heap[k].z),sin(heap[k].z))/heap[k].x;
+            float2 at=float2(dot(P.xz,turn),dot(P.xz,float2(-turn.y,turn.x)));
+            float2 ax=float2(dot(dPdx.xz,turn),dot(dPdx.xz,float2(-turn.y,turn.x))), ay=float2(dot(dPdy.xz,turn),dot(dPdy.xz,float2(-turn.y,turn.x)));
+            float4 rubble=material.textures[SHEENROUGHNESSMAP].SampleGrad(sampler_aniso_wrap,(at+warp*.04).xyxy,ax.xyxy,ay.xyxy);
+            float2 tilt=(rubble.xy*4-2)*heap[k].y, dir=turn*heap[k].x;
+            lean+=float3(dir.x*tilt.x-dir.y*tilt.y,0,dir.y*tilt.x+dir.x*tilt.y);
+            hole+=(rubble.b-.6)*heap[k].y; pale+=(rubble.a-.5)*heap[k].y;
+        }
+        gravel.bump-=scree*(lean-dot(lean,N)*N)*.80;
+        gravel.albedo*=1+scree*(clamp(.7*hole,-.60,.12)+.42*pale);
+        gravel.ao*=1+scree*clamp(.8*hole,-.55,0);
+    }
     // Fine turf and exposed soil on low ground, fading before subpixel aliasing.
     float turf=(1-smoothstep(22,150,dist))*w.y;
     float grit=rtNoise(xy/.64+warp*.72);
     float worn=smoothstep(.55,.85,.52*fine+.28*patchiness+.2*grit);
+    // Little light reaches the soil between the blades of Game/Meadow.h.
+    float under=(1-smoothstep(100,160,dist))*smoothstep(.60,.77,N.y)*smoothstep(2,5,P.y);
+    worn*=1-under;
     meadow*=1+turf*(.62*(grit-.5)+.42*(stone.height-.5));
     meadow=lerp(meadow,gravel.albedo*float3(.79,.69,.52),turf*worn*.54);
+    meadow*=1-under*lerp(.46,.24,smoothstep(8,60,dist));
     grass.bump+=turf*(.48*gravel.bump+.32*stone.bump);
     grass.ao*=1-.32*turf*(1-grit);
     float gust=rtNoise(P.xz/float2(18,6)+GetTime()*float2(.24,.095)+warp);

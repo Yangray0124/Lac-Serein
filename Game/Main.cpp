@@ -84,9 +84,8 @@ struct Viewer final : runtime::View
         setAO(AO_HBAO);
         setAOPower(1.18f);
         setAORange(2.4f);
-        wi::renderer::SetScreenSpaceShadowsEnabled(true);
-        setScreenSpaceShadowRange(1.6f);
-        setScreenSpaceShadowSampleCount(fast?6:8);
+        // Contact shadows need normals for the whole screen first, 3.8 ms a frame. HBAO grounds objects for .1 ms.
+        wi::renderer::SetScreenSpaceShadowsEnabled(false);
         setReflectionsEnabled(true);
         setSSREnabled(false);
         setFXAAEnabled(false);
@@ -229,11 +228,12 @@ struct Viewer final : runtime::View
         } else fly.update(*camera,input,dt);
         if (foliage && trees) {
             auto mode=alpine::Vegetation::TreeView::Auto;
-            if(forestCheck && readyFrames<180)
-                mode=readyFrames<90 ? alpine::Vegetation::TreeView::Detailed : alpine::Vegetation::TreeView::Distant;
+            // Two views, one with the sun behind the camera and one against it.
+            if(forestCheck && (readyFrames<180 || readyFrames>360))
+                mode=readyFrames<90 || (readyFrames>360 && readyFrames<=480) ? alpine::Vegetation::TreeView::Detailed : alpine::Vegetation::TreeView::Distant;
             plants.streamTrees(*scene,fly.pos,mode);
         }
-        if (foliage && grass) plants.streamGrass(*scene,fly.pos);
+        if (foliage && grass) plants.meadow.stream(*scene,fly.pos);
         camera->zNearP = 0.3f;
         camera->zFarP = 10000;
         camera->fov = XMConvertToRadians(57.f);
@@ -363,10 +363,13 @@ struct Viewer final : runtime::View
         };
         if(look) {
             // Full HD captures of the same places for before and after comparisons.
-            static constexpr const char *names[]={"lake","drive","cut","field","wide","station","bridge","village","face","wall"};
+            static constexpr const char *names[]={"lake","drive","cut","field","wide","station","bridge","village","face","wall","meadow","yard","verge","shelter","cafe","shop"};
             // Name views on the command line to capture only those.
             std::vector<size_t> chosen;
             for(size_t i=0;i<std::size(names);++i) if(wi::arguments::HasArgument(names[i])) chosen.push_back(i);
+            // Both sides of the road every 400 metres, numbered from 100.
+            constexpr size_t both=100;
+            if(wi::arguments::HasArgument("scan")) for(size_t i=0;i<48;++i) chosen.push_back(both+i);
             if(chosen.empty()) for(size_t i=0;i<std::size(names);++i) chosen.push_back(i);
             constexpr unsigned hold=64, settle=520; // Overlay notices from graphics tools fade within a few seconds.
             if(readyFrames==1) {
@@ -385,6 +388,7 @@ struct Viewer final : runtime::View
                 fly.yaw=atan2f(q.x-fly.pos.x,q.z-fly.pos.z)+yaw;
                 fly.pitch=pitch;
             };
+            if(view>=both) along((view-both)/2*400.f+120,view%2?1.05f:-1.05f,.12f);
             switch(view) {
             case 0: lakeStart(); fly.pitch=.03f; break;
             case 1: along(4200,0,.03f); break;
@@ -397,10 +401,23 @@ struct Viewer final : runtime::View
             // Square on to rock, near and far. Oblique views hide stretching.
             case 8: along(3690,1.25f,.42f); break;
             case 9: fly.pos={92,420,900}; fly.yaw=0; fly.pitch=.12f; break;
+            // Standing height in open grass, beside a house and behind the guard rail.
+            case 10: fly.pos={-412.6f,10.9f,-1127.8f}; fly.yaw=2.6f; fly.pitch=-.10f; break;
+            case 11: fly.pos={-853,27.2f,-902}; fly.yaw=2.76f; fly.pitch=-.28f; break;
+            case 13: along(6912,.95f,.02f); break;
+            case 14: along(7722,-.75f,0); break;
+            case 15: along(8946,.62f,0); break;
+            case 12: {
+                along(5370,.30f,-.10f);
+                auto q=route.sample(5386);
+                float dx=q.x-fly.pos.x,dz=q.z-fly.pos.z,d=hypotf(dx,dz);
+                fly.pos.x+=9.6f*dz/d; fly.pos.z-=9.6f*dx/d; fly.pos.y+=.2f; break;
+            }
             }
             if(readyFrames>settle && frame%hold==0 && mood!=moods.current) moods.apply(*scene,*this,mood);
             if(readyFrames>settle && frame%hold==hold-1)
-                runtime::capture(("look-"+moods.list[mood].name+"-"+names[view]+".jpg").c_str());
+                runtime::capture((view>=both ? "scan-"+std::to_string((view-both)/2*400+120)+(view%2?"-right.jpg":"-left.jpg")
+                    : "look-"+moods.list[mood].name+"-"+names[view]+".jpg").c_str());
             return;
         }
         if(survey) {
@@ -450,7 +467,16 @@ struct Viewer final : runtime::View
             case 90: runtime::capture("forest-detail.jpg"); break;
             case 180: runtime::capture("forest-distant.jpg"); break;
             case 270: runtime::capture("forest-auto.jpg"); fly.yaw=1.345f; break;
-            case 360: runtime::capture("forest-road.jpg"); PostMessage(h,WM_CLOSE,0,0); break;
+            case 360: {
+                runtime::capture("forest-road.jpg");
+                fly.pos=route.sample(6912);
+                auto q=route.sample(6928);
+                fly.yaw=atan2f(q.x-fly.pos.x,q.z-fly.pos.z)+.95f;
+                fly.pitch=.12f;
+                break;
+            }
+            case 480: runtime::capture("forest-back-detail.jpg"); break;
+            case 570: runtime::capture("forest-back-distant.jpg"); PostMessage(h,WM_CLOSE,0,0); break;
             }
         }
         if(roadside) {

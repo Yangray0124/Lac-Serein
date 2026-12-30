@@ -10,18 +10,18 @@ struct Districts : Scenery {
             f.box(x,level-.1f,v,.105f,.55f,.4f,iron);
             f.box(x,level+.4f,v+.21f,.075f,.57f,.06f,iron);
         }
-        for(int i=0;i<4;++i) f.box(u,level+.44f,v-.19f+.12f*i,1.91f,.054f,.106f,wood);
-        for(int i=0;i<2;++i) f.box(u,level+.65f+i*.145f,v+.24f,1.91f,.12f,.06f,wood);
+        for(int i=0;i<4;++i) f.box(u,level+.44f,v-.19f+.12f*i,1.91f,.054f,.106f,wood,Timber);
+        for(int i=0;i<2;++i) f.box(u,level+.65f+i*.145f,v+.24f,1.91f,.12f,.06f,wood,Timber);
     }
     static void terrace(const Frame &f,bool cafe) {
         f.box(0,-1.45f,0,16,1.55f,7,cement);
-        for(int j=-15;j<=15;++j) f.box(j*.51f,.1f,0,.49f,.052f,7,wood);
+        f.box(0,.1f,0,15.9f,.052f,7,wood,Cladding);
         for(float y:{.61f,1.18f}) f.box(0,y,3.38f,16,.065f,.085f,iron);
         for(int j=-6;j<=6;j++) f.box(j*1.31f,.11f,3.38f,.08f,1.09f,.08f,iron);
         bench(f,5.5f,2.32f,.15f);
         if(!cafe) {
             bench(f,-5.5f,2.32f,.15f);
-            for(float x:{-1.6f,1.6f}) f.box(x,.15f,.4f,.14f,2.08f,.15f,wood);
+            for(float x:{-1.6f,1.6f}) f.box(x,.15f,.4f,.14f,2.08f,.15f,wood,Timber);
             f.box(0,.83f,.4f,3.45f,1.24f,.15f,cream);
             f.box(0,2.1f,.4f,3.86f,.15f,.7f,iron);
             for(int i=0;i<19;i++) {
@@ -30,7 +30,8 @@ struct Districts : Scenery {
             }
             return;
         }
-        f.box(-4,.15f,-.3f,5,2.94f,4.9f,wood);
+        f.box(-4,.15f,-.3f,5,2.94f,4.9f,wood,Cladding);
+        for(float x:{-6.5f,-1.5f}) for(float z:{-2.75f,2.15f}) f.box(x,.15f,z,.13f,2.94f,.13f,wood,Timber);
         f.box(-4,3.09f,-.3f,5.62f,.26f,5.44f,iron);
         f.box(-4,1.17f,2.18f,3.8f,1.32f,.07f,iron);
         f.box(-4,1.17f,-2.78f,3.98f,1.32f,.07f,iron);
@@ -45,7 +46,7 @@ struct Districts : Scenery {
                 f.panel(rim(i,1.67f,2.27f),rim(i+1,1.67f,2.27f),rim(i,.07f,2.78f),rim(i+1,.07f,2.78f),i%2?cream:red);
             }
             for(float side:{-1.f,1.f}) {
-                f.box(x,.15f,-.7f+side,.78f,.39f,.32f,wood);
+                f.box(x,.15f,-.7f+side,.78f,.39f,.32f,wood,Timber);
                 f.box(x,.54f,-.7f+side,.9f,.06f,.43f,cream);
             }
         }
@@ -56,8 +57,9 @@ struct Districts : Scenery {
         f.box(0,.03f,1.27f,41,.14f,1.54f,cement);
         for(float x:{-18.f,-15.f,-12.f,-9.f,-6.f,6.f,9.f,12.f,15.f,18.f})
             f.box(x,.032f,-2.12f,.087f,.01f,5.21f,cream);
-        f.box(-4,.03f,5.21f,19,3.77f,6.76f,visitor?wood:cream);
-        f.box(11,.03f,5.5f,9,3.35f,6.18f,wood);
+        f.box(-4,.03f,5.21f,19,3.77f,6.76f,visitor?wood:cream,visitor?Cladding:Plain);
+        f.box(11,.03f,5.5f,9,3.35f,6.18f,wood,Cladding);
+        for(float x:{6.5f,15.5f}) for(float z:{2.41f,8.59f}) f.box(x,.03f,z,.15f,3.35f,.15f,wood,Timber);
         for(float x:{9.f,13.f}) {
             f.box(x,.09f,2.37f,3.39f,2.91f,.16f,iron);
             for(int j=0;j<9;j++) f.box(x,.19f+j*.302f,2.27f,3.18f,.275f,.08f,{.32f,.35f,.36f});
@@ -66,16 +68,16 @@ struct Districts : Scenery {
         for(int i=0;i<7;i++) {
             float u=-11.86f+i*2.62f;
             f.box(u,.23f,1.8f,2.37f,2.45f,.11f,{.041f,.123f,.155f});
-            f.box(u,.23f,1.68f,.082f,2.47f,.14f,wood);
+            f.box(u,.23f,1.68f,.082f,2.47f,.14f,wood,Timber);
             f.box(u,2.13f,1.66f,2.38f,.085f,.12f,cream);
             f.box(u,2.76f,1.19f,2.62f,.15f,1.61f,visitor?iron:(i%2?red:cream));
         }
         for(float side:{-1.f,1.f}) {
             float v=5.21f+side*4.47f;
-            f.panel(f.pt(-14.4f,5.64f,5.21f),f.pt(6.4f,5.64f,5.21f),
-                    f.pt(-14.4f,3.47f,v),f.pt(6.4f,3.47f,v),iron);
+            f.panel(f.pt(-14.4f,5.64f,5.21f),f.pt(-14.4f,3.47f,v),
+                    f.pt(6.4f,5.64f,5.21f),f.pt(6.4f,3.47f,v),iron,Slate);
             float u=-4+9.5f*side;
-            f.panel(f.pt(u,3.77f,1.83f),f.pt(u,3.77f,8.59f),f.pt(u,5.6f,5.17f),f.pt(u,5.6f,5.25f),wood);
+            f.panel(f.pt(u,3.77f,1.83f),f.pt(u,3.77f,8.59f),f.pt(u,5.6f,5.17f),f.pt(u,5.6f,5.25f),wood,Cladding);
         }
         f.box(-4,3.08f,1.59f,6.32f,.86f,.2f,visitor?P{.038f,.22f,.31f}:red);
         // White Swiss cross and an information or bakery sign.
@@ -91,6 +93,7 @@ struct Districts : Scenery {
     }
     static void create(wi::scene::Scene &s,const Circuit &route) {
         Mesh m;
+        Batches batches;
         auto mat=s.Entity_CreateMaterial("Road engineering");
         auto &finish=*s.materials.GetComponent(mat);
         finish.SetUseVertexColors(true);
@@ -99,7 +102,7 @@ struct Districts : Scenery {
         finish.userdata.x=0x5241494cu;
         auto at=[&](size_t i,float offset) {
             auto n=route.right[i];
-            return Frame{m,route.at(i,offset,0),n.z,-n.x};
+            return Frame{m,route.at(i,offset,0),n.z,-n.x,&batches};
         };
         for(float d:{900.f,8970.f}) {
             auto f=at(std::lower_bound(route.arc.begin(),route.arc.end(),d)-route.arc.begin(),16.27f);
@@ -174,10 +177,11 @@ struct Districts : Scenery {
                 }
             }
             if(d>5310 && d<5810) {
-                for(float y:{.61f,1.04f}) strip(9.67f,y,9.67f,y+.105f,wood);
+                Frame along{m,{},1,0,&batches};
+                for(float y:{.61f,1.04f}) along.panel(route.at(i,9.67f,y),route.at(i+1,9.67f,y),route.at(i,9.67f,y+.105f),route.at(i+1,9.67f,y+.105f),wood,Timber);
                 if(d>=rail) {
                     auto f=at(i,9.67f);
-                    f.box(0,-1.5f,0,.13f,2.76f,.14f,wood);
+                    f.box(0,-1.5f,0,.13f,2.76f,.14f,wood,Timber);
                     rail=d+3.8f;
                 }
             }
@@ -187,8 +191,8 @@ struct Districts : Scenery {
             auto f=at(i,9.6f);
             f.box(0,-.45f,0,5.3f,.54f,3.68f,cement);
             f.box(0,2.64f,0,5.45f,.19f,3.75f,iron);
-            for(float x:{-2.28f,0.f,2.28f}) f.box(x,.09f,1.34f,.12f,2.61f,.14f,wood);
-            for(int j=0;j<14;j++) f.box((j-6.5f)*.32f,.32f,1.4f,.27f,2.04f,.06f,wood);
+            for(float x:{-2.28f,0.f,2.28f}) f.box(x,.09f,1.34f,.12f,2.61f,.14f,wood,Timber);
+            for(int j=0;j<28;j++) f.box((j-13.5f)*.162f,.32f,1.4f,.138f,2.04f,.032f,wood,Timber);
             bench(f,0,.61f,.09f);
             f.box(3,-.5f,-1,.09f,3.45f,.09f,iron);
             f.box(3,2.25f,-1,.11f,.71f,.67f,{.015f,.139f,.41f});
@@ -199,9 +203,7 @@ struct Districts : Scenery {
             f.x=-f.x; f.z=-f.z; f.base.y+=.13f;
             terrace(f,d==980 || d==7735);
         }
-        m.subsets.resize(1);
-        m.subsets.front().indexCount=uint32_t(m.indices.size());
-        m.subsets.front().materialID=mat;
+        furnish(s,m,mat,batches,2.3f);
         Sectors{}.split(s,m,180,false);
     }
 };

@@ -6,7 +6,7 @@ namespace alpine {
 struct Scenery {
     using P=Circuit::P;
     using Mesh=Circuit::Mesh;
-    enum Surface { Plain, Boards, Render, Slate, Glass };
+    enum Surface { Plain, Boards, Render, Slate, Glass, Cladding, Timber };
     // Lamps stay dark by day. Mood.h raises their intensity at night.
     static inline std::vector<Entity> lamps;
     static inline std::vector<Entity> shaded;
@@ -20,14 +20,30 @@ struct Scenery {
             return {base.x+x*u-z*v,base.y+y,base.z+z*u+x*v};
         }
         void panel(P a,P b,P c,P d,P color,Surface finish=Plain) const {
-            if(finish==Plain) {
+            if(finish==Plain || !parts) {
                 Circuit::quad(m,a,b,c,d,color);
                 return;
             }
             auto length=[](P p,P q) {return sqrtf((p.x-q.x)*(p.x-q.x)+(p.y-q.y)*(p.y-q.y)+(p.z-q.z)*(p.z-q.z));};
-            float tile=finish==Boards?2.f:finish==Slate?3.f:1.f;
+            if(finish==Timber) {
+                // One piece of sawn wood: the grain follows the long side and no joint crosses it.
+                // The scan is 2 m wide with nine boards.
+                bool turn=length(a,b)>length(a,c);
+                if(turn) std::swap(b,c);
+                float seed=fabsf(sinf(a.x*12.99f+a.y*78.23f+a.z*37.72f)*4375.85f), luck=seed-floorf(seed);
+                float wide=.098f*std::min(1.f,length(a,b)/.2f), from=.066f+.1113f*floorf(luck*8.99f)+(.098f-wide)*fmodf(luck*37,1.f), start=fmodf(luck*91,1.f);
+                float shade=.80f+.20f*fmodf(luck*53,1.f);
+                Circuit::quad(m,a,b,c,d,{shade,.88f*shade,.72f*shade},1,start,start+length(a,c)/2);
+                for(size_t n=m.vertex_uvset_0.size(),k=0;k<4;k++) m.vertex_uvset_0[n-4+k].x=from+(k%2?wide:0);
+                auto &indices=parts->at(0);
+                indices.insert(indices.end(),m.indices.end()-6,m.indices.end());
+                m.indices.resize(m.indices.size()-6);
+                return;
+            }
+            bool boards=finish==Boards || finish==Cladding;
+            float tile=finish==Boards?2.f:finish==Cladding?1.35f:finish==Slate?3.f:1.f;
             float u=length(a,b)/tile,v=length(a,c)/tile;
-            if(finish==Boards) color={1,.88f,.72f};
+            if(boards) color={1,.88f,.72f};
             // One stable random number per pane decides which rooms are lit. Lamp heads pass white.
             if(finish==Glass && color.y<.9f) {
                 float seed=sinf(a.x*12.99f+a.y*78.23f+a.z*37.72f)*4375.85f;
@@ -45,7 +61,7 @@ struct Scenery {
                     m.vertex_uvset_0[n-1].x=u*.502f;
                 }
             }
-            auto &indices=parts->at(finish-1);
+            auto &indices=parts->at(boards?0:finish-1);
             indices.insert(indices.end(),m.indices.end()-6,m.indices.end());
             m.indices.resize(m.indices.size()-6);
         }
@@ -306,6 +322,11 @@ struct Scenery {
                 lamp(f.pt(0,5.6f,-1.56f),24);
             }
         }
+        furnish(scene,m,mat,batches);
+        Sectors{}.split(scene,m,280,false);
+    }
+    // Plain faces keep the given material. Every other finish gets its own scanned surface.
+    static void furnish(wi::scene::Scene &scene,Mesh &m,Entity mat,const Batches &batches,float stain=1) {
         m.SetQuantizedPositionsDisabled(true);
         m.SetDoubleSided(true);
         m.subsets.resize(1);
@@ -314,6 +335,7 @@ struct Scenery {
         using Mat=wi::scene::MaterialComponent;
         const char *names[]={"weathered_planks","white_plaster_02","roof_slates_03","Window"};
         for(int i=0;i<4;i++) {
+            if(batches[i].empty()) continue;
             auto &subset=m.subsets.emplace_back();
             subset.indexOffset=uint32_t(m.indices.size());
             subset.indexCount=uint32_t(batches[i].size());
@@ -331,8 +353,8 @@ struct Scenery {
             surface.SetNormalMapStrength(.74f);
             surface.SetRoughness(.94f);
             surface.SetOcclusionEnabled_Primary(true);
+            if(i==0) surface.SetBaseColor({stain,stain*.92f,stain*.80f,1});
         }
-        Sectors{}.split(scene,m,280,false);
     }
 };
 }

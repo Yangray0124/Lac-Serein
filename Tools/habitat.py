@@ -4,6 +4,7 @@ import sys
 import numpy as np
 from scipy.spatial import cKDTree
 from scipy.ndimage import map_coordinates
+from meadow import FLOOR, SPAN, STEP, rasterize
 
 
 def bake(folder: Path) -> None:
@@ -72,14 +73,22 @@ def bake(folder: Path) -> None:
             path=np.concatenate((pair[:,:,:1],y[:,:,None]+.092,pair[:,:,1:]),axis=2)
             paths.append(np.concatenate((path[:-1],path[1:]),axis=1))
             break
-    np.vstack(paths).astype('<f4').tofile(folder/'Paths.bin')
-    print("Footpaths",len(paths))
-
     with (folder/'Land.tri').open('rb') as f:
         f.seek(4)
-        count=int(np.fromfile(f,'<u4',1)[0])
+        count,size=map(int,np.fromfile(f,'<u4',2))
         f.seek(16)
         pos=np.fromfile(f,'<f4',count*3).reshape(-1,3)
+        colors=np.fromfile(f,'u1',count*4).reshape(-1,4)
+        faces=np.fromfile(f,'<u4',size).reshape(-1,3)
+    # Paths were chosen on the coarse height map. Lay them on the final triangles, or they float beside the road.
+    slabs=np.vstack(paths).reshape(-1,3)
+    beside=cKDTree(slabs[:,::2]).query(pos[:,::2],distance_upper_bound=9,workers=4)[0]<9
+    height,_,_=rasterize(pos,colors,faces[beside[faces].any(1)])
+    level=map_coordinates(height.reshape(int(SPAN/STEP),-1),(slabs[:,[2,0]].T+SPAN/2)/STEP-.5,order=1)
+    assert level.min()>FLOOR+4
+    print('Footpaths',len(paths),'height corrected by up to %.2f m'%abs(level+.092-slabs[:,1]).max())
+    slabs[:,1]=level+.055
+    slabs.reshape(-1,12).astype('<f4').tofile(folder/'Paths.bin')
     patches: list[np.ndarray]=[]
     for kind,mask,cap in [
         (0,(pos[:,1]>-.25)&(pos[:,1]<.6),2500),
@@ -99,10 +108,13 @@ def bake(folder: Path) -> None:
         else:
             ok &= (d>16)&(d<95)&(np.sin(q[:,0]/25)+np.cos(q[:,1]/13)>0)
         roots=sample[ok][:cap]
-        patches.append(np.column_stack((roots,np.full(len(roots),kind),rng.uniform(0,6.28,len(roots)),rng.uniform(.62,1.36,len(roots)))))
+        rows=np.column_stack((roots,np.full(len(roots),kind),rng.uniform(0,6.28,len(roots)),rng.uniform(.62,1.36,len(roots))))
+        # Ferns now come from shrubs.py. Drawing their numbers keeps the other placements unchanged.
+        if kind!=1:
+            patches.append(rows)
     out=np.vstack(patches)
     assert np.isfinite(out).all()
-    print('Reeds, ferns, deadwood, scree, driftwood',np.bincount(out[:,3].astype(int)))
+    print('Reeds, none, deadwood, scree, driftwood',np.bincount(out[:,3].astype(int)))
     out.astype('<f4').tofile(folder/'Habitat.bin')
 
 

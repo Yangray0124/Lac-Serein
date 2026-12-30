@@ -20,7 +20,8 @@ Run these commands separately from Build after a successful Release build. Each 
 | `SereinViewer.exe dx12 alwaysactive laptest upscale` | 1280×720 internal, 1920×1080 output, lap.csv |
 | `SereinViewer.exe dx12 alwaysactive laptest profile` | Per-pass timings in profile-1 to profile-3.jpg, not a benchmark |
 | `SereinViewer.exe dx12 alwaysactive tourtest upscale` | Continuous 32 m/s tour, tour.csv |
-| `SereinViewer.exe dx12 alwaysactive look` | Ten fixed 1920×1080 views as look-day-*.jpg. Add `moods` for all five moods, or view names such as `face wall` for only those |
+| `SereinViewer.exe dx12 alwaysactive look` | 16 fixed 1920×1080 views as look-day-*.jpg. Add `moods` for all five moods, or view names such as `face wall`, `meadow yard verge` or `shelter cafe shop` for only those |
+| `SereinViewer.exe dx12 alwaysactive look scan` | Both roadsides every 400 m as scan-120-left.jpg and so on, 48 images |
 | `SereinViewer.exe dx12 alwaysactive survey` | 17 roadside, transport and harbour JPGs |
 | `SereinViewer.exe dx12 alwaysactive boats` | Excursion boat, moored yachts and open water as boats-0 to boats-9.jpg, heading and wave height in viewer.log |
 | `SereinViewer.exe dx12 alwaysactive review` | 10 landscape and village JPGs |
@@ -70,11 +71,11 @@ Tools/pack.py packs the corresponding Poly Haven 2K displacement and ARM maps fr
 Phase 2.5.4 uses Build/Land.tri. Run python -B Tools/validate_mesh.py after rebuilding to test winding, shared edges and peak. Hold either mouse button and move to look, F4 visits the shore, F2 toggles wireframe. Raw relative mouse input supports continuous yaw.
 Phase 2.5.5 starts with volumetric clouds and automatic exposure enabled. F5 toggles clouds and their shadows. F6 switches between automatic and fixed exposure. F1 toggles the status display.
 Phase 2.6 adds procedural conifers across the main terrain and a grass test patch within 155 m of the F4 shore. F7 toggles vegetation visibility. Compare FPS from a fixed camera after shader compilation. Trees cast shadows, grass only receives them.
-Phase 2.6.1 replaces the shoreline-only grass test. Meadows stream across eligible terrain on the 5 km map. Close fir branches and grass load progressively after teleporting. Run python -B Tools/validate_plants.py after building. Keep the Build data files alongside the matching executable.
+Phase 2.6.1 replaces the shoreline-only grass test. Meadows stream across eligible terrain on the 5 km map. Close fir branches load progressively after teleporting. Grass is now modelled blade by blade in three rings, to 30 m, 64 m and 165 m from the camera. Run python -B Tools/validate_plants.py after building. Keep the Build data files alongside the matching executable.
 
 Phase 2.7 starts at (96, 50, -67). F8 returns to this view, Home retains the panorama and F4 selects the shore. See Assets/Vegetation/README.md for the foliage sources.
 
 Phase 2.7.1 uses Build/Lake271 for the terrain and plant placement data. F11 visits the reported camera position with an estimated viewing angle. F9 toggles grass and F10 toggles trees. F7 remains the master toggle.
 
 Reference tile widths from Poly Haven in metres are asphalt_02 3, rock_face_03 2.7, aerial_grass_rock 15, gravelly_sand 2.5, snow_02 2. Stochastic projection varies scale per tile. Run python -B Tools/measure_vehicle.py to measure the local GLB. The circuit uses a 12 m paved width and a 1.55 m touring camera.
-The landscape pass uses grouped cutout foliage with wind. F9 toggles meadow and shrubs, F10 toggles woodland and orchards. Real-world references for layout only are Bönigen–Iseltwald, Spiez, Habkern and Brienz on interlaken.swiss. No reference photographs are shipped.
+The landscape pass uses shrubs and ferns built from leafy sprays, with wind. F9 toggles meadow, loose stones and shrubs, F10 toggles woodland and orchards. Real-world references for layout only are Bönigen–Iseltwald, Spiez, Habkern and Brienz on interlaken.swiss. No reference photographs are shipped.

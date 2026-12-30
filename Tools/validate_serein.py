@@ -36,18 +36,18 @@ def validate(folder: Path) -> None:
     assert len(piers)>0 and len(village)>45 and not all_sites.query_pairs(25)
     assert center.query(village[:,:2])[0].min()>35
     assert all_sites.query(trees[:,[0,2]])[0].min()>10
-    for name,clear in [('Verge',7.3),('Forest',52),('Brush',10),('Orchard',15)]:
+    for name,clear in [('Forest',52),('Orchard',15)]:
         roots=np.fromfile(folder/(name+'.bin'),'<f4').reshape(-1,3)
         assert np.isfinite(roots).all() and roots[:,1].min()>.39
         projected=roots[:,[0,2]]
         assert center.query(projected,workers=3)[0].min()>clear
         assert all_sites.query(projected,workers=3)[0].min()>9.95
         print(name,len(roots))
-        if name=='Verge':
-            for sign in (-1,1):
-                verge=xz+sign*8.5*v[:,[2,0]]*[1,-1]/ds[:,None]
-                print('Shoulder samples within 1.5m of grass',sign,
-                      np.mean(cKDTree(projected).query(verge[90:-90])[0]<1.5))
+    shrubs=np.fromfile(folder/'Shrubs.bin','<f4').reshape(-1,6)
+    assert np.isfinite(shrubs).all() and shrubs[:,1].min()>.5 and set(np.unique(shrubs[:,3]))=={0,1,2,3,4}
+    assert center.query(shrubs[:,[0,2]],workers=3)[0].min()>10.5
+    assert all_sites.query(shrubs[:,[0,2]],workers=3)[0].min()>10.9
+    print('Shrubs',len(shrubs))
     h=np.fromfile(folder/'AlpineLake.bin','<f4',1024**2,offset=12).reshape(1024,1024)
     lake=label(h<=0)[0]
     # The water under the bridge belongs to the main lake. No southern basin.

@@ -31,19 +31,18 @@ struct Lakeshore : Districts {
             int kind=int(data[i+3]);
             float angle=data[i+4],r=data[i+5];
             Frame f{m,{data[i],data[i+1],data[i+2]},cosf(angle),sinf(angle)};
-            if(kind==0 || kind==1) {
+            if(kind==0) {
                 for(int j=0;j<9;j++) {
                     float a=j*2.4f, x=cosf(a),z=sinf(a);
                     float h=r*(.81f+.23f*sinf(j*7.41f));
-                    float reach=kind?.61f:.42f;
                     auto leaf=[&](float t,float w) {
-                        float s=r*(.078f+reach*t*t);
-                        return f.pt(x*s-z*w,h*t*(kind?1.36f-.91f*t:1.36f)-.1f,z*s+x*w);
+                        float s=r*(.078f+.42f*t*t);
+                        return f.pt(x*s-z*w,h*t*1.36f-.1f,z*s+x*w);
                     };
-                    float w=kind?.079f:.024f;
+                    float w=.024f;
                     f.panel(leaf(0,w*.25f),leaf(0,-w*.25f),leaf(.67f,w),leaf(.67f,-w),{.088f,.163f,.028f});
-                    f.panel(leaf(.67f,w),leaf(.67f,-w),leaf(1,.002f),leaf(1,-.002f),kind?P{.137f,.274f,.058f}:P{.352f,.345f,.094f});
-                    if(!kind && j%3==1) {
+                    f.panel(leaf(.67f,w),leaf(.67f,-w),leaf(1,.002f),leaf(1,-.002f),{.352f,.345f,.094f});
+                    if(j%3==1) {
                         auto p=leaf(.82f,0);
                         Frame g{m,p,x,z};
                         g.box(0,0,0,.043f,.19f,.04f,{.176f,.073f,.021f});

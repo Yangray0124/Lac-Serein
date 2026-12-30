@@ -123,31 +123,23 @@ def landscape(folder: Path) -> None:
     print('Forest candidates',len(roots))
     roots=roots[:300000]
     roots.tofile(folder/'Forest.bin')
-    # For the closest trees use the same streamed, fully modelled trunks as the verge.
-    # Exact barycentric roots on shoulders. Avoid near-vertical cuts and the deck.
-    for name,mask,rate,limit in [
-        ('Verge',(d<35)&(y>1.4),.88,7.32),
-        ('Brush',((d<58)|(y<5))&(y>.45),.018,10.4),
-        ('Orchard',(near<230)&(y>3),.003,16)]:
-        ids=faces[mask[faces[:,0]]]
-        a=pos[ids[:,0]]
-        b=pos[ids[:,1]]-a
-        c=pos[ids[:,2]]-a
-        normal=np.cross(c,b)
-        area=.5*normal[:,1]
-        use=normal[:,1]>.71*np.linalg.norm(normal,axis=1)
-        which=np.repeat(np.arange(len(a)),np.floor(area*rate*use+rng.random(len(area))).astype(int))
-        u,v=rng.random((2,len(which),1))
-        p=a[which]+np.sqrt(u)*((1-v)*b[which]+v*c[which])
-        q=p[:,[0,2]]
-        dist=center.query(q,workers=3)[0]
-        ok=(p[:,1]>.4)&(dist>limit)&(keep.query(q,workers=3)[0]>10)
-        if name=='Verge':
-            ok &= (dist<18) | (rng.random(len(p))<.2)
-        else:
-            ok &= (np.sin(q[:,0]/15)+np.cos(q[:,1]/17)>-.48)
-        p[ok].astype('<f4').tofile(folder/(name+'.bin'))
-        print(name,ok.sum())
+    # Exact barycentric roots for the fruit trees near the houses.
+    ids=faces[((near<230)&(y>3))[faces[:,0]]]
+    a=pos[ids[:,0]]
+    b=pos[ids[:,1]]-a
+    c=pos[ids[:,2]]-a
+    normal=np.cross(c,b)
+    area=.5*normal[:,1]
+    use=normal[:,1]>.71*np.linalg.norm(normal,axis=1)
+    orchard_rng=np.random.default_rng(6203)
+    which=np.repeat(np.arange(len(a)),np.floor(area*.003*use+orchard_rng.random(len(area))).astype(int))
+    u,v=orchard_rng.random((2,len(which),1))
+    p=a[which]+np.sqrt(u)*((1-v)*b[which]+v*c[which])
+    q=p[:,[0,2]]
+    ok=(p[:,1]>.4)&(center.query(q,workers=3)[0]>16)&(keep.query(q,workers=3)[0]>10)
+    ok&=(np.sin(q[:,0]/15)+np.cos(q[:,1]/17)>-.48)
+    p[ok].astype('<f4').tofile(folder/'Orchard.bin')
+    print('Orchard',ok.sum())
     for name in ('Forest',):
         path=folder/(name+'.bin')
         roots=np.fromfile(path,'<f4').reshape(-1,3)
