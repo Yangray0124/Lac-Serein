@@ -79,7 +79,8 @@ def landscape(folder: Path) -> None:
             [1+(x+2500)*cells/5000,1+(z+2500)*cells/5000],order=1)
     grove=.57*patch(360)+.28*patch(117)+.15*patch(41)
     stand=(d>53)&(y>18)&(y<465+grove*141)&(near>16)
-    density=np.clip((grove+.245)*2.6,0,.96)
+    # Nearly closed forest on the lower benches, thinning toward the tree line.
+    density=np.clip((grove+.40+.22*np.clip((330-y)/240,-1,1))*2.4,0,.96)
     # Take a root on the actual triangle. Area weighting removes subdivision bias.
     forest: list[NDArray[np.float32]]=[]
     for start in range(0,len(faces),120000):
@@ -102,7 +103,7 @@ def landscape(folder: Path) -> None:
     roots=roots[valid]
     grove_rng.shuffle(roots)
     _,unique=np.unique(np.floor(roots[:,[0,2]]/2.65).astype(int),axis=0,return_index=True)
-    roots=roots[np.sort(unique)[:150000]]
+    roots=roots[np.sort(unique)[:190000]]
     roots.tofile(folder/'Forest.bin')
     # For the closest trees use the same streamed, fully modelled trunks as the verge.
     # Exact barycentric roots on shoulders. Avoid near-vertical cuts and the deck.

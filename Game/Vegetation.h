@@ -13,8 +13,9 @@ struct Vegetation {
     using Scene = wi::scene::Scene;
     using ID = wi::ecs::Entity;
     using Cell = std::pair<int,int>;
-    struct Slot { Cell cell; ID object; bool active; std::vector<ID> instances; };
+    struct Slot { Cell cell; ID object; bool active; std::vector<ID> instances; ID mirror{}; };
     ID barkMat{}, pineMat{}, firBark{}, firNeedles{};
+    std::vector<ID> shaded;
     static constexpr float groveSize=72.f;
     ID prototypes[32]{};
     struct TileSet {
@@ -219,6 +220,9 @@ struct Vegetation {
         auto &obj=*s.objects.GetComponent(e);
         obj.meshID=id;
         obj.draw_distance=tree?1650.f:54.f;
+        // Lake reflections use the light distant cards. Modelled trees and tufts stay out of them,
+        // and out of the farthest shadow cascade, which starts behind the last modelled tree.
+        obj.cascadeMask=1;
         if(tree) objects.push_back(e);
         return e;
     }
@@ -256,7 +260,7 @@ struct Vegetation {
                 float shade=.76f+random()*.23f;
                 Point color{shade,shade*(.88f+.12f*patch),shade*(.72f+.27f*patch)};
                 // Match shaded needles rather than applying the warm meadow tint.
-                if(layer==2) color={shade*.58f,shade*.70f,shade*.74f};
+                if(layer==2) color={shade*.70f,shade*.83f,shade*.80f};
                 if(layer==3) {
                     // Hexagonal trunk under an asymmetric crown. Sample the fir atlas trunk.
                     uint32_t start=uint32_t(m.vertex_positions.size());
@@ -301,7 +305,10 @@ struct Vegetation {
             ID e=object(s,mesh,layer>=2);
             s.objects.GetComponent(e)->draw_distance=range;
             if(layer==2) {forest.at(cell).object=e; forest.at(cell).coarse=mesh;}
-            if(layer<2) meadowTiles.push_back(e);
+            if(layer<2) {
+                meadowTiles.push_back(e);
+                s.objects.GetComponent(e)->SetNotVisibleInReflections(true);
+            }
         }
     }
     void create(Scene &s,const Circuit &road) {
@@ -350,6 +357,7 @@ struct Vegetation {
         fol.SetDoubleSided(false);
         // Don't let the meadow's transmission light up entire trees.
         ID canopy=material(s,true);
+        shaded={atlas,canopy};
         auto &crowns=*s.materials.GetComponent(canopy);
         auto &treeAtlas=crowns.textures[wi::scene::MaterialComponent::BASECOLORMAP];
         treeAtlas.name="Vegetation/Conifers.png";
@@ -517,6 +525,8 @@ struct Vegetation {
                 {
                     s.objects.GetComponent(slot.object)->color.w=1.f;
                     s.objects.GetComponent(slot.object)->SetRenderable(true);
+                    s.objects.GetComponent(slot.object)->SetNotVisibleInReflections(false);
+                    s.objects.GetComponent(slot.mirror)->SetRenderable(false);
                     for(auto id:slot.instances) s.objects.GetComponent(id)->SetRenderable(false);
                 }
 
@@ -549,10 +559,23 @@ struct Vegetation {
             const auto &g=forest.at(next);
             slot.object=g.object;
             s.objects.GetComponent(g.object)->SetRenderable(false);
+            // The main view swaps this grove for modelled trees, so keep its cards for the lake.
+            if(!slot.mirror) {
+                slot.mirror=object(s,g.coarse,true);
+                auto &copy=*s.objects.GetComponent(slot.mirror);
+                copy.SetNotVisibleInMainCamera(true);
+                copy.draw_distance=4200;
+            }
+            s.objects.GetComponent(slot.mirror)->meshID=g.coarse;
+            s.objects.GetComponent(slot.mirror)->SetRenderable(true);
+            s.objects.GetComponent(g.object)->SetNotVisibleInReflections(true);
             for(size_t i=0;i<g.points.size();++i) {
                 Point p=g.points[i];
                 ID mesh=prototypes[variant(p)];
-                if(i==slot.instances.size()) slot.instances.push_back(object(s,mesh,true));
+                if(i==slot.instances.size()) {
+                    slot.instances.push_back(object(s,mesh,true));
+                    s.objects.GetComponent(slot.instances.back())->SetNotVisibleInReflections(true);
+                }
                 ID id=slot.instances[i];
                 auto &transform=*s.transforms.GetComponent(id);
                 transform.ClearTransform();
@@ -576,6 +599,7 @@ struct Vegetation {
         for(auto &slot:branches.slots) {
             size_t count=slot.active ? forest.at(slot.cell).points.size() : 0;
             if(slot.active) s.objects.GetComponent(slot.object)->SetRenderable(false);
+            if(slot.mirror) s.objects.GetComponent(slot.mirror)->SetRenderable(slot.active);
             for(size_t i=0;i<slot.instances.size();++i)
                 s.objects.GetComponent(slot.instances[i])->SetRenderable(i<count);
         }

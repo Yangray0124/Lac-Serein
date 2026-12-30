@@ -8,18 +8,34 @@ if(MSVC)
 endif()
 set_property(SOURCE Game/Main.cpp APPEND PROPERTY OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/Game/Lakeshore.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Sectors.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Crags.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Districts.h"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Game/Vegetation.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Scenery.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Circuit.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Terrain.h")
+    "${CMAKE_CURRENT_SOURCE_DIR}/Game/Vegetation.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Scenery.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Circuit.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Terrain.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Mood.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Cliffs.h")
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(lake_files)
-foreach(file AlpineLake.bin Ridges.bin Land.tri Circuit.bin Houses.bin Stones.bin Grade.png Mist.png)
+foreach(file AlpineLake.bin Ridges.bin Land.tri Circuit.bin Houses.bin Stones.bin Relief.bin Mist.png)
     list(APPEND lake_files "${CMAKE_BINARY_DIR}/Serein/${file}")
 endforeach()
 add_custom_command(OUTPUT ${lake_files}
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/serein.py" "${CMAKE_BINARY_DIR}/Serein"
-    DEPENDS Tools/refine.py Tools/bake.py Tools/serein.py VERBATIM)
+    DEPENDS Tools/refine.py Tools/bake.py Tools/massif.py Tools/serein.py VERBATIM)
 add_custom_target(LakeData DEPENDS ${lake_files})
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Serein/Cliffs.bin"
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/cliffs.py" "${CMAKE_BINARY_DIR}/Serein"
+    DEPENDS Tools/cliffs.py ${lake_files} VERBATIM)
+add_custom_target(CliffSkin DEPENDS "${CMAKE_BINARY_DIR}/Serein/Cliffs.bin")
+add_dependencies(CliffSkin LakeData)
+add_dependencies(LakeViewer CliffSkin)
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/Serein")
-configure_file(Assets/kloofendal_2k.hdr Serein/Sky.hdr COPYONLY)
+file(GLOB sky_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Sky/*.hdr")
+foreach(sky IN LISTS sky_files)
+    get_filename_component(filename "${sky}" NAME)
+    add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Sky/${filename}"
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/skies.py" "${sky}" "${CMAKE_BINARY_DIR}/Sky/${filename}"
+        DEPENDS Tools/skies.py "${sky}" VERBATIM)
+    list(APPEND dimmed_skies "${CMAKE_BINARY_DIR}/Sky/${filename}")
+endforeach()
+add_custom_target(Skies DEPENDS ${dimmed_skies})
+add_dependencies(LakeViewer Skies)
+configure_file(Assets/Sky/moods.txt Sky/moods.txt COPYONLY)
 foreach(file diff.jpg nor_gl.jpg arm.jpg)
     configure_file("Assets/Serein/${file}" "Serein/${file}" COPYONLY)
 endforeach()
@@ -48,7 +64,7 @@ add_custom_command(OUTPUT ${biome_files}
 add_custom_target(Biome DEPENDS ${biome_files})
 add_dependencies(Biome LakeData)
 set(crags)
-foreach(stem boulder_01 rock_face_01)
+foreach(stem boulder_01)
     list(APPEND crags "${CMAKE_BINARY_DIR}/Serein/${stem}.mesh")
     list(APPEND scans "Assets/Serein/${stem}_1k.gltf" "Assets/Serein/${stem}.bin")
 endforeach()
@@ -70,6 +86,19 @@ add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Serein/Fir.bin" "${CMAKE_BINARY_D
     DEPENDS Tools/scatter.py ${biome_files} "${CMAKE_BINARY_DIR}/Serein/Land.tri" VERBATIM)
 add_custom_target(Plants DEPENDS "${CMAKE_BINARY_DIR}/Serein/Fir.bin" "${CMAKE_BINARY_DIR}/Serein/Grass.bin")
 add_dependencies(Plants Biome)
+set(daylight "${CMAKE_BINARY_DIR}/Serein/Relief.png")
+file(STRINGS Assets/Sky/moods.txt mood_lines REGEX "^mood ")
+foreach(line IN LISTS mood_lines)
+    string(REGEX REPLACE "^mood +" "" name "${line}")
+    list(APPEND daylight "${CMAKE_BINARY_DIR}/Serein/Sun-${name}.png" "${CMAKE_BINARY_DIR}/Serein/Grade-${name}.png")
+endforeach()
+add_custom_command(OUTPUT ${daylight}
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/daylight.py" "${CMAKE_BINARY_DIR}/Serein"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Sky/moods.txt"
+    DEPENDS Tools/daylight.py Assets/Sky/moods.txt ${biome_files} ${lake_files} "${CMAKE_BINARY_DIR}/Serein/Fir.bin" VERBATIM)
+add_custom_target(Daylight DEPENDS ${daylight})
+add_dependencies(Daylight Plants)
+add_dependencies(LakeViewer Daylight)
 add_dependencies(LakeViewer Plants)
 set_property(TARGET LakeViewer APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Tools/water.cmake")
 add_custom_command(TARGET LakeViewer POST_BUILD COMMAND ${CMAKE_COMMAND}

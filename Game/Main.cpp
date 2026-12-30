@@ -2,6 +2,8 @@
 #include "Circuit.h"
 #include "Lakeshore.h"
 #include "Vegetation.h"
+#include "Mood.h"
+#include "Cliffs.h"
 #include <runtime/SurfaceLayers.h>
 #include <cstdio>
 #include <chrono>
@@ -10,6 +12,7 @@ using namespace DirectX;
 struct Viewer final : runtime::View
 {
     alpine::Sectors sectors;
+    alpine::Cliffs cliffs;
     alpine::Lakeshore shore;
     runtime::Terrain terrain, ridges;
     runtime::SurfaceLayers layers;
@@ -21,6 +24,20 @@ struct Viewer final : runtime::View
     std::ofstream timings;
     std::chrono::steady_clock::time_point last;
     bool clouds = false;
+    alpine::Moods moods;
+    // Mood changes happen behind a short fade: 1 to 0 darkens, 0 to -1 brightens again.
+    float fade=-1;
+    size_t nextMood=0;
+    bool autoMood=false;
+    float moodTime=0;
+    bool look=false;
+    size_t lookFirst=0,lookLast=0;
+    void changeMood(size_t index) {
+        if(fade>0) return;
+        nextMood=index%moods.list.size();
+        fade=1;
+        moodTime=0;
+    }
     alpine::Circuit route;
     alpine::Vegetation plants;
     bool foliage = true, trees = true, grass = true;
@@ -92,17 +109,32 @@ struct Viewer final : runtime::View
             throw std::runtime_error("Expected summit at 1000 m");
         layers.bind(*scene->materials.GetComponent(terrain.materialID),
             {"Surfaces/rock_face_03","Surfaces/aerial_grass_rock","Surfaces/gravelly_sand","Surfaces/snow_02"}, true);
+        cliffs.create(*scene,terrain.materialID);
         ridges.create(*scene,"Serein/Ridges.bin");
         auto &outer = *scene->materials.GetComponent(ridges.materialID);
         outer.userdata = scene->materials.GetComponent(terrain.materialID)->userdata;
         outer.SetOcclusionEnabled_Primary(true);
+        scene->materials.GetComponent(terrain.materialID)->SetReflectance(.012f);
+        outer.SetReflectance(.012f);
         outer.SetDirty();
-        alpine::environment(*scene);
+        moods.sun=alpine::environment(*scene);
+        moods.read("Sky/moods.txt");
         route.create(*scene);
         alpine::Scenery::create(*scene,route);
         alpine::Districts::create(*scene,route);
         shore.create(*scene,route);
         plants.create(*scene,route);
+        for(auto id:{terrain.materialID,ridges.materialID,alpine::Crags::material}) moods.attach(*scene,id);
+        for(auto *group:{&route.shaded,&alpine::Scenery::shaded,&plants.shaded})
+            for(auto id:*group) moods.attach(*scene,id);
+        moods.lamps=alpine::Scenery::lamps;
+        size_t firstMood=0;
+        for(size_t i=0;i<moods.list.size();++i) if(wi::arguments::HasArgument(moods.list[i].name)) firstMood=i;
+        moods.apply(*scene,*this,firstMood);
+        // look captures one mood, look with moods captures them all.
+        look=wi::arguments::HasArgument("look");
+        lookFirst=wi::arguments::HasArgument("moods")?0:firstMood;
+        lookLast=wi::arguments::HasArgument("moods")?moods.list.size()-1:firstMood;
         survey=wi::arguments::HasArgument("survey");
         if(survey) hud=false;
         continuous=wi::arguments::HasArgument("tourtest");
@@ -112,7 +144,8 @@ struct Viewer final : runtime::View
         forestCheck=wi::arguments::HasArgument("forestcheck");
         roadside=!forestCheck && wi::arguments::HasArgument("roadside");
         review=!forestCheck && !roadside && wi::arguments::HasArgument("review");
-        if(review || roadside || forestCheck) hud=false;
+        if(review || roadside || forestCheck || look) hud=false;
+        if(look) setMotionBlurEnabled(false);
         preview = wi::arguments::HasArgument("preview");
         verify = wi::arguments::HasArgument("verify");
     }
@@ -121,6 +154,17 @@ struct Viewer final : runtime::View
         auto &taps = input.taps;
         if(taps[VK_HOME] || taps[VK_F4] || taps[VK_F8] || taps[VK_F11]) route.touring=false;
         if(taps['R']) route.touring=!route.touring;
+        if(taps['T']) changeMood(moods.current+1);
+        if(taps['Y']) {autoMood=!autoMood; moodTime=0;}
+        if(autoMood && (moodTime+=dt)>75) changeMood(moods.current+1);
+        if(fade>-1) {
+            float before=fade;
+            fade-=std::min(dt,.05f)*2.6f;
+            if(before>0 && fade<=0) {
+                wi::graphics::GetDevice()->WaitForGPU();
+                moods.apply(*scene,*this,nextMood);
+            }
+        }
         if(taps['B']) setMotionBlurEnabled(!getMotionBlurEnabled());
         if(taps['G']) setColorGradingEnabled(!getColorGradingEnabled());
         if (taps[VK_HOME])
@@ -164,6 +208,7 @@ struct Viewer final : runtime::View
             height = !height;
             wi::graphics::GetDevice()->WaitForGPU();
             sectors.heightView(*scene, height);
+            cliffs.sectors.heightView(*scene, height);
         }
         if(route.touring) {
             if(continuous) route.travel=readyFrames>150?route.travel+32.f*std::min(dt,.08f):0.f;
@@ -203,6 +248,11 @@ struct Viewer final : runtime::View
             return;
         }
         wi::RenderPath3D::Compose(cmd);
+        if(fade>-1) {
+            wi::image::Params cover(0,0,GetLogicalWidth(),GetLogicalHeight(),{0,0,0,1-fabsf(fade)});
+            cover.blendFlag=wi::enums::BLENDMODE_ALPHA;
+            wi::image::Draw(nullptr,cover,cmd);
+        }
         if (!hud)
             return;
         auto label = [&](float x, float y, int size, const char *text, wi::Color color) {
@@ -226,6 +276,8 @@ struct Viewer final : runtime::View
         snprintf(line,sizeof line,"R  Tour %s    B  Blur %s    G  Grade %s",route.touring?"ON":"OFF",
                  getMotionBlurEnabled()?"ON":"OFF",getColorGradingEnabled()?"ON":"OFF");
         label(26,167,14,line,white);
+        snprintf(line,sizeof line,"T  %s    Y  Auto %s    Alt+Enter  Full screen",moods.list[moods.current].label.c_str(),autoMood?"ON":"OFF");
+        label(26,188,14,line,white);
         snprintf(line, sizeof line, "%.0f FPS    /    X %.0f    Y %.0f    Z %.0f m    /    %.0f m/s", fps, fly.pos.x,
                  fly.pos.y, fly.pos.z, route.touring?32.f:fly.speed);
         label(26, GetLogicalHeight() - 66, 16, line, white);
@@ -284,6 +336,40 @@ struct Viewer final : runtime::View
                     PostMessage(h,WM_CLOSE,0,0);
                 }
             }
+            return;
+        }
+        if(look) {
+            // Full HD captures of the same places for before and after comparisons.
+            static constexpr const char *names[]={"lake","drive","cut","field","wide","station","bridge","village"};
+            constexpr unsigned hold=64, settle=520; // Overlay notices from graphics tools fade within a few seconds.
+            if(readyFrames==1) {
+                wi::graphics::GetDevice()->WaitForGPU();
+                SetWindowLongPtr(h,GWL_STYLE,WS_POPUP|WS_VISIBLE);
+                SetWindowPos(h,nullptr,0,0,1920,1080,SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+            }
+            unsigned frame=readyFrames>settle?readyFrames-settle-1:0;
+            size_t views=std::size(names), step=frame/hold, mood=lookFirst+step%(lookLast-lookFirst+1), view=step/(lookLast-lookFirst+1);
+            if(readyFrames<=settle) view=0;
+            if(view>=views) {PostMessage(h,WM_CLOSE,0,0);look=false;return;}
+            auto along=[&](float d,float yaw,float pitch) {
+                fly.pos=route.sample(d);
+                auto q=route.sample(d+16);
+                fly.yaw=atan2f(q.x-fly.pos.x,q.z-fly.pos.z)+yaw;
+                fly.pitch=pitch;
+            };
+            switch(view) {
+            case 0: lakeStart(); fly.pitch=.03f; break;
+            case 1: along(4200,0,.03f); break;
+            case 2: along(3750,.22f,.04f); break;
+            case 3: along(5370,.39f,.03f); break;
+            case 4: home(); break;
+            case 5: along(2150,.36f,.05f); break;
+            case 6: along(60,-.2f,0); break;
+            case 7: fly.pos={220,63,1137}; fly.yaw=.73f; fly.pitch=-.1f; break;
+            }
+            if(readyFrames>settle && frame%hold==0 && mood!=moods.current) moods.apply(*scene,*this,mood);
+            if(readyFrames>settle && frame%hold==hold-1)
+                runtime::capture(("look-"+moods.list[mood].name+"-"+names[view]+".jpg").c_str());
             return;
         }
         if(survey) {

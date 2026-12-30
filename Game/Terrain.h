@@ -2,19 +2,12 @@
 #include <runtime/Terrain.h>
 namespace alpine
 {
-inline void environment(wi::scene::Scene &scene)
+inline wi::ecs::Entity environment(wi::scene::Scene &scene)
 {
     auto &sky = scene.weathers.Create(wi::ecs::CreateEntity());
-    sky.skyMapName="Serein/Sky.hdr";
-    sky.skyMap=wi::resourcemanager::Load(sky.skyMapName);
-    sky.colorGradingMapName="Serein/Grade.png";
-    sky.colorGradingMap=wi::resourcemanager::Load(sky.colorGradingMapName,wi::resourcemanager::Flags::IMPORT_COLORGRADINGLUT);
-    if(!sky.skyMap.IsValid() || !sky.colorGradingMap.IsValid())
-        throw std::runtime_error("Missing Serein sky or grade");
+    // Sky image, sun, fog and grade come from the active preset in Mood.h.
     sky.SetRealisticSky();
     sky.SetRealisticSkyAerialPerspective(true);
-    sky.atmosphereParameters.aerialPerspectiveScale = 1.15f;
-    sky.skyExposure = 0.93f;
     sky.SetVolumetricClouds(false);
     sky.SetVolumetricCloudsCastShadow(false);
     auto &clouds = sky.volumetricCloudParameters;
@@ -25,11 +18,6 @@ inline void environment(wi::scene::Scene &scene)
     clouds.layerFirst.windSpeed = 5.f;
     clouds.layerFirst.coverageWindSpeed = 8.f;
     sky.SetHeightFog(true);
-    sky.fogHeightStart = 65;
-    sky.fogHeightEnd = 1470;
-    sky.ambient = {0.163f, 0.196f, 0.245f};
-    sky.fogStart = 180;
-    sky.fogDensity = 0.000121f;
     sky.SetOceanEnabled();
     sky.windDirection = {.43f,0,.19f};
     sky.windSpeed = 1.65f;
@@ -43,17 +31,16 @@ inline void environment(wi::scene::Scene &scene)
     lake.surfaceDisplacementTolerance = 1.45f;
     lake.waterColor = {0.016f, 0.151f, 0.177f, 0.57f};
     lake.extinctionColor = {0.05f, 0.66f, 0.76f, 1};
-    auto sun = scene.Entity_CreateLight("Afternoon", {}, {1, 0.958f, 0.899f}, 6.4f, 10000,
+    auto sun = scene.Entity_CreateLight("Sun", {}, {1,1,1}, 6.4f, 10000,
                                         wi::scene::LightComponent::DIRECTIONAL);
-    scene.transforms.GetComponent(sun)->RotateRollPitchYaw(XMFLOAT3{.733f,2.167f,0.f});
     auto light = scene.lights.GetComponent(sun);
     light->SetCastShadow(true);
     light->SetVolumetricsEnabled(true);
     light->volumetric_boost=.12f;
     light->radius=.035f;
     light->SetVolumetricCloudsEnabled(true);
-    light->cascade_distances = {30, 150, 680, 3100};
-    if(wi::arguments::HasArgument("upscale")) light->cascade_distances={42,221,1320};
+    // Beyond the last cascade the terrain uses shadows baked by Tools/daylight.py.
+    light->cascade_distances = {34, 170, 720};
     for(float x:{-55.f,55.f}) {
         auto id=scene.Entity_CreateEmitter("Drifting spray",XMFLOAT3{x,.7f,-1118});
         auto &e=*scene.emitters.GetComponent(id);
@@ -75,6 +62,7 @@ inline void environment(wi::scene::Scene &scene)
         tex.resource=wi::resourcemanager::Load(tex.name);
         if(!tex.resource.IsValid()) throw std::runtime_error("Missing mist sprite");
     }
+    return sun;
 }
 } // namespace alpine
 

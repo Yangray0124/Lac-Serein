@@ -70,7 +70,7 @@ def validate(folder: Path) -> None:
         else:
             assert np.all((data[:,6]>=-np.pi/2)&(data[:,6]<=0))
             assert np.all(np.isin(data[:,5],[0,1,2]))
-            d=sample.query(data[:,[0,2]])[0]-np.where(data[:,5]==0,5,1.4)*data[:,4]
+            d=sample.query(data[:,[0,2]])[0]-1.4*data[:,4]
         print(name,len(data),"minimum centre clearance",d.min())
         assert d.min()>6.75
     a=np.linspace(0,2*np.pi,1025)

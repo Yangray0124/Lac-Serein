@@ -78,6 +78,7 @@ struct Circuit {
         tar.SetUseVertexColors(true);
         tar.userdata.x=0x41535048u; // ASPH, secondary wear projection
         auto trim=s.Entity_CreateMaterial("Markings and concrete");
+        shaded={road,trim};
         auto &paint=*s.materials.GetComponent(trim);
         paint.SetUseVertexColors(true);
         paint.SetRoughness(.73f);
@@ -179,6 +180,7 @@ struct Circuit {
         m.subsets[1].indexCount=uint32_t(m.indices.size())-m.subsets[1].indexOffset;
         Sectors{}.split(s,m,280,false);
     }
+    std::vector<wi::ecs::Entity> shaded;
     P sample(float distance) const {
         float d=fmodf(distance,arc.back());
         size_t i=std::upper_bound(arc.begin(),arc.end(),d)-arc.begin()-1;

@@ -10,6 +10,9 @@ def bake(folder: Path) -> None:
     rng=random.Random(410)
     atlas=Image.new("RGBA",(2048,1024))
     grass=Image.open(folder/"Grass.png").convert("RGBA")
+    # Dry source blades. Shift them to the fresh green used by the pasture shader.
+    r,g,b,a=grass.split()
+    grass=Image.merge("RGBA",(r.point(lambda v:min(255,int(v*.98))),g.point(lambda v:min(255,int(v*1.27))),b.point(lambda v:int(v*.60)),a))
     pine=Image.open(folder/"Pine.png").convert("RGBA")
     fir=Image.open(folder/"Fir.png").convert("RGBA")
     for band in range(8):
@@ -21,7 +24,7 @@ def bake(folder: Path) -> None:
                 i=rng.randrange(4)
                 height=rng.randrange(85,405)
                 blade=grass.crop((128*i,0,128*(i+1),512)).resize((rng.randrange(24,66),height))
-                blade=ImageEnhance.Brightness(blade).enhance(rng.uniform(.58,1.12))
+                blade=ImageEnhance.Brightness(blade).enhance(rng.uniform(.82,1.30))
                 blade=blade.rotate((235-x)*.068+rng.uniform(-16,16),expand=True)
                 tile.alpha_composite(blade,(x-blade.width//2,508-blade.height))
             if band:
@@ -49,14 +52,18 @@ def bake(folder: Path) -> None:
             if tree:
                 # Root is supplied by geometry below each crown.
                 draw.line((256,400,259,216),fill=(89,65,42),width=9)
-            for _ in range(30):
+            # Shaded clusters of small leaves, darker toward the underside of each cluster.
+            for _ in range(46):
                 x=rng.randint(68,444)
                 y=int((229 if tree else 327)+rng.uniform(-163,140)*math.sqrt(1-((x-256)/202)**2))
                 draw.line((256,406 if tree else 500,x,y),fill=(78,65,34),width=6)
-                for _ in range(145):
-                    u,v=x+rng.gauss(0,22),y+rng.gauss(0,23)
-                    b=(1.27-v/810)*rng.uniform(.58,1.26)
-                    draw.ellipse((u-8,v-6,u+9,v+7),fill=(int(95*b),int(128*b),int(49*b)))
+                for _ in range(330):
+                    dx,dy=rng.gauss(0,19),rng.gauss(0,17)
+                    u,v,turn,size=x+dx,y+dy,rng.uniform(0,3.14),rng.uniform(4,8.5)
+                    b=(1.12-v/900)*(1-.017*dy-.006*dx)*rng.uniform(.62,1.18)
+                    c,s=math.cos(turn)*size,math.sin(turn)*size
+                    draw.polygon([(u-c,v-s),(u-s*.42,v+c*.42),(u+c,v+s),(u+s*.42,v-c*.42)],
+                                 fill=(max(0,int(82*b)),max(0,int(106*b)),max(0,int(42*b))))
         atlas.paste(tile.crop((6,6,506,508)),(512*(band%4)+6,512*(band//4)+6))
     atlas.save(folder/'Biome.png')
     # Orthogonal projections of the same whorls. Draw rear branches first.

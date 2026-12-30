@@ -7,6 +7,9 @@ struct Scenery {
     using P=Circuit::P;
     using Mesh=Circuit::Mesh;
     enum Surface { Plain, Boards, Render, Slate, Glass };
+    // Lamps stay dark by day. Mood.h raises their intensity at night.
+    static inline std::vector<Entity> lamps;
+    static inline std::vector<Entity> shaded;
     using Batches=std::array<std::vector<uint32_t>,4>;
     struct Frame {
         Mesh &m;
@@ -25,6 +28,11 @@ struct Scenery {
             float tile=finish==Boards?2.f:finish==Slate?3.f:1.f;
             float u=length(a,b)/tile,v=length(a,c)/tile;
             if(finish==Boards) color={1,.88f,.72f};
+            // One stable random number per pane decides which rooms are lit. Lamp heads pass white.
+            if(finish==Glass && color.y<.9f) {
+                float seed=sinf(a.x*12.99f+a.y*78.23f+a.z*37.72f)*4375.85f;
+                color.x=seed-floorf(seed);
+            }
             if(finish==Slate) color=color.x>.16f?P{1,.46f,.29f}:P{.72f,.78f,.89f};
             if(finish==Slate) {
                 // Run the rows along the ridge, with the lap facing downhill.
@@ -154,6 +162,7 @@ struct Scenery {
         finish.SetUseVertexColors(true);
         finish.SetDoubleSided(true);
         finish.SetRoughness(.82f);
+        shaded.push_back(mat);
         Mesh m;
         auto read=[](const char *path,size_t stride) {
             std::ifstream in(path,std::ios::binary|std::ios::ate);
@@ -169,8 +178,14 @@ struct Scenery {
         auto houses=read("Serein/Houses.bin",5);
         for(size_t i=0;i<houses.size();i+=5)
             chalet({m,{houses[i],houses[i+2],houses[i+1]},houses[i+3],houses[i+4],&batches},int(i/5));
+        auto lamp=[&](P p,float range) {
+            auto id=scene.Entity_CreateLight("Evening lamp",p,{1,.66f,.36f},0,range,wi::scene::LightComponent::POINT);
+            scene.lights.GetComponent(id)->SetCastShadow(false);
+            lamps.push_back(id);
+        };
         for(size_t i=0;i<houses.size();i+=5) {
             Frame f{m,{houses[i],houses[i+2],houses[i+1]},houses[i+3],houses[i+4],&batches};
+            lamp(f.pt(0,2.5f,5.2f),17);
             for(int j=0;j<6;j++) {
                 f.box(-6.3f+j*1.47f,-.63f,-7.32f,.108f,1.59f,.11f,{.21f,.092f,.031f});
                 f.box(-5.5f+j*.69f,-.32f,6.1f,.76f,.88f+.26f*sinf(j*1.28f),.86f,{.063f,.167f,.036f});
@@ -182,6 +197,7 @@ struct Scenery {
         for(size_t i=0;i<village.size();i+=5) {
             Frame f{m,{village[i],village[i+2],village[i+1]},village[i+3],village[i+4],&batches};
             int id=int(i/5);
+            if(id%2==0) lamp(f.pt(0,2.7f,5.4f),17);
             if(id%11==2) inn(f,id);
             else if(id%3==1) chalet(f,id);
             else {
@@ -266,7 +282,7 @@ struct Scenery {
         for(size_t i=0;i<route.line.size();i++) {
             auto n=route.right[i];
             // Frame::pt rotates +u into +v. Aim +u upstream so +v is road right.
-            auto frame=[&](float offset){return Frame{m,route.at(i,offset,0),n.z,-n.x};};
+            auto frame=[&](float offset){return Frame{m,route.at(i,offset,0),n.z,-n.x,&batches};};
             if(route.arc[i]>=nextPost) {
                 nextPost+=40;
                 for(float side:{-1.f,1.f}) {
@@ -300,7 +316,8 @@ struct Scenery {
                 auto f=frame(6.55f);
                 f.box(0,0,0,.15f,6.25f,.15f,black);
                 f.box(0,6.1f,-.8f,.14f,.15f,1.75f,black);
-                f.box(0,6.f,-1.56f,.39f,.16f,.9f,white);
+                f.box(0,6.f,-1.56f,.39f,.16f,.9f,{1,1,1},Glass);
+                lamp(f.pt(0,5.6f,-1.56f),24);
             }
         }
         m.SetQuantizedPositionsDisabled(true);
@@ -319,6 +336,7 @@ struct Scenery {
             auto &surface=*scene.materials.GetComponent(subset.materialID);
             surface.SetUseVertexColors(true);
             surface.SetDoubleSided(true);
+            shaded.push_back(subset.materialID);
             if(i==3) {surface.SetRoughness(.24f);surface.userdata.x=0x474c4153u;continue;}
             std::string prefix=std::string(names[i])+"_";
             Circuit::map(surface,Mat::BASECOLORMAP,prefix+"Diffuse.jpg");

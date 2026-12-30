@@ -29,6 +29,14 @@ def bake(folder: Path) -> None:
         depth=4.55 if j<0 else 3.94 if j%11==2 else 4.55 if j%3==1 else 3.42
         return houses[index,:2]+face*np.linspace(depth,8.,7)[:,None]
 
+    # Garden fences in Scenery.h: two spans at local v=6.3 with a central gate.
+    yards=np.array([row for j,row in enumerate(houses[count_chalets:]) if j%4!=2])
+    def fenced(q: np.ndarray) -> bool:
+        dx,dz=q[:,0,None]-yards[:,0],q[:,1,None]-yards[:,1]
+        across=dx*yards[:,3]+dz*yards[:,4]
+        depth=-dx*yards[:,4]+dz*yards[:,3]
+        return bool(((abs(depth-6.3)<.3)&(abs(across)>1.6)&(abs(across)<7)).any())
+
     for i,row in enumerate(houses):
         a=row[:2]
         d,k=route.query(a)
@@ -54,6 +62,9 @@ def bake(folder: Path) -> None:
             normals/=np.linalg.norm(normals,axis=1)[:,None]
             pair=mid[:,None,:]+normals[:,None,:]*np.array([-1,1])[None,:,None]*rng.uniform(.79,1.01)
             if route.query(pair.reshape(-1,2))[0].min()<6.85:
+                continue
+            t=np.linspace(0,1,4)[:,None,None,None]
+            if fenced((pair[None,:-1]*(1-t)+pair[None,1:]*t).reshape(-1,2)) or fenced(pair.mean(1)):
                 continue
             y=levels(pair.reshape(-1,2)).reshape(-1,2)
             if y.min()<1.0 or abs(np.diff(y,axis=0)).max()>.33 or abs(y[:,1]-y[:,0]).max()>.56:

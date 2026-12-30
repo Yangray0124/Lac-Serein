@@ -10,6 +10,7 @@ from scipy.interpolate import CubicSpline
 from PIL import Image
 from bake import backdrop
 from refine import refine
+from massif import carve
 
 Field = NDArray[np.float64]
 
@@ -75,6 +76,8 @@ def bake(folder: Path) -> None:
     h*=1000/h.max()
     h=np.maximum(h,-4.4)
     h[h.argmax()//n,h.argmax()%n]=1000
+    # Limestone walls, ravines and scree. Its own random stream leaves the valley floor alone.
+    h,layers=carve(h,ease((coast-foothill)/515))
     # One continuous inlet narrows beneath the viaduct and ends at the foothills.
     south=-z-1130
     bend=.29*south+12*np.sin(south/72)
@@ -120,14 +123,17 @@ def bake(folder: Path) -> None:
         raise ValueError("Peak lost")
     gy,gx=np.gradient(h,5000/(n-1))
     rock=ease((np.hypot(gx,gy)-.32)/.61)
-    snow=ease((h-526-95*rock+51*noise(82)+18*noise(23))/138)
-    base=np.array([29,49,18])+rock[...,None]*[37,14,42]+noise(121)[...,None]*[9,7,5]
+    # Snow settles on ledges and gullies. Sheer walls shed it at any height.
+    sheer=ease((np.hypot(gx,gy)-1.05)/.9)
+    snow=ease((h-526-95*rock-330*sheer+51*noise(82)+18*noise(23))/138)
+    base=np.array([29,49,18])+rock[...,None]*[31,11,42]+noise(121)[...,None]*[7,7,5]
     rgba=np.full((n,n,4),255,np.uint8)
     rgba[:,:,:3]=np.clip(base+snow[...,None]*[155,161,171],0,255)
     with (folder/'AlpineLake.bin').open('wb') as out:
         out.write(struct.pack('<4sIf',b'ALP1',n,5000))
         out.write(h.tobytes())
         out.write(rgba.tobytes())
+    np.rint(np.stack([layers[k] for k in ('flow','talus','wall')]).clip(0,1)*255).astype('u1').tofile(folder/'Relief.bin')
     refine(folder/'Land.tri',h,rgba,5000.)
     # Spline refinement can push uphill vertices through the shoulder.
     with (folder/'Land.tri').open('rb') as src:
@@ -139,7 +145,8 @@ def bake(folder: Path) -> None:
     vertices[road,1]=np.minimum(vertices[road,1],route[k[road],1]-.15)
     vertices.flush()
     # Anchor boulders to actual mesh vertices, in irregular groups outside the verge.
-    candidates=np.flatnonzero((d>11)&(d<43)&(vertices[:,1]>4))
+    flat=map_coordinates(np.hypot(gx,gy),[(2500-vertices[:,2])*1023/5000,(vertices[:,0]+2500)*1023/5000],order=1)<.62
+    candidates=np.flatnonzero((d>11)&(d<43)&(vertices[:,1]>4)&flat)
     rng.shuffle(candidates)
     stones: list[list[float]]=[]
     for key in candidates[:4500]:
@@ -153,12 +160,6 @@ def bake(folder: Path) -> None:
             break
     np.asarray(stones,dtype='<f4').tofile(folder/'Stones.bin')
     backdrop(folder/'Ridges.bin',h)
-    # 16^3 display LUT: cooler shadows, warm shoulder and subtle S curve.
-    g,b,r=np.mgrid[0:16,0:16,0:16]/15
-    rgb=np.stack([r,g,b],axis=-1)
-    lum=(rgb@[.2126,.7152,.0722])[...,None]
-    rgb+=rgb*(1-rgb)*(.24*(lum-.5)+np.array([.066,.018,-.079])*(2*lum-1))
-    Image.fromarray(np.rint(rgb*255).astype('u1').reshape(16,256,3)).save(folder/'Grade.png')
     v,u=np.mgrid[-1:1:64j,-1:1:64j]
     sprite=np.full((64,64,4),255,np.uint8)
     sprite[:,:,3]=(255*np.maximum(0,1-u*u-v*v)**3).astype('u1')

@@ -55,7 +55,9 @@ def refine(target: Path, h: Grid, rgba: NDArray[np.uint8], span: float) -> None:
     blend = np.clip(1-np.abs(h)/5,0,1)
     smooth = h + blend*(gaussian_filter(np.clip(h,-5,6),.58)-h)*.54
     # Round abrupt ridges on lower slopes without moving the waterline or summit.
-    weight = np.clip((h-3)/6,0,1)*np.clip((280-h)/130,0,1)
+    steep = np.hypot(*np.gradient(h, step))
+    # Keep bedrock rims crisp. Only soil slopes are rounded.
+    weight = np.clip((h-3)/6,0,1)*np.clip((280-h)/130,0,1)*np.clip((1.1-steep)/.35,0,1)
     for _ in range(2):
         delta = gaussian_filter(smooth,.86)-smooth
         smooth += weight*np.clip(delta,-1.15,1.15)*.74

@@ -1,4 +1,16 @@
 #if !defined(UNLIT) && !defined(WATER) && !defined(TRANSPARENT) && !defined(ANISOTROPIC) && !defined(CARTOON) && !defined(CLEARCOAT) && !defined(INTERIORMAPPING) && !defined(PARALLAXOCCLUSIONMAPPING) && !defined(PLANARREFLECTION) && !defined(SHEEN) && !defined(TERRAINBLENDED)
+// Mood values set by Game/Mood.h: x wetness, y cloud shadow strength, z night.
+float3 rtMood=GetZenithColor();
+// Baked masks cover the 5 km square around the lake. Row 0 is the northern edge.
+float2 reliefUV=(float2(surface.P.x,-surface.P.z)/5000+.5)*(1023./1024.)+.5/1024.;
+bool charted=all(abs(surface.P.xz)<2495);
+[branch] if(material.userdata.x==0x524f434bu) {
+    // Loose blocks match the walls they fell from.
+    float tone=dot(surface.baseColor.rgb,float3(.30,.52,.18));
+    surface.baseColor.rgb=lerp(surface.baseColor.rgb,tone*float3(1.42,1.45,1.48),.9)*(1-.35*rtMood.x);
+    float moss=smoothstep(.62,.9,surface.N.y+.35*(rtNoise(surface.P.xz*2.3)-.5));
+    surface.baseColor.rgb*=lerp(float3(1,1,1),float3(.60,.74,.42),moss*.7);
+}
 [branch] if(material.userdata.x==0x5241494cu) {
     float3 world=surface.P;
     float2 mark=world.xz+world.y*float2(.4,.8);
@@ -21,6 +33,9 @@
     float variation=rtNoise(back.xz*.51+floor(back.y/3));
     surface.baseColor.rgb=lerp(float3(.018,.028,.043),float3(.17,.112,.068),variation*ceiling);
     surface.baseColor.rgb=lerp(surface.baseColor.rgb,float3(.51,.43,.34)*fold,drape);
+    // Vertex red holds one random number per pane, so some rooms stay dark.
+    float home=step(.42,input.color.r)*rtMood.z;
+    surface.emissiveColor+=home*float3(1,.53,.21)*lerp(.9,2.6,frac(input.color.r*7.3))*(.35+.65*ceiling+.5*drape*fold);
 }
 [branch] if (material.userdata.x==0x41535048u) {
     float2 roadP=surface.P.xz;
@@ -32,6 +47,13 @@
     float patch=smoothstep(.67,.705,rtNoise(roadP/6.8)+.09*rtNoise(roadP/.54));
     surface.baseColor.rgb*=1-.24*patch;
     surfaceMap.g=saturate(surfaceMap.g+.095*(wear-.5)-.07*patch);
+    [branch] if(rtMood.x>0) {
+        // Rain fills the wheel tracks and worn patches first.
+        float pool=smoothstep(.52,.74,rtNoise(roadP/float2(7.4,5.1))*.72+.28*wear);
+        surface.baseColor.rgb*=1-rtMood.x*lerp(.38,.55,pool);
+        surfaceMap.g=lerp(surfaceMap.g,lerp(.42,.09,pool),rtMood.x);
+        surface.N=normalize(lerp(surface.N,float3(0,1,0),rtMood.x*pool*.85));
+    }
 }
 #endif
 [branch] if ((material.userdata.x & 0x80000000u) != 0) {
@@ -43,11 +65,15 @@
     float fine=rtNoise(xy/3.6+warp);
     float variation=.48*regional+.34*patchiness+.18*fine;
     float3 q=P+float3(warp.x,patchiness-.5,warp.y)*1.6;
-    float cliff=smoothstep(.13,.50,1-N.y+(patchiness-.5)*.19+(fine-.5)*.09);
+    float4 chart=float4(.3,0,.3,.9);
+    [branch] if(charted) chart=material.textures[SHEENCOLORMAP].SampleLevel(sampler_linear_clamp,reliefUV.xyxy,0);
+    float cliff=smoothstep(.20,.46,1-N.y+(patchiness-.5)*.17+(fine-.5)*.09);
+    float scree=saturate(chart.g*1.3+(patchiness-.5)*.55-.12)*(1-smoothstep(.40,.60,1-N.y))*smoothstep(12,40,P.y);
     float shore=1-smoothstep(1.1,8,P.y+(variation-.5)*10);
-    float snow=smoothstep(.32,.74,min(tint.r,tint.b)+(patchiness-.5)*.27)*smoothstep(80,265,P.y);
+    float snow=smoothstep(.32,.74,min(tint.r,tint.b)+(patchiness-.5)*.27)*smoothstep(80,265,P.y)*(1-smoothstep(.44,.66,1-N.y+(fine-.5)*.16));
     float4 coverage=float4(cliff,1-cliff,0,0)*(1-shore)*(1-snow);
-    coverage.z=shore*(1-snow);
+    coverage.xy*=1-scree;
+    coverage.z=max(shore,scree)*(1-snow);
     coverage.w=snow;
     float farMix=smoothstep(35,460,dist);
     // World-space features stay fixed as fine texture detail fades into mipmaps.
@@ -64,7 +90,7 @@
     LayerSample stone=(LayerSample)0, grass=(LayerSample)0, gravel=(LayerSample)0, ice=(LayerSample)0;
     [branch] if(cliff>0 || dist<155) stone=projectLayerGrad(material.userdata.x,q/2.7,N,dqdx/2.7,dqdy/2.7);
     [branch] if(cliff<1) grass=projectLayerGrad(material.userdata.y,q/15,N,dqdx/15,dqdy/15);
-    [branch] if(shore>0 || dist<155) gravel=projectLayerGrad(material.userdata.z,q/2.5,N,dqdx/2.5,dqdy/2.5);
+    [branch] if(shore>0 || scree>0 || dist<155) gravel=projectLayerGrad(material.userdata.z,q/2.5,N,dqdx/2.5,dqdy/2.5);
     [branch] if(snow>0) ice=projectLayerGrad(material.userdata.w,q/2,N,dqdx/2,dqdy/2);
     // Retain medium-sized fractures and drifts after the close maps mip out.
     // Two extra color reads, with no new texture allocations.
@@ -77,26 +103,57 @@
     ice.albedo=lerp(ice.albedo,drift.rgb*drift.rgb,.43*mountain);
     float breakup=(fracture.a-.5)*.52+(drift.a-.5)*.33+(mineral-.5)*.38;
     float deposit=saturate(snow+mountain*snow*(1-snow)*(breakup*3+N.y-.76));
-    coverage.xy=float2(cliff,1-cliff)*(1-shore)*(1-deposit);
+    coverage.xy=float2(cliff,1-cliff)*(1-shore)*(1-scree)*(1-deposit);
+    coverage.z=max(shore,scree)*(1-deposit);
     coverage.w=deposit;
+    // Bedding shared with Tools/massif.py: beds dip gently to the south-west and fold over a kilometre.
+    float bed=P.y+.105*P.x-.05*P.z+46*rtNoise(P.xz/760)+11*rtNoise(P.xz/170)+1.6*fine;
+    float pixel=max(fwidth(bed),.001);
+    float thick=rtNoise(float2(bed/17,.37)), thin=rtNoise(float2(bed/3.7,P.x/310));
+    float thinFade=1-smoothstep(.9,3.2,pixel);
+    // Some faces show clear bedding, others are massive.
+    float bedded=smoothstep(.28,.72,rtNoise(P.xz/210+warp*.3));
+    float layerTone=((thick-.5)*.46+(thin-.5)*.34*thinFade)*lerp(.25,1.15,bedded);
+    float layerEdge=(rtNoise(float2((bed+.55)/3.7,P.x/310))-rtNoise(float2((bed-.55)/3.7,P.x/310)))*thinFade
+                   +(rtNoise(float2((bed+2.6)/17,.37))-rtNoise(float2((bed-2.6)/17,.37)))*1.25;
+    layerEdge*=lerp(.3,1,bedded);
     float4 w=rtHeightWeights(coverage,float4(stone.height,grass.height,gravel.height,ice.height),lerp(.33,.75,farMix));
     float wetness=1-smoothstep(.1,2.1,P.y+(fine-.5)*.7);
-    float3 meadow=grass.albedo*lerp(float3(.57,.91,.76),float3(1.05,1.02,.72),variation);
+    // The source photo is dry upland. Shift it toward lush alpine pasture.
+    float turfTone=dot(grass.albedo,float3(.34,.46,.20));
+    grass.albedo=lerp(grass.albedo,turfTone*float3(.78,1.16,.33),.72);
+    float3 meadow=grass.albedo*lerp(float3(.66,.93,.80),float3(1.10,1.03,.80),variation);
     meadow*=lerp(1,lerp(float3(.61,.80,.72),float3(1.44,1.13,.81),dry),macroMix);
-    stone.albedo*=lerp(1,lerp(float3(.81,.86,.91),float3(1.14,1.12,1.09),mineral),macroMix);
+    // Turn the brown scan into pale limestone. Keep only its light and dark pattern.
+    float stoneTone=dot(stone.albedo,float3(.30,.52,.18));
+    stone.albedo=lerp(stone.albedo*1.25,stoneTone*float3(1.24,1.32,1.40),.95);
+    // Slow regional shift between blue-grey and warm grey faces.
+    stone.albedo*=lerp(float3(.82,.88,.95),float3(1.10,1.08,1.03),lerp(.5,mineral,macroMix)*.55+.45*regional);
+    stone.albedo*=1+layerTone;
+    // Ochre stains below overhangs and dark water streaks that follow the fall line.
+    float ochre=smoothstep(.60,.86,rtNoise(faceB/23+warp)*.66+.34*thick)*cliff;
+    stone.albedo*=lerp(float3(1,1,1),float3(1.17,.98,.70),ochre*.72);
+    float across=dot(P.xz,normalize(float2(-N.z,N.x)+1e-4));
+    float streak=smoothstep(.50,.84,rtNoise(float2(across/2.9,P.y/67))*.62+.38*rtNoise(float2(across/9.7,P.y/140)));
+    stone.albedo*=1-(.20+.42*chart.r)*streak*smoothstep(.42,.72,1-N.y);
     // Break up polished-looking cliffs with a second world-space fracture scale.
     LayerSample ledge=(LayerSample)0;
     [branch] if(cliff>0) ledge=projectLayerGrad(material.userdata.x,q/19.5,N,dqdx/19.5,dqdy/19.5);
     float cavity=saturate((.53-ledge.height)*1.65+(.47-stone.height)*.65);
     stone.albedo=lerp(stone.albedo,ledge.albedo,.24+.13*farMix)*(1-.32*cavity);
-    stone.bump=stone.bump*1.21+ledge.bump*(.72+.53*farMix);
+    // The rock skin already carries metre-sized facets, so the maps only add grain.
+    stone.bump=stone.bump*lerp(.82,.40,farMix)+ledge.bump*(.52+.10*farMix);
     stone.rough=clamp(.74+.24*stone.rough+.045*cavity,.78,1);
     stone.ao*=lerp(1,ledge.ao,.65)*(1-.48*cavity);
     // Reuse the oblique color projection for directional rock facets.
     float4 outcrop=bindless_textures[NonUniformResourceIndex(descriptor_index((material.userdata.x >> 16u) & 32767u))].Sample(sampler_aniso_wrap,rockUV);
     float2 slope=outcrop.xy*2-1;
     float3 facet=float3(.79*slope.x+.38*slope.y,slope.y,.61*slope.x-.41*slope.y);
-    stone.bump+=mountain*(facet-dot(facet,N)*N)*1.15;
+    stone.bump+=mountain*(facet-dot(facet,N)*N)*.62;
+    // Bedding planes catch light on their upper lip and shade the notch below.
+    float3 lip=float3(0,1,0)-N*N.y;
+    stone.bump-=lip*layerEdge*1.15;
+    stone.ao*=1-.42*saturate(layerEdge*1.5);
     float fissure=mountain*saturate((.52-fracture.a)*1.9+.58*(1-outcrop.a));
     stone.albedo*=1-.36*fissure;
     stone.ao*=1-.45*fissure;
@@ -111,19 +168,34 @@
     float gust=rtNoise(P.xz/float2(18,6)+GetTime()*float2(.24,.095)+warp);
     float mow=sin(dot(P.xz,float2(.32,.51))+3*warp.x);
     meadow*=1+.095*(gust-.5)+.041*mow*smoothstep(.45,.8,dry);
+    // Needle litter and shade under closed forest, so distant stands read as one mass.
+    meadow=lerp(meadow,dot(meadow,float3(.33,.34,.33))*float3(.46,.50,.33),smoothstep(.12,.75,chart.b)*.86);
+    // Lake pebbles and scree are washed limestone, not orange sand.
+    float pebble=dot(gravel.albedo,float3(.30,.52,.18));
+    gravel.albedo=lerp(gravel.albedo,pebble*lerp(float3(1.32,1.27,1.16),float3(1.62,1.65,1.68),scree),.85);
     float3 ground=stone.albedo*w.x+meadow*w.y+gravel.albedo*w.z*(.96-.45*wetness)+(ice.albedo*.78+.20)*w.w;
     float3 bump=stone.bump*w.x+grass.bump*w.y+gravel.bump*w.z+ice.bump*w.w;
-    bump *= 1 + .32*w.x + .18*w.z;
+    bump *= 1 + .10*w.x + .10*w.z;
     float3 relief=float3(warp.x,mineral-.5,warp.y);
     relief+=mountain*float3(fracture.a-.5,breakup,drift.a-.5)*.48;
     bump+=(relief-N*dot(N,relief))*macroMix*(.38*w.x+.12*w.y+.14*w.w);
     surface.N=normalize(N+bump*lerp(1.12,.62,farMix));
-    surface.baseColor.rgb=lerp(ground,tint,lerp(.10,.22,farMix)*(1-shore))*(.76+.48*variation);
-    // Broken shadows over pasture and ridges. No volumetric ray marching.
-    float2 cloudP=(P.xz+P.y*float2(.63,-.41)-GetTime()*float2(6,1.4))/410;
-    float shade=smoothstep(.48,.79,rtNoise(cloudP)*.77+.23*rtNoise(cloudP*3.4));
-    surface.baseColor.rgb*=lerp(float3(1,1,1),float3(.68,.73,.81),shade);
+    surface.baseColor.rgb=lerp(ground,tint,lerp(.08,.16,farMix)*(1-shore)*(1-w.x)*(1-scree))*(.80+.40*variation);
     surfaceMap.g=clamp(dot(w,float4(stone.rough,grass.rough,gravel.rough,ice.rough))*(1-.57*wetness),.17,1);
-    surfaceMap.r=lerp(1,dot(w,float4(stone.ao,grass.ao,gravel.ao,ice.ao)),.83);
+    surfaceMap.r=lerp(1,dot(w,float4(stone.ao,grass.ao,gravel.ao,ice.ao)),.83)*lerp(1,chart.a,.8);
+    // Limestone is matt. Sun glints on normal-mapped grain would shimmer.
+    surfaceMap.g=lerp(surfaceMap.g,1,.85*max(w.x,w.z)*(1-rtMood.x));
+    surface.baseColor.rgb*=1-.30*rtMood.x*(1-w.w);
+    surfaceMap.g*=1-.34*rtMood.x*(1-w.w);
+}
+// Mountain shadows beyond the last shadow map, plus drifting cloud shadows on everything outdoors.
+[branch] if(material.textures[CLEARCOATMAP].IsValid()) {
+    float sunlit=1;
+    [branch] if(charted) sunlit=lerp(1,material.textures[CLEARCOATMAP].SampleLevel(sampler_linear_clamp,reliefUV.xyxy,0).r,smoothstep(560,700,dist));
+    float2 cloudP=(surface.P.xz+surface.P.y*float2(.63,-.41)-GetTime()*float2(6,1.4))/430;
+    float overcast=smoothstep(.47,.77,rtNoise(cloudP)*.74+.26*rtNoise(cloudP*3.1));
+    sunlit*=1-.52*rtMood.y*overcast;
+    // Shade is lit by the blue sky, so it loses more red than blue.
+    surface.baseColor.rgb*=lerp(float3(.13,.17,.25),float3(1,1,1),sunlit);
 }
 #endif
