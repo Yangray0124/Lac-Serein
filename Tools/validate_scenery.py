@@ -83,6 +83,18 @@ def validate(folder: Path) -> None:
     assert np.all(cabin>height(1550+600*t,np.full_like(t,-303)))
     rail=np.c_[-2008.744+94.088*t,-204.586-272.197*t]
     assert sample.query(rail)[0].min()>30
+    # Tower and station bases must stay buried, and both viaduct ends must meet rock.
+    t=np.arange(7)/6
+    foot=31+306*t-126
+    foot[[0,-1]]+=58
+    x=1550+600*t
+    buried=np.min([height(x+i,np.full_like(x,-300+j)) for i in (-1,1) for j in (-1,1)],axis=0)-foot
+    print("Lift bases below ground",buried.round(1))
+    assert np.all(buried>0)
+    ends=np.array([[-2008.744-3*94.088/288,-204.586+3*272.197/288],[-1914.656+3*94.088/288,-476.783-3*272.197/288]])
+    ends=height(ends[:,0],ends[:,1])
+    print("Viaduct abutments",ends.round(1))
+    assert np.all((ends>134)&(ends<156))
     print("Ferry, lift, railway OK")
 
 

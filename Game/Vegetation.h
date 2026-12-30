@@ -194,7 +194,7 @@ struct Vegetation {
         mat.SetCastShadow(tree);
         mat.SetRoughness(tree?.86f:.77f);
         mat.SetSubsurfaceScatteringColor({.46f,.69f,.23f});
-        mat.SetSubsurfaceScatteringAmount(tree?.09f:.22f);
+        mat.SetSubsurfaceScatteringAmount(tree?.09f:.12f);
         return id;
     }
     static void upload(Mesh &m,ID mat,bool cards=false) {
@@ -421,6 +421,8 @@ struct Vegetation {
         maps(s,pineMat,"Pine",true);
         s.materials.GetComponent(pineMat)->SetAlphaRef(.86f);
         maps(s,grassMat,"Grass",true);
+        // The scanned blades are dry. Tint them to match the pasture beneath.
+        s.materials.GetComponent(grassMat)->SetBaseColor({1.25f,1.62f,.78f,1});
         for(unsigned i=0;i<32;i++) {
             blades[i]=s.Entity_CreateMesh("Local tuft");
             auto &blade=*s.meshes.GetComponent(blades[i]);

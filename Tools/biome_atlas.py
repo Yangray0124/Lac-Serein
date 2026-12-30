@@ -12,7 +12,7 @@ def bake(folder: Path) -> None:
     grass=Image.open(folder/"Grass.png").convert("RGBA")
     # Dry source blades. Shift them to the fresh green used by the pasture shader.
     r,g,b,a=grass.split()
-    grass=Image.merge("RGBA",(r.point(lambda v:min(255,int(v*.98))),g.point(lambda v:min(255,int(v*1.27))),b.point(lambda v:int(v*.60)),a))
+    grass=Image.merge("RGBA",(r.point(lambda v:min(255,int(v*.98))),g.point(lambda v:min(255,int(v*1.10))),b.point(lambda v:int(v*.62)),a))
     pine=Image.open(folder/"Pine.png").convert("RGBA")
     fir=Image.open(folder/"Fir.png").convert("RGBA")
     for band in range(8):

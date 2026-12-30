@@ -25,7 +25,7 @@ bool charted=all(abs(surface.P.xz)<2495);
     float grime=rtNoise(mark*.69);
     float paintMask=smoothstep(.56,.73,surface.baseColor.g);
     float wear=smoothstep(.36,.69,grime)*smoothstep(.52,.77,pit);
-    surface.baseColor.rgb*=lerp(.75,1.07,pit)*lerp(.77,1.04,grime)*(1-.73*paintMask*wear);
+    surface.baseColor.rgb*=lerp(.75,1.07,pit)*lerp(.77,1.04,grime)*(1-.26*paintMask*wear);
     surfaceMap.g=lerp(.65,.98,abs(surface.N.y));
 }
 #ifdef OBJECTSHADER_USE_UVSETS
@@ -52,6 +52,10 @@ bool charted=all(abs(surface.P.xz)<2495);
     float3 repair=material.textures[BASECOLORMAP].Sample(sampler_objectshader,roadUV.xyxy).rgb;
     surface.baseColor.rgb=lerp(surface.baseColor.rgb,repair*.66,.14+.76*wear);
     float patch=smoothstep(.67,.705,rtNoise(roadP/6.8)+.09*rtNoise(roadP/.54));
+    // The scan is cracked everywhere. Keep that for old stretches and seal most of the road.
+    float old=smoothstep(.55,.70,rtNoise(roadP/33+7));
+    float3 plain=material.textures[BASECOLORMAP].SampleLevel(sampler_objectshader,float4(.5,.5,.5,.5),9).rgb;
+    surface.baseColor.rgb=max(surface.baseColor.rgb,plain*.74*(1-old));
     surface.baseColor.rgb*=1-.24*patch;
     surfaceMap.g=saturate(surfaceMap.g+.095*(wear-.5)-.07*patch);
     [branch] if(rtMood.x>0) {

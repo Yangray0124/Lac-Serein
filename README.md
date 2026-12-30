@@ -4,11 +4,13 @@ A fictional Swiss alpine circuit preview for Windows x64. Run build.cmd with the
 
 R starts or pauses the 32 m/s camera tour. B toggles motion blur. G toggles the grading LUT. Home shows the panorama, F4 visits the bridge, F8 restores (96,50,-67), F11 faces south from the north shore. The tour has no vehicle physics. F5 adds volumetric clouds over the photographic sky.
 
+T switches to the next mood behind a short fade: clear afternoon, morning mist, golden hour, after the rain, blue hour. Y changes the mood every 75 seconds. Alt+Enter toggles borderless full screen. Pass a mood name to start in it, for example `SereinViewer.exe dx12 golden`. Assets/Sky/moods.txt holds every mood setting. Rebuild after changing a sun, shade or grade line, because Tools/daylight.py bakes them.
+
 Run python -B Tools/validate_serein.py for offline mesh, route and vegetation checks. Use python -B Tools/plot_serein.py to regenerate Build/Serein/Circuit.png.
 
 ## Circuit detail and performance
 
-`run.cmd` renders at the window's native size. `run-performance.cmd` uses spatial FidelityFX Super Resolution with temporal antialiasing, a two-thirds internal resolution on each axis, fewer shadow cascades and lighter nearby trees. Both launch in a window. Use R to start the camera tour.
+`run.cmd` renders at the window's native size. `run-performance.cmd` uses spatial FidelityFX Super Resolution with temporal antialiasing, a two-thirds internal resolution on each axis, smaller shadow maps and lighter nearby trees. Both launch in borderless full screen, so the output matches the monitor. Use R to start the camera tour.
 
 Run these commands separately from Build after a successful Release build. Each test exits automatically and replaces viewer.log and log.txt. Archive lap.csv between fixed-distance runs.
 
@@ -18,6 +20,7 @@ Run these commands separately from Build after a successful Release build. Each 
 | `SereinViewer.exe dx12 alwaysactive laptest upscale` | 1280×720 internal, 1920×1080 output, lap.csv |
 | `SereinViewer.exe dx12 alwaysactive laptest profile` | Per-pass timings in profile-1 to profile-3.jpg, not a benchmark |
 | `SereinViewer.exe dx12 alwaysactive tourtest upscale` | Continuous 32 m/s tour, tour.csv |
+| `SereinViewer.exe dx12 alwaysactive look` | Eight fixed 1920×1080 views as look-day-*.jpg. Add `moods` for all five moods |
 | `SereinViewer.exe dx12 alwaysactive survey` | 17 roadside, transport and harbour JPGs |
 | `SereinViewer.exe dx12 alwaysactive review` | 10 landscape and village JPGs |
 | `SereinViewer.exe dx12 alwaysactive verify` | Camera and debug view smoke test |
@@ -29,7 +32,7 @@ From the project root run `python -B Tools/lap_report.py Build/lap.csv` or `pyth
 The project uses [Poly Haven scans](Assets/Serein/README.md) and the meshoptimizer library already bundled with Wicked Engine. No separate asset account is required.
 
 CC0 sources from Poly Haven
-- [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) 2K HDR.
+- Skies: [Kloofendal 48d Partly Cloudy](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky), [Kloofendal 28d Misty](https://polyhaven.com/a/kloofendal_28d_misty_puresky), [Table Mountain 2](https://polyhaven.com/a/table_mountain_2_puresky), [Mud Road](https://polyhaven.com/a/mud_road_puresky) and [Belfast Sunset](https://polyhaven.com/a/belfast_sunset_puresky), all Pure Sky HDRs.
 - [Asphalt 02](https://polyhaven.com/a/asphalt_02) 1K diffuse, normal GL and ARM.
 
 ## Previous lake viewer

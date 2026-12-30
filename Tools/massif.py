@@ -193,10 +193,12 @@ def carve(h: Field, inland: Field, seed: int = 4471) -> tuple[Field, dict[str, F
     bold = ease(noise(640)*1.6-.95)
     apron = 52+206*u+470*u**3.4+u*(150*spur+40*(.4-np.abs(noise(92))))+bold*ease(u/.45)*420
     apron = np.where(inland >= .999, 1e4, apron)
-    gap = 58+np.maximum(keep-75, 0)*1.05+u*60*spur
+    gap = base+np.maximum(keep-75, 0)*1.05+u*60*spur
     rock = np.maximum(under(under(rock, apron, 28), gap, 20), 0)*ease(inland*9)
     behind = np.minimum(np.minimum(gaussian_filter(h, 6)*.70, h), np.minimum(.6*apron, gap))
     h = h+ease(inland/.35)*(np.maximum(rock, behind)-h)
+    # Lift towers and viaduct abutments were placed on the original ground.
+    h = base+ease((keep-45)/120)*(h-base)
     weight = np.maximum(weight, ease((h-90)/80)*ease((keep-55)/110)*ease((inland-.05)/.2))
     top = 1-ease((h-960)/60)
     # Large ravines first, on a coarse grid.

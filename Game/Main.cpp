@@ -413,7 +413,15 @@ struct Viewer final : runtime::View
                 }
                 if(v.distance==-4) {fly.pos=route.sample(1790); fly.yaw+=1.f; fly.pitch=-.23f;}
                 if(v.distance==-5) overlook("Serein/Houses.bin",48,15);
-                if(v.distance==0) {fly.pos={-523,5,-961}; fly.yaw=2.39f; fly.pitch=-.12f;}
+                if(v.distance==0) {
+                    struct {float x,z,y,c,s;} p;
+                    std::ifstream in("Serein/Piers.bin",std::ios::binary);
+                    if(in.read((char*)&p,sizeof p)) {
+                        // Stand off the end of the first pier and look back along it.
+                        fly.pos={p.x+p.c*46-p.s*17,4.6f,p.z+p.s*46+p.c*17};
+                        fly.yaw=atan2f(p.x+p.c*12-fly.pos.x,p.z+p.s*12-fly.pos.z); fly.pitch=-.07f;
+                    }
+                }
             }
             if(readyFrames%72==0 && index<std::size(views)) {
                 runtime::capture(views[index].file);
@@ -455,7 +463,11 @@ struct Viewer final : runtime::View
             case 450: runtime::capture("drive.jpg"); route.touring=false;
                 overlook("Serein/Houses.bin",34,7); break;
             case 540: runtime::capture("chalet.jpg");
-                fly.pos={200,330,1405}; fly.yaw=.36f; fly.pitch=.09f; break;
+            {
+                fly.pos=route.sample(3700);
+                auto q=route.sample(3716);
+                fly.yaw=atan2f(q.x-fly.pos.x,q.z-fly.pos.z)+.62f; fly.pitch=.24f; break;
+            }
             case 630: runtime::capture("cliff.jpg");
                 route.travel=1210; route.touring=true; break;
             case 720: runtime::capture("approach.jpg");break;
@@ -492,11 +504,14 @@ struct Viewer final : runtime::View
             case 300:
                 runtime::capture("reset.jpg");
                 log << "Reset Z " << fly.pos.z << std::endl;
+                log << "Mood " << moods.list[moods.current].name;
                 shoreline();
+                taps['T']=true;
                 hud=false;
                 break;
             case 360:
                 runtime::capture("shore.jpg");
+                log << " to " << moods.list[moods.current].name << " after T, fade " << fade << std::endl;
                 PostMessage(h, WM_CLOSE, 0, 0);
                 verify = false;
                 break;
