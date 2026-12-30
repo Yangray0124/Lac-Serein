@@ -1,0 +1,19 @@
+# 湖區應用程式
+
+F1 是獨立 CMake 消費端，透過 ENGINE_DIR 指向另一個 Git 工作目錄（預設 ../Engine）。runtime_app 建立 LakeViewer.exe，連結 Runtime::Runtime。第三方來源由引擎提供。舊 ThirdParty 目錄只保留本機備份，不再引用。
+
+Game/Main.cpp 實作 runtime::View，決定相機初始值、場景、HUD、快捷鍵與驗證腳本。Game/Terrain.h 設定本場景的湖面、天空與陽光。引擎提供 Win32、輸入、攝影機、網格讀取及渲染生命週期。
+
+Tools/bake.py 使用 Assets/Terrain/AlpineLake 的 GAEA 20250724/005 同版高度與底色，產生 ALP1。5 km 正方形，7686 對應湖面 0 m，24711 校準為最高峰 1000 m。水下深度依鄰域覆蓋率調整為約 0.4 至 4.4 m。CMake 監測原圖與轉換程式變更。
+
+Phase 2 使用 Game/SurfacePolicy.hlsli 控制四層材質。Tools/bake.py 額外產生 12 km 遠景 Ridges.bin。F4 湖岸視角，Home 回到空中。
+Phase 2.5 由 Tools/pack.py 打包兩張 RGBA 紋理。Game/SurfacePolicy.hlsli 控制世界座標細節尺度、湖岸濕度、色差和四層高度權重。
+Phase 2.5.4 Tools/refine.py 以 SciPy 產生 Land.tri 作為主網格，ALP1 保留為基準與遠景。密度 1/2/6，交界共用頂點。遊戲開啟 HBAO、螢幕空間接觸陰影及四段方向光陰影。
+Phase 2.5.5 Game/Terrain.h 設定天空、雲影、高度霧與光源。Game/Main.cpp 控制 ACES 與自動曝光，遠山共用主地形材質索引。SurfacePolicy 以世界座標、坡向與海拔模擬草地乾濕與岩層。
+Phase 2.6 Tools/scatter.py 依 Land.tri 三角形面積與坡度散布 Fir.bin、Grass.bin。Game/Vegetation.h 分區建立頂點風權重網格並限制繪製距離。Tools/water.cmake 只修改 Build 內的湖面像素著色器。
+Phase 2.6.1 由 Game/Vegetation.h 在場景更新前調度。Grass.bin 為 GRS3、102401 個 uint32 偏移、102400 個 float 最高點及 XYZ 座標，16 m 分區。草地最多 7 × 7 區，樹木近景最多 3 × 3 個 96 m 區，移出後換回原網格。每層每幀最多建立一區。
+2.6.2 近景樹改為 32 種固定局部網格實例，近景物件池按分區替換遠景樹群。遠山重用岩石與雪圖的顏色、高度通道。
+Phase 2.7 Tools/foliage.py 自 Assets/Vegetation 製作近景松枝、草葉和樹皮的顏色與法線貼圖。近樹兩個材質分區，遠樹維持簡化模型。run.cmd 指向 LakeViewer27.exe。開場與 F8 固定在 (96, 50, -67)，Home 保留全景。
+賽道規劃沿主湖岸環繞一圈，預留俯視圖下方陸地斷口作跨水橋位。後續先量測高程、坡度及橋台位置，尚未生成道路與橋梁。
+2.7.1 Build/Lake271 存放獨立地形與植被資料，run.cmd 使用 LakeViewer271.exe。低坡限制平滑，草叢使用 32 種固定模型，30 m 內取最近 2048 叢。Tools/audit_slopes.py 檢查低坡局部高度差。
+目前主線為 Lac Serein，流程見 AGENTS.md。新圖用 Tools/serein.py 與 Game/Circuit.h。舊版保留 Build/Lake271 和 run-lake271.cmd。

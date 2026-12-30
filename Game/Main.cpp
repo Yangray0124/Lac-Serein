@@ -1,0 +1,417 @@
+#include "Terrain.h"
+#include "Circuit.h"
+#include "Lakeshore.h"
+#include "Vegetation.h"
+#include <runtime/SurfaceLayers.h>
+#include <cstdio>
+#include <chrono>
+#include <runtime/Runtime.h>
+using namespace DirectX;
+struct Viewer final : runtime::View
+{
+    alpine::Sectors sectors;
+    alpine::Lakeshore shore;
+    runtime::Terrain terrain, ridges;
+    runtime::SurfaceLayers layers;
+    runtime::FlyCamera fly;
+    bool hud = true, wire = false, height = false, preview = false, verify = false;
+    bool review=false, roadside=false, forestCheck=false;
+    bool survey=false,bench=false,continuous=false,profile=false;
+    bool pipelineReady=false;
+    std::ofstream timings;
+    std::chrono::steady_clock::time_point last;
+    bool clouds = false;
+    alpine::Circuit route;
+    alpine::Vegetation plants;
+    bool foliage = true, trees = true, grass = true;
+    void home()
+    {
+        fly.speed = 90;
+        fly.pos = {-420, 545, -1800};
+        fly.yaw = .24f;
+        fly.pitch = -.27f;
+    }
+    void lakeStart()
+    {
+        fly.pos = {96, 50, -67};
+        fly.yaw = .12f;
+        fly.pitch = -.038f;
+        fly.speed = 35;
+    }
+    void shoreline()
+    {
+        fly.pos = {-95, 18.3f, -1132};
+        fly.pitch = -0.12f;
+        fly.yaw = 1.23f;
+        fly.speed = 6;
+    }
+    void Load() override
+    {
+        wi::renderer::SetOcclusionCullingEnabled(true);
+        bool fast=wi::arguments::HasArgument("upscale");
+        profile=wi::arguments::HasArgument("profile");
+        if(profile) wi::profiler::SetEnabled(true);
+        wi::renderer::SetShadowProps2D(fast?1152:1536);
+        setExposure(1.04f);
+        setContrast(1.024f);
+        setSaturation(.955f);
+        setColorGradingEnabled(true);
+        setMotionBlurStrength(18.f);
+        setTonemap(wi::renderer::Tonemap::ACES);
+        setEyeAdaptionKey(0.19f);
+        setEyeAdaptionRate(1.4f);
+        setBloomThreshold(2.0f);
+        setBloomEnabled(true);
+        setShadowsEnabled(true);
+        setAO(AO_HBAO);
+        setAOPower(1.18f);
+        setAORange(2.4f);
+        wi::renderer::SetScreenSpaceShadowsEnabled(true);
+        setScreenSpaceShadowRange(1.6f);
+        setScreenSpaceShadowSampleCount(fast?6:8);
+        setReflectionsEnabled(true);
+        setSSREnabled(false);
+        setFXAAEnabled(false);
+        wi::renderer::SetTemporalAAEnabled(true);
+        if(fast) {
+            resolutionScale=2.f/3.f;
+            setFSREnabled(true);
+            setFSRSharpness(.28f);
+        }
+        wi::RenderPath3D::Load();
+        lakeStart();
+    }
+    void start() override
+    {
+        setEyeAdaptionEnabled(true);
+        setMotionBlurEnabled(true);
+        terrain.createIndexed(*scene, "Serein/Land.tri");
+        route.load();
+        sectors.create(*scene,terrain,route.line);
+        if (terrain.peak != 1000.f)
+            throw std::runtime_error("Expected summit at 1000 m");
+        layers.bind(*scene->materials.GetComponent(terrain.materialID),
+            {"Surfaces/rock_face_03","Surfaces/aerial_grass_rock","Surfaces/gravelly_sand","Surfaces/snow_02"}, true);
+        ridges.create(*scene,"Serein/Ridges.bin");
+        auto &outer = *scene->materials.GetComponent(ridges.materialID);
+        outer.userdata = scene->materials.GetComponent(terrain.materialID)->userdata;
+        outer.SetOcclusionEnabled_Primary(true);
+        outer.SetDirty();
+        alpine::environment(*scene);
+        route.create(*scene);
+        alpine::Scenery::create(*scene,route);
+        alpine::Districts::create(*scene,route);
+        shore.create(*scene,route);
+        plants.create(*scene,route);
+        survey=wi::arguments::HasArgument("survey");
+        if(survey) hud=false;
+        continuous=wi::arguments::HasArgument("tourtest");
+        bench=continuous || wi::arguments::HasArgument("laptest");
+        if(bench) { hud=false; route.touring=true; }
+
+        forestCheck=wi::arguments::HasArgument("forestcheck");
+        roadside=!forestCheck && wi::arguments::HasArgument("roadside");
+        review=!forestCheck && !roadside && wi::arguments::HasArgument("review");
+        if(review || roadside || forestCheck) hud=false;
+        preview = wi::arguments::HasArgument("preview");
+        verify = wi::arguments::HasArgument("verify");
+    }
+    void tick(float dt) override
+    {
+        auto &taps = input.taps;
+        if(taps[VK_HOME] || taps[VK_F4] || taps[VK_F8] || taps[VK_F11]) route.touring=false;
+        if(taps['R']) route.touring=!route.touring;
+        if(taps['B']) setMotionBlurEnabled(!getMotionBlurEnabled());
+        if(taps['G']) setColorGradingEnabled(!getColorGradingEnabled());
+        if (taps[VK_HOME])
+            home();
+        if (taps[VK_F8]) lakeStart();
+        if (taps[VK_F4]) shoreline();
+        if (taps[VK_F7]) foliage=!foliage;
+        if (taps[VK_F9]) grass=!grass;
+        if (taps[VK_F10]) trees=!trees;
+        shore.update(*scene,dt);
+        if(taps[VK_F7] || taps[VK_F9]) for(auto id:shore.plants) scene->objects.GetComponent(id)->SetRenderable(foliage && grass);
+        if (taps[VK_F7] || taps[VK_F9] || taps[VK_F10])
+            plants.visible(*scene,foliage && trees,foliage && grass);
+        if (taps[VK_F11]) {
+            fly.pos={92,380,720};
+            fly.yaw=2.7f;
+            fly.pitch=-.31f;
+            fly.speed=35;
+        }
+        if (taps[VK_F5])
+        {
+            clouds = !clouds;
+            auto &sky = scene->weathers[0];
+            sky.SetVolumetricClouds(clouds);
+            sky.SetVolumetricCloudsCastShadow(clouds);
+        }
+        if (taps[VK_F6])
+        {
+            wi::graphics::GetDevice()->WaitForGPU();
+            setEyeAdaptionEnabled(!getEyeAdaptionEnabled());
+        }
+        if (taps[VK_F1])
+            hud = !hud;
+        if (taps[VK_F2])
+        {
+            wire = !wire;
+            wi::renderer::SetWireframeMode(wire ? wi::renderer::WIREFRAME_ONLY : wi::renderer::WIREFRAME_DISABLED);
+        }
+        if (taps[VK_F3])
+        {
+            height = !height;
+            wi::graphics::GetDevice()->WaitForGPU();
+            sectors.heightView(*scene, height);
+        }
+        if(route.touring) {
+            if(continuous) route.travel=readyFrames>150?route.travel+32.f*std::min(dt,.08f):0.f;
+            else if(bench) route.travel=readyFrames>150?(readyFrames-150)*3.f:0.f;
+            else route.travel=fmodf(route.travel+32.f*std::min(dt,.08f),route.arc.back());
+            fly.pos=route.sample(route.travel);
+            auto p=route.sample(route.travel+15.f);
+            fly.yaw=atan2f(p.x-fly.pos.x,p.z-fly.pos.z);
+            fly.pitch=atan2f(p.y-fly.pos.y,15.f)-.034f;
+            fly.update(*camera,{},0);
+        } else fly.update(*camera,input,dt);
+        if (foliage && trees) {
+            auto mode=alpine::Vegetation::TreeView::Auto;
+            if(forestCheck && readyFrames<180)
+                mode=readyFrames<90 ? alpine::Vegetation::TreeView::Detailed : alpine::Vegetation::TreeView::Distant;
+            plants.streamTrees(*scene,fly.pos,mode);
+        }
+        if (foliage && grass) plants.streamGrass(*scene,fly.pos);
+        camera->zNearP = 0.3f;
+        camera->zFarP = 10000;
+        camera->fov = XMConvertToRadians(57.f);
+        camera->UpdateCamera();
+    }
+    void PreRender() override
+    {
+        if(pipelineReady) wi::RenderPath3D::PreRender();
+    }
+    void Render() const override
+    {
+        if(pipelineReady) wi::RenderPath3D::Render();
+    }
+    void Compose(wi::graphics::CommandList cmd) const override
+    {
+        if(!pipelineReady) {
+            wi::font::Params loading(32,42,22);
+            wi::font::Draw("Lac Serein   /   Preparing scenery",loading,cmd);
+            return;
+        }
+        wi::RenderPath3D::Compose(cmd);
+        if (!hud)
+            return;
+        auto label = [&](float x, float y, int size, const char *text, wi::Color color) {
+            wi::font::Params p(x, y, size);
+            p.color = color;
+            p.shadowColor = wi::Color(0, 12, 22, 230);
+            wi::font::Draw(text, p, cmd);
+        };
+        wi::Color white(249, 252, 252), mint(154, 255, 225);
+        label(26, 22, 15, "A L P I N E    /    0 2", mint);
+        label(25, 42, 30, "Lac Serein", white);
+        label(26, 81, 15, height ? "ELEVATION    /    0 - 1,000 M" : "SWISS ALPS    /    9.57 KM", white);
+        char line[160];
+        snprintf(line, sizeof line, "F5  Clouds %s     F6  Exposure %s", clouds ? "ON" : "OFF",
+                 getEyeAdaptionEnabled() ? "AUTO" : "FIXED");
+        label(26, 104, 14, line, white);
+        label(26, 125, 14, foliage ? "F7  Plants ON     F8  Lake" : "F7  Plants OFF    F8  Lake", white);
+        snprintf(line,sizeof line,"F9 Grass %s   F10 Trees %s   F11 North",
+                 grass && foliage ? "ON":"OFF", trees && foliage ? "ON":"OFF");
+        label(26,146,14,line,white);
+        snprintf(line,sizeof line,"R  Tour %s    B  Blur %s    G  Grade %s",route.touring?"ON":"OFF",
+                 getMotionBlurEnabled()?"ON":"OFF",getColorGradingEnabled()?"ON":"OFF");
+        label(26,167,14,line,white);
+        snprintf(line, sizeof line, "%.0f FPS    /    X %.0f    Y %.0f    Z %.0f m    /    %.0f m/s", fps, fly.pos.x,
+                 fly.pos.y, fly.pos.z, route.touring?32.f:fly.speed);
+        label(26, GetLogicalHeight() - 66, 16, line, white);
+        label(26, GetLogicalHeight() - 40, 14,
+              "WASD  Fly     Q/E  Altitude     L/R drag  Look     Wheel  Speed     Shift  Boost     Home  Reset     F1  HUD "
+              "    F2  Mesh     F3  Height    F4  Bridge",
+              white);
+    }
+    unsigned readyFrames = 0;
+    void afterFrame(HWND h, std::ostream &log) override
+    {
+        auto &taps = input.taps;
+        auto &keys = input.keys;
+        // Wicked publishes finished pipelines on EVENT_THREAD_SAFE_POINT
+        // at the beginning of the next frame. Never draw meshes before it.
+        if(!pipelineReady) {
+            if(!wi::renderer::IsPipelineCreationActive()) {
+                pipelineReady=true;
+                log<<"pipeline ready after "<<frames<<" loading frames"<<std::endl;
+            }
+            return;
+        }
+        ++readyFrames;
+        if(bench) {
+            using Clock=std::chrono::steady_clock;
+            if(readyFrames==30) {
+                wi::graphics::GetDevice()->WaitForGPU();
+                SetWindowLongPtr(h,GWL_STYLE,WS_POPUP|WS_VISIBLE);
+                SetWindowPos(h,nullptr,0,0,1920,1080,SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+            }
+            if(readyFrames==150) {
+                RECT r{}; GetClientRect(h,&r);
+                auto size=GetInternalResolution();
+                log<<"lap "<<r.right<<"x"<<r.bottom<<" internal "<<size.x<<"x"<<size.y<<std::endl;
+                bool fast=wi::arguments::HasArgument("upscale");
+                if(r.right!=1920 || r.bottom!=1080 || size.x!=(fast?1280u:1920u) || size.y!=(fast?720u:1080u)) {
+                    log<<"lap rejected, unexpected render size"<<std::endl;
+                    bench=false;
+                    route.touring=false;
+                    PostMessage(h,WM_CLOSE,0,0);
+                    return;
+                }
+                timings.exceptions(std::ios::failbit|std::ios::badbit);
+                timings.open(continuous?"tour.csv":"lap.csv");
+                timings<<"metres,ms\n";
+                last=Clock::now();
+            } else if(readyFrames>150) {
+                auto now=Clock::now();
+                timings<<route.travel<<","<<std::chrono::duration<double,std::milli>(now-last).count()<<"\n";
+                last=now;
+                // Pass timings are drawn on screen. Captures stall, so never use these laps as benchmarks.
+                if(profile && readyFrames%1000==0) runtime::capture(("profile-"+std::to_string(readyFrames/1000)+".jpg").c_str());
+                if(route.travel>=route.arc.back()) {
+                    timings.close();
+                    log<<"lap complete "<<route.arc.back()<<std::endl;
+                    PostMessage(h,WM_CLOSE,0,0);
+                }
+            }
+            return;
+        }
+        if(survey) {
+            static constexpr struct {float distance,yaw,pitch; const char *file;} views[]={
+                {391,0,-.04f,"pavement.jpg"}, {960,-.39f,-.06f,"terrace.jpg"},
+                {2150,.36f,-.035f,"station.jpg"}, {3750,.22f,.04f,"cut.jpg"},
+                {3810,0,.02f,"portal.jpg"},{3942,0,.03f,"gallery.jpg"},
+                {4048,0,0,"exit.jpg"},{5370,.39f,-.03f,"field.jpg"},
+                {8380,0,-.045f,"hamlet.jpg"},{0,0,0,"marina.jpg"},
+                {-1,0,0,"arches.jpg"},{-2,0,0,"lift.jpg"},{-3,0,0,"ferry.jpg"},
+                {-4,0,0,"verge.jpg"},{-5,0,0,"cottages.jpg"},{879,.67f,.04f,"arrival.jpg"},{8954,.82f,.02f,"shops.jpg"}};
+            size_t index=(readyFrames-1)/72;
+            if(readyFrames%72==1 && index<std::size(views)) {
+                auto v=views[index];
+                fly.pos=route.sample(std::max(0.f,v.distance));
+                auto q=route.sample(v.distance+16);
+                fly.yaw=atan2f(q.x-fly.pos.x,q.z-fly.pos.z)+v.yaw;
+                fly.pitch=v.pitch;
+                if(v.distance==-1) {fly.pos={-1812,105,-322}; fly.yaw=-1.69f; fly.pitch=.11f;}
+                if(v.distance==-2) {fly.pos={1639,76,-392}; fly.yaw=.72f; fly.pitch=.19f;}
+                if(v.distance==-3) {
+                    auto p=scene->transforms.GetComponent(shore.launch)->translation_local;
+                    fly.pos={p.x+15,4,p.z-26}; fly.yaw=-.41f; fly.pitch=-.11f;
+                }
+                if(v.distance==-4) {fly.pos=route.sample(1790); fly.yaw+=1.f; fly.pitch=-.23f;}
+                if(v.distance==-5) {fly.pos={-962,52,-741}; fly.yaw=-2.39f; fly.pitch=-.23f;}
+                if(v.distance==0) {fly.pos={-523,5,-961}; fly.yaw=2.39f; fly.pitch=-.12f;}
+            }
+            if(readyFrames%72==0 && index<std::size(views)) {
+                runtime::capture(views[index].file);
+                log<<views[index].file<<" "<<fps<<" FPS"<<std::endl;
+                if(index+1==std::size(views)) PostMessage(h,WM_CLOSE,0,0);
+            }
+            return;
+        }
+        if(forestCheck) {
+            switch(readyFrames) {
+            case 1: fly.pos=route.sample(1300); fly.yaw=.61f; fly.pitch=-.046f; break;
+            case 90: runtime::capture("forest-detail.jpg"); break;
+            case 180: runtime::capture("forest-distant.jpg"); break;
+            case 270: runtime::capture("forest-auto.jpg"); fly.yaw=1.345f; break;
+            case 360: runtime::capture("forest-road.jpg"); PostMessage(h,WM_CLOSE,0,0); break;
+            }
+        }
+        if(roadside) {
+            auto approach=[&](float distance) {
+                fly.pos=route.sample(distance);
+                auto p=route.sample(distance+15.f);
+                fly.yaw=atan2f(p.x-fly.pos.x,p.z-fly.pos.z);
+                fly.pitch=atan2f(p.y-fly.pos.y,15.f);
+            };
+            switch(readyFrames) {
+            case 1: approach(25); break;
+            case 90: runtime::capture("bridge-lamps.jpg"); approach(603); break;
+            case 180: runtime::capture("turn-left.jpg"); approach(2641); break;
+            case 270: runtime::capture("turn-right.jpg"); PostMessage(h,WM_CLOSE,0,0); break;
+            }
+        }
+        if(review && readyFrames%90==0) {
+            log<<"view "<<readyFrames<<" FPS "<<fps<<std::endl;
+            switch(readyFrames) {
+            case 90: runtime::capture("lake.jpg"); home(); break;
+            case 180: runtime::capture("wide.jpg"); fly.pos={220,63,1137}; fly.yaw=.73f; fly.pitch=-.19f; break;
+            case 270: runtime::capture("village.jpg"); fly.pos=route.sample(1300); break;
+            case 360: runtime::capture("grove.jpg"); route.travel=4200; route.touring=true; break;
+            case 450: runtime::capture("drive.jpg"); route.touring=false;
+                fly.pos={-993,41,-774}; fly.yaw=.73f; fly.pitch=-.05f; break;
+            case 540: runtime::capture("chalet.jpg");
+                fly.pos={200,330,1405}; fly.yaw=.36f; fly.pitch=.09f; break;
+            case 630: runtime::capture("cliff.jpg");
+                route.travel=1210; route.touring=true; break;
+            case 720: runtime::capture("approach.jpg");break;
+            case 810: runtime::capture("pass.jpg");route.touring=false;
+                fly.pos={-853,27.2f,-902}; fly.yaw=2.76f; fly.pitch=-.53f; break;
+            case 900: runtime::capture("turf.jpg"); PostMessage(h,WM_CLOSE,0,0);break;
+            }
+        }
+        if (verify)
+        {
+            switch (readyFrames)
+            {
+            case 100:
+                taps[VK_F1] = true;
+                break;
+            case 130:
+                runtime::capture("hud.jpg");
+                taps[VK_F1] = taps[VK_F2] = true;
+                break;
+            case 170:
+                runtime::capture("wire.jpg");
+                taps[VK_F2] = taps[VK_F3] = true;
+                break;
+            case 210:
+                runtime::capture("height.jpg");
+                taps[VK_F3] = true;
+                keys[87] = true;
+                break;
+            case 255:
+                keys[87] = false;
+                taps[VK_HOME] = true;
+                log << "Camera moved to Z " << fly.pos.z << std::endl;
+                break;
+            case 300:
+                runtime::capture("reset.jpg");
+                log << "Reset Z " << fly.pos.z << std::endl;
+                shoreline();
+                hud=false;
+                break;
+            case 360:
+                runtime::capture("shore.jpg");
+                PostMessage(h, WM_CLOSE, 0, 0);
+                verify = false;
+                break;
+            }
+        }
+        if (readyFrames == 150 && preview)
+        {
+            preview = false;
+            runtime::capture("AlpineLake.jpg");
+        }
+    }
+};
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR args, int)
+{
+    static Viewer view;
+    return runtime::run(L"Lac Serein   /   Terrain Preview", view, args);
+}
+
+
+
+

@@ -1,0 +1,24 @@
+# Rules
+
+- 保留 GAEA、Blender 和 GLB 原始資產。產出放在 Build，禁止直接修改 ThirdParty。
+- 修改前讀本檔、CURRENT_TASK.md、RULES.md 和 ARCHITECTURE.md。交接檔只留本機，不納入 Git。
+- Python 函式和類別欄位使用明確型別。地形變更後執行 python -B Tools/validate_serein.py，檢查接縫、植被、環線、橋位、峰高和路面淨空。
+- 預設僅離線編譯。實機驗證需區分新舊版本的 Build/viewer.log 和 Build/log.txt。
+
+# Architecture
+
+本專案是 Windows C++ 瑞士山湖賽道預覽。build.cmd 透過 CMake 和相鄰的 Engine 建置，run.cmd 從 Build 執行 SereinViewer.exe。遊戲資產和參數留在此專案。
+
+Tools/serein.py 生成閉合中心線、地形、調色表與霧粒子。Tools/refine.py 細分主網格，Tools/bake.py 的 backdrop 生成遠山，Tools/scatter.py 依三角形與道路淨空配置植被。新圖資料位於 Build/Serein，舊資料留在 Build/Lake271。
+
+Game/Main.cpp 載入場景、相機和快捷鍵。Game/Circuit.h 將 Circuit.bin 的 6144 個 XYZ 公尺座標展開成路面、標線、橋梁和巡覽路線。Game/Terrain.h 設定天空、光照、湖面和粒子，Game/SurfacePolicy.hlsli 混合地表材質，Game/Vegetation.h 管理樹草。相鄰 Engine 提供 Wicked Engine、輸入、渲染生命週期與通用網格讀取。
+Tools/serein.py 用獨立湖岸控制點生成地形，同時輸出 Houses.bin 與 Stones.bin。Game/Scenery.h 將木屋、石群和道路設施合併到同一個靜態網格。Tools/measure_vehicle.py 量測未載入場景的 V27 車輛靜態尺寸。
+Tools/landscape.py 依實際地形取樣村落、碼頭、路肩與遠景植物，先產出 Village.bin 再由 scatter.py 避開建築。Tools/biome_atlas.py 將既有 CC0 貼圖和程序花葉打包成 Biome.png。Game/Vegetation.h 的 biome 依距離分區繪製，Game/Scenery.h 補上村莊及橋岸設施。
+Tools/foliage.py 從 Assets/Serein 的 Poly Haven Fir Tree 01 裁取枝葉。Vegetation.h 合併 Forest.bin 與 Fir.bin，在 72 公尺分區切換遠景交叉片與近景共用樹木網格。Scenery.h 依木板、灰泥、石板瓦和玻璃拆分建築材質。從 Build 執行 SereinViewer.exe dx12 alwaysactive review 會依序覆寫 lake、wide、village、grove、drive、chalet、cliff、approach、pass、turf 十張 JPG，記錄 viewer.log 並自動退出。
+Game/Circuit.h 在柏油材質設定 userdata.x 為 0x41535048，讓 Game/SurfacePolicy.hlsli 用世界座標混合第二層磨耗，與地形材質旗標分開。Tools/serein.py 負責主稜及路旁屋址，Tools/bake.py 的 backdrop 生成外圍山脊。Game/Scenery.h 依 Village.bin 的位置及朝向生成旅館、教堂、農舍和木屋。
+從 Build 執行 SereinViewer.exe dx12 alwaysactive roadside 可依巡覽方向檢查道路設施，擷取 bridge-lamps.jpg、turn-left.jpg 和 turn-right.jpg 後自動退出。
+從 Build 執行 SereinViewer.exe dx12 alwaysactive forestcheck，在同一鏡位比較已載入分區的立體樹、遠景樹與正常切換，另拍駕駛視角，產生 forest-detail、forest-distant、forest-auto、forest-road 四張 JPG。遠景針葉林獨立材質共用 Biome.png。
+
+Phase 3 將地形、道路和設施改由 Game/Sectors.h 分區，地形共用邊界頂點及法線，簡化網格鎖邊。道路中心線 20 公尺內的地形頂點在各級簡化中保持不變，避免遠景地形蓋住路面，因此 Circuit::load 要先於 Sectors::create。Tools/outcrops.py 與 Tools/habitat.py 在 Biome 後生成掃描模型、錨點、步道及林下植物。Game/Crags.h 管理掃描模型的共用網格，Game/Districts.h 建立路旁設施和棚洞，Game/Lakeshore.h 管理水岸、石拱橋、纜車與遊船。Tools/biome_atlas.py 另輸出 Conifers.png，遠樹使用兩個方向的樹冠圖。Tools/water.cmake 僅處理 Build 內的投影和水面著色器副本。
+
+run-performance.cmd 啟用 upscale，run.cmd 保留原生解析度。Game/Main.cpp 的 laptest、tourtest、survey 驗證方式見 README.md。Tools/lap_report.py 讀取整圈幀時間，Tools/validate_scenery.py 檢查場景錨點與路線距離。

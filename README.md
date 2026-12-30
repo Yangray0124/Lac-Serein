@@ -1,0 +1,76 @@
+# Lac Serein
+
+A fictional Swiss alpine circuit preview for Windows x64. Run build.cmd with the sibling Engine checkout in place, then run.cmd. The local run-lake271.cmd launcher uses the retained legacy build. The old executable is not rebuilt by this target.
+
+R starts or pauses the 32 m/s camera tour. B toggles motion blur. G toggles the grading LUT. Home shows the panorama, F4 visits the bridge, F8 restores (96,50,-67), F11 faces south from the north shore. The tour has no vehicle physics. F5 adds volumetric clouds over the photographic sky.
+
+Run python -B Tools/validate_serein.py for offline mesh, route and vegetation checks. Use python -B Tools/plot_serein.py to regenerate Build/Serein/Circuit.png.
+
+## Circuit detail and performance
+
+`run.cmd` renders at the window's native size. `run-performance.cmd` uses spatial FidelityFX Super Resolution with temporal antialiasing, a two-thirds internal resolution on each axis, fewer shadow cascades and lighter nearby trees. Both launch in a window. Use R to start the camera tour.
+
+Run these commands separately from Build after a successful Release build. Each test exits automatically and replaces viewer.log and log.txt. Archive lap.csv between fixed-distance runs.
+
+| Command | Output |
+| --- | --- |
+| `SereinViewer.exe dx12 alwaysactive laptest` | Native 1920×1080, lap.csv every 3 metres |
+| `SereinViewer.exe dx12 alwaysactive laptest upscale` | 1280×720 internal, 1920×1080 output, lap.csv |
+| `SereinViewer.exe dx12 alwaysactive laptest profile` | Per-pass timings in profile-1 to profile-3.jpg, not a benchmark |
+| `SereinViewer.exe dx12 alwaysactive tourtest upscale` | Continuous 32 m/s tour, tour.csv |
+| `SereinViewer.exe dx12 alwaysactive survey` | 17 roadside, transport and harbour JPGs |
+| `SereinViewer.exe dx12 alwaysactive review` | 10 landscape and village JPGs |
+| `SereinViewer.exe dx12 alwaysactive verify` | Camera and debug view smoke test |
+
+The benchmark ignores initial pipeline compilation and discards 150 warmup frames. The timer measures wall time between completed application iterations, including presentation and CPU work. The fixed-distance lap includes the first sample at or past the finish. The normal tour uses elapsed frame time capped at 80 ms per update. Both test modes temporarily size only their own window. Check the logged dimensions before interpreting the results.
+
+From the project root run `python -B Tools/lap_report.py Build/lap.csv` or `python -B Tools/lap_report.py Build/tour.csv`. Run `python -B Tools/validate_scenery.py` for the extra landmark and path checks. The checks sample terrain and design envelopes. They do not simulate car collisions.
+
+The project uses [Poly Haven scans](Assets/Serein/README.md) and the meshoptimizer library already bundled with Wicked Engine. No separate asset account is required.
+
+CC0 sources from Poly Haven
+- [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) 2K HDR.
+- [Asphalt 02](https://polyhaven.com/a/asphalt_02) 1K diffuse, normal GL and ARM.
+
+## Previous lake viewer
+
+# Lake Viewer
+
+Windows x64 scene application. Keep the Runtime checkout in ../Engine and run its build.cmd once to fetch Wicked Engine. Install Python 3 with NumPy, Pillow and SciPy. Run build.cmd here to compile LakeViewer and bake terrain, then run run.cmd. For another SDK location pass -DENGINE_DIR=<absolute-path> to CMake.
+
+The game owns all source images, model files, environment presets and UI. The original map.glb is flat and unused. The original vehicle models are reserved for a later stage.
+
+WASD flies, Q/E moves down/up, left or right drag looks around, wheel adjusts speed and Shift accelerates. Home resets the camera. F1 toggles labels, F2 shows wireframe, F3 toggles height colors. Escape exits. No collision yet.
+
+Build/LakeViewer271.exe dx12 alwaysactive verify runs the 300-frame visual checks and exits. The preview argument writes AlpineLake.jpg. The first launch compiles shaders.
+
+## Surface preview
+
+F4 moves to the shore at 6 m/s. Home restores the aerial view and 90 m/s. Verification saves shore.jpg after the camera reset check. Wait for first-run shader compilation before comparing views.
+
+The four 2K diffuse and OpenGL normal pairs in Assets/Surfaces are CC0 assets from [Poly Haven](https://polyhaven.com/license).
+
+- [Rock Face 03](https://polyhaven.com/a/rock_face_03)
+- [Aerial Grass Rock](https://polyhaven.com/a/aerial_grass_rock)
+- [Gravelly Sand](https://polyhaven.com/a/gravelly_sand)
+- [Snow 02](https://polyhaven.com/a/snow_02)
+
+The 12 km backdrop is visual scenery outside the 5 km primary grid. It is generated from the source relief and does not represent surveyed terrain.
+
+## Phase 2.5
+
+Double-click run.cmd to start the existing Release build. After changing source files, run build.cmd before run.cmd. First launch may recompile shaders. F4 selects the shore, Home returns to the overview, F1 hides the HUD and Esc exits.
+
+Tools/pack.py packs the corresponding Poly Haven 2K displacement and ARM maps from the four sources above with the existing color and normal maps. No runtime network access is needed. Height affects layer transitions, not geometry. Offline shader checks use DXC HLSL 2021 and ps_6_6.
+
+Phase 2.5.4 uses Build/Land.tri. Run python -B Tools/validate_mesh.py after rebuilding to test winding, shared edges and peak. Hold either mouse button and move to look, F4 visits the shore, F2 toggles wireframe. Raw relative mouse input supports continuous yaw.
+Phase 2.5.5 starts with volumetric clouds and automatic exposure enabled. F5 toggles clouds and their shadows. F6 switches between automatic and fixed exposure. F1 toggles the status display.
+Phase 2.6 adds procedural conifers across the main terrain and a grass test patch within 155 m of the F4 shore. F7 toggles vegetation visibility. Compare FPS from a fixed camera after shader compilation. Trees cast shadows, grass only receives them.
+Phase 2.6.1 replaces the shoreline-only grass test. Meadows stream across eligible terrain on the 5 km map. Close fir branches and grass load progressively after teleporting. Run python -B Tools/validate_plants.py after building. Keep the Build data files alongside the matching executable.
+
+Phase 2.7 starts at (96, 50, -67). F8 returns to this view, Home retains the panorama and F4 selects the shore. See Assets/Vegetation/README.md for the foliage sources.
+
+Phase 2.7.1 uses Build/Lake271 for the terrain and plant placement data. F11 visits the reported camera position with an estimated viewing angle. F9 toggles grass and F10 toggles trees. F7 remains the master toggle.
+
+Reference tile widths from Poly Haven in metres are asphalt_02 3, rock_face_03 2.7, aerial_grass_rock 15, gravelly_sand 2.5, snow_02 2. Stochastic projection varies scale per tile. Run python -B Tools/measure_vehicle.py to measure the local GLB. The circuit uses a 12 m paved width and a 1.55 m touring camera.
+The landscape pass uses grouped cutout foliage with wind. F9 toggles meadow and shrubs, F10 toggles woodland and orchards. Real-world references for layout only are Bönigen–Iseltwald, Spiez, Habkern and Brienz on interlaken.swiss. No reference photographs are shipped.

@@ -1,0 +1,105 @@
+cmake_minimum_required(VERSION 3.26)
+project(LakeViewer LANGUAGES C CXX)
+set(ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Engine" CACHE PATH "Runtime source directory")
+add_subdirectory("${ENGINE_DIR}" runtime)
+runtime_app(LakeViewer Game/Main.cpp)
+if(MSVC)
+    target_link_options(LakeViewer PRIVATE "/MAP:SereinViewer.map")
+endif()
+set_property(SOURCE Game/Main.cpp APPEND PROPERTY OBJECT_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/Game/Lakeshore.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Sectors.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Crags.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Districts.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Game/Vegetation.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Scenery.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Circuit.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Terrain.h")
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(lake_files)
+foreach(file AlpineLake.bin Ridges.bin Land.tri Circuit.bin Houses.bin Stones.bin Grade.png Mist.png)
+    list(APPEND lake_files "${CMAKE_BINARY_DIR}/Serein/${file}")
+endforeach()
+add_custom_command(OUTPUT ${lake_files}
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/serein.py" "${CMAKE_BINARY_DIR}/Serein"
+    DEPENDS Tools/refine.py Tools/bake.py Tools/serein.py VERBATIM)
+add_custom_target(LakeData DEPENDS ${lake_files})
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/Serein")
+configure_file(Assets/kloofendal_2k.hdr Serein/Sky.hdr COPYONLY)
+foreach(file diff.jpg nor_gl.jpg arm.jpg)
+    configure_file("Assets/Serein/${file}" "Serein/${file}" COPYONLY)
+endforeach()
+add_dependencies(LakeViewer LakeData)
+runtime_surfaces(LakeViewer "${CMAKE_CURRENT_SOURCE_DIR}/Game/SurfacePolicy.hlsli")
+file(GLOB surface_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Surfaces/*.jpg")
+set(packed_files)
+foreach(layer rock_face_03 aerial_grass_rock gravelly_sand snow_02)
+    list(APPEND packed_files "${CMAKE_BINARY_DIR}/Surfaces/${layer}-ColorHeight.png"
+                             "${CMAKE_BINARY_DIR}/Surfaces/${layer}-NormalRA.png")
+endforeach()
+add_custom_command(OUTPUT ${packed_files}
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/pack.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Surfaces" "${CMAKE_BINARY_DIR}/Surfaces"
+    DEPENDS Tools/pack.py ${surface_sources} VERBATIM)
+add_custom_target(SurfaceAssets DEPENDS ${packed_files})
+add_dependencies(LakeViewer SurfaceAssets)
+
+set(biome_files)
+foreach(layer Village Piers Forest Brush Orchard Verge)
+    list(APPEND biome_files "${CMAKE_BINARY_DIR}/Serein/${layer}.bin")
+endforeach()
+add_custom_command(OUTPUT ${biome_files}
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/landscape.py" "${CMAKE_BINARY_DIR}/Serein"
+    DEPENDS Tools/landscape.py ${lake_files} VERBATIM)
+add_custom_target(Biome DEPENDS ${biome_files})
+add_dependencies(Biome LakeData)
+set(crags)
+foreach(stem boulder_01 rock_face_01)
+    list(APPEND crags "${CMAKE_BINARY_DIR}/Serein/${stem}.mesh")
+    list(APPEND scans "Assets/Serein/${stem}_1k.gltf" "Assets/Serein/${stem}.bin")
+endforeach()
+list(APPEND crags "${CMAKE_BINARY_DIR}/Serein/Crags.bin")
+add_custom_command(OUTPUT ${crags}
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/outcrops.py" "${CMAKE_BINARY_DIR}/Serein"
+    DEPENDS Tools/outcrops.py ${scans} ${biome_files} ${lake_files} VERBATIM)
+add_custom_target(Outcrops DEPENDS ${crags})
+add_dependencies(Outcrops Biome)
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Serein/Paths.bin" "${CMAKE_BINARY_DIR}/Serein/Habitat.bin"
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/habitat.py" "${CMAKE_BINARY_DIR}/Serein"
+    DEPENDS Tools/habitat.py ${biome_files} ${lake_files} VERBATIM)
+add_custom_target(Habitat DEPENDS "${CMAKE_BINARY_DIR}/Serein/Paths.bin" "${CMAKE_BINARY_DIR}/Serein/Habitat.bin")
+add_dependencies(Habitat Biome)
+add_dependencies(LakeViewer Habitat)
+add_dependencies(LakeViewer Outcrops)
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Serein/Fir.bin" "${CMAKE_BINARY_DIR}/Serein/Grass.bin"
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/scatter.py" "${CMAKE_BINARY_DIR}/Serein"
+    DEPENDS Tools/scatter.py ${biome_files} "${CMAKE_BINARY_DIR}/Serein/Land.tri" VERBATIM)
+add_custom_target(Plants DEPENDS "${CMAKE_BINARY_DIR}/Serein/Fir.bin" "${CMAKE_BINARY_DIR}/Serein/Grass.bin")
+add_dependencies(Plants Biome)
+add_dependencies(LakeViewer Plants)
+set_property(TARGET LakeViewer APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Tools/water.cmake")
+add_custom_command(TARGET LakeViewer POST_BUILD COMMAND ${CMAKE_COMMAND}
+    "-Dpath=$<TARGET_FILE_DIR:LakeViewer>/shaders/oceanSurfacePS.hlsl"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/water.cmake" VERBATIM)
+
+# Keep the previous viewer executable usable during the transition.
+set_target_properties(LakeViewer PROPERTIES OUTPUT_NAME SereinViewer)
+file(GLOB foliage_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Vegetation/*.jpg" "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Vegetation/*.png")
+file(GLOB scenic_maps CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Serein/*.jpg" "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Serein/*.png")
+foreach(asset IN LISTS scenic_maps)
+    get_filename_component(filename "${asset}" NAME)
+    configure_file("${asset}" "Serein/${filename}" COPYONLY)
+endforeach()
+list(APPEND foliage_sources ${scenic_maps})
+set(foliage_maps "${CMAKE_BINARY_DIR}/Vegetation/Fir.png" "${CMAKE_BINARY_DIR}/Vegetation/FirNormal.png" "${CMAKE_BINARY_DIR}/Vegetation/FirARM.png")
+foreach(stem Pine Grass Bark)
+    list(APPEND foliage_maps "${CMAKE_BINARY_DIR}/Vegetation/${stem}.png" "${CMAKE_BINARY_DIR}/Vegetation/${stem}Normal.png")
+endforeach()
+add_custom_command(OUTPUT ${foliage_maps}
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/foliage.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Vegetation" "${CMAKE_BINARY_DIR}/Vegetation"
+    DEPENDS Tools/foliage.py ${foliage_sources} VERBATIM)
+add_custom_target(FoliageMaps DEPENDS ${foliage_maps})
+add_dependencies(LakeViewer FoliageMaps)
+
+
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Vegetation/Conifers.png" "${CMAKE_BINARY_DIR}/Vegetation/Biome.png"
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/biome_atlas.py" "${CMAKE_BINARY_DIR}/Vegetation"
+    DEPENDS Tools/biome_atlas.py ${foliage_maps} VERBATIM)
+add_custom_target(BiomeMaps DEPENDS "${CMAKE_BINARY_DIR}/Vegetation/Conifers.png" "${CMAKE_BINARY_DIR}/Vegetation/Biome.png")
+add_dependencies(BiomeMaps FoliageMaps)
+add_dependencies(LakeViewer BiomeMaps)

@@ -1,0 +1,99 @@
+"""Fit pedestrian access, shoreline growth and woodland edges to Lac Serein."""
+from pathlib import Path
+import sys
+import numpy as np
+from scipy.spatial import cKDTree
+from scipy.ndimage import map_coordinates
+
+
+def bake(folder: Path) -> None:
+    rng=np.random.default_rng(9138)
+    h=np.fromfile(folder/'AlpineLake.bin','<f4',1024**2,offset=12).reshape(1024,1024)
+    def levels(q: np.ndarray) -> np.ndarray:
+        return map_coordinates(h,[(2500-q[:,1])*1023/5000,(2500+q[:,0])*1023/5000],order=3)
+    road=np.fromfile(folder/'Circuit.bin','<f4').reshape(-1,3)
+    houses=np.vstack([np.fromfile(folder/(n+'.bin'),'<f4').reshape(-1,5) for n in ['Houses','Village']])
+    count_chalets=(folder/'Houses.bin').stat().st_size//20
+    homes=cKDTree(houses[:,:2])
+    route=cKDTree(road[:,::2])
+    docks=np.fromfile(folder/'Piers.bin','<f4').reshape(-1,5)
+    # Variably wide footpaths join nearby sites, without crossing cliffs or water.
+    paths: list[np.ndarray]=[]
+    # Match Frame::pt and the two centred entrances in Scenery.h.
+    def entry(index: int, toward: np.ndarray) -> np.ndarray:
+        x,z,_,u,v=houses[index]
+        face=np.array([-v,u])
+        if face@toward<0:
+            face=-face
+        j=index-count_chalets
+        depth=4.55 if j<0 else 3.94 if j%11==2 else 4.55 if j%3==1 else 3.42
+        return houses[index,:2]+face*np.linspace(depth,8.,7)[:,None]
+
+    for i,row in enumerate(houses):
+        a=row[:2]
+        d,k=route.query(a)
+        options=[(d,road[k,::2],-1)]
+        for j in homes.query(a,k=6)[1][1:]:
+            if j<i:
+                options.append((np.linalg.norm(a-houses[j,:2]),houses[j,:2],int(j)))
+        for distance,b,end in sorted(options,key=lambda item:item[0]):
+            if distance>155:
+                continue
+            f=(b-a)/distance
+            normal=np.array([-f[1],f[0]])
+            t=np.linspace(0,1,int(distance)+1)[:,None]
+            left=entry(i,f)
+            right=entry(end,-f)[::-1] if end>=0 else (b-7.3*f)[None,:]
+            join=left[-1]*(1-t)+right[0]*t+normal*np.sin(t*np.pi)*rng.uniform(-2.3,2.3)
+            if homes.query(join)[0].min()<7.7 or np.linalg.norm(join[0]-join[-1])<5:
+                continue
+            mid=np.vstack((left,join[1:-1],right))
+            for _ in range(3):
+                mid[1:-1]=.5*mid[1:-1]+.25*(mid[:-2]+mid[2:])
+            normals=np.gradient(mid,axis=0)[:,::-1]*[-1,1]
+            normals/=np.linalg.norm(normals,axis=1)[:,None]
+            pair=mid[:,None,:]+normals[:,None,:]*np.array([-1,1])[None,:,None]*rng.uniform(.79,1.01)
+            if route.query(pair.reshape(-1,2))[0].min()<6.85:
+                continue
+            y=levels(pair.reshape(-1,2)).reshape(-1,2)
+            if y.min()<1.0 or abs(np.diff(y,axis=0)).max()>.33 or abs(y[:,1]-y[:,0]).max()>.56:
+                continue
+            path=np.concatenate((pair[:,:,:1],y[:,:,None]+.092,pair[:,:,1:]),axis=2)
+            paths.append(np.concatenate((path[:-1],path[1:]),axis=1))
+            break
+    np.vstack(paths).astype('<f4').tofile(folder/'Paths.bin')
+    print("Footpaths",len(paths))
+
+    with (folder/'Land.tri').open('rb') as f:
+        f.seek(4)
+        count=int(np.fromfile(f,'<u4',1)[0])
+        f.seek(16)
+        pos=np.fromfile(f,'<f4',count*3).reshape(-1,3)
+    patches: list[np.ndarray]=[]
+    for kind,mask,cap in [
+        (0,(pos[:,1]>-.25)&(pos[:,1]<.6),2500),
+        (1,(pos[:,1]>2)&(pos[:,1]<160),2400),
+        (2,(pos[:,1]>2)&(pos[:,1]<110),920),
+        (3,(pos[:,1]>2)&(pos[:,1]<100),2800),
+        (4,(pos[:,1]>-.47)&(pos[:,1]<.1),80)]:
+        pool=pos[mask]
+        sample=pool[rng.choice(len(pool),min(len(pool),240000),replace=False)]
+        q=sample[:,::2]
+        d=route.query(q)[0]
+        ok=(homes.query(q)[0]>12)&(cKDTree(docks[:,:2]).query(q)[0]>13)
+        if kind in (0,4):
+            ok &= (d>24)&(np.sin(q[:,0]/21)+np.cos(q[:,1]/31)>.17)
+        elif kind==3:
+            ok &= (d>7.4)&(d<11.5)
+        else:
+            ok &= (d>16)&(d<95)&(np.sin(q[:,0]/25)+np.cos(q[:,1]/13)>0)
+        roots=sample[ok][:cap]
+        patches.append(np.column_stack((roots,np.full(len(roots),kind),rng.uniform(0,6.28,len(roots)),rng.uniform(.62,1.36,len(roots)))))
+    out=np.vstack(patches)
+    assert np.isfinite(out).all()
+    print('Reeds, ferns, deadwood, scree, driftwood',np.bincount(out[:,3].astype(int)))
+    out.astype('<f4').tofile(folder/'Habitat.bin')
+
+
+if __name__=='__main__':
+    bake(Path(sys.argv[1]))
