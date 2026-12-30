@@ -22,7 +22,7 @@ struct Moods {
     std::vector<wi::ecs::Entity> lamps;
     // Every material that samples the baked masks.
     std::vector<wi::ecs::Entity> shaded;
-    wi::Resource relief;
+    wi::Resource relief,rock;
     std::vector<wi::Resource> skies,grades,shadows;
 
     void read(const std::string &path) {
@@ -62,6 +62,7 @@ struct Moods {
         if(list.empty()) throw std::runtime_error("No moods");
         skies.resize(list.size()); grades.resize(list.size()); shadows.resize(list.size());
         relief=load("Serein/Relief.png");
+        rock=load("Serein/Rock.png");
     }
     static wi::Resource load(const std::string &path,wi::resourcemanager::Flags flags=wi::resourcemanager::Flags::NONE) {
         auto r=wi::resourcemanager::Load(path,flags);
@@ -74,6 +75,12 @@ struct Moods {
         auto &tex=s.materials.GetComponent(material)->textures[wi::scene::MaterialComponent::SHEENCOLORMAP];
         tex.name="Serein/Relief.png";
         tex.resource=relief;
+    }
+    // Fine normals, cracks and stains for walls whose mesh is simplified by distance.
+    void attachRock(wi::scene::Scene &s,wi::ecs::Entity material) {
+        auto &tex=s.materials.GetComponent(material)->textures[wi::scene::MaterialComponent::CLEARCOATNORMALMAP];
+        tex.name="Serein/Rock.png";
+        tex.resource=rock;
     }
     void apply(wi::scene::Scene &s,wi::RenderPath3D &path,size_t index) {
         current=index%list.size();

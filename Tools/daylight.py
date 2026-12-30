@@ -1,10 +1,12 @@
 """Bake what the terrain does to daylight: sky visibility, sun visibility per mood, plus relief masks."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sys
 import numpy as np
 from numpy.typing import NDArray
 from scipy.ndimage import gaussian_filter, map_coordinates
 from PIL import Image
+from rockface import COARSE, resize
 
 Field = NDArray[np.float32]
 SPAN = 5000.0
@@ -44,9 +46,12 @@ def bake(folder: Path, table: Path) -> None:
     h = np.fromfile(folder/'AlpineLake.bin', '<f4', n*n, offset=12).reshape(n, n)
     h = np.maximum(h, 0)
     small = h[::2, ::2]
+    # Shadows see the fine ribs that Tools/rockface.py adds to distant walls.
+    fine = resize(h, COARSE, 3)+np.fromfile(folder/'Detail.bin', '<f2').reshape(COARSE, COARSE).astype('f4')
     # Cosine-weighted share of the sky left open by the surrounding walls.
-    sky = np.mean([1-np.square(np.sin(np.arctan(np.maximum(horizon(small, a, 15, 1500), 0))))
-                   for a in np.linspace(0, 2*np.pi, 12, endpoint=False)], axis=0)
+    with ThreadPoolExecutor(6) as pool:
+        rises = list(pool.map(lambda a: horizon(small, a, 15, 1500), np.linspace(0, 2*np.pi, 12, endpoint=False)))
+    sky = np.mean([1-np.square(np.sin(np.arctan(np.maximum(r, 0)))) for r in rises], axis=0)
     grid = np.clip(np.mgrid[0:n, 0:n]/2, 0, n//2-1)
     sky = map_coordinates(sky, grid, order=1)
     # Cavities a few cells wide are lost at half resolution. Add them back.
@@ -59,15 +64,17 @@ def bake(folder: Path, table: Path) -> None:
     # Crowns cover roughly 24 square metres each and shade the ground around them.
     canopy = np.clip(gaussian_filter(canopy, 1.15)*24/(SPAN/(n-1))**2*1.35, 0, 1)
     mask = np.stack([flow/255, talus/255, canopy, sky], axis=-1)
-    Image.fromarray(np.rint(mask*255).astype('u1'), 'RGBA').save(folder/'Relief.png', compress_level=3)
-    for name, mood in moods(table).items():
+    Image.fromarray(np.rint(mask*255).astype('u1')).save(folder/'Relief.png', compress_level=3)
+
+    def light(item: tuple[str, dict[str, list[str]]]) -> str:
+        name, mood = item
         bearing, height = np.radians([float(v) for v in mood['sun']])
         depth = float(mood['shade'][0])
         edge = np.tan(height)
-        rise = horizon(h, bearing, 72, min(4200, 1020/edge))
+        rise = horizon(fine, bearing, 72, min(4200, 1020/edge))
         lit = np.clip((edge-rise)/(.045+.10*edge)+.5, 0, 1)
         lit = gaussian_filter(lit*lit*(3-2*lit), .6)
-        Image.fromarray(np.rint((1-depth*(1-lit))*255).astype('u1'), 'L').save(folder/f'Sun-{name}.png', compress_level=3)
+        Image.fromarray(np.rint((1-depth*(1-lit))*255).astype('u1')).save(folder/f'Sun-{name}.png', compress_level=3)
         # 16^3 display LUT. Tint shadows and highlights apart, then add a mild S curve.
         warm = np.array([float(v) for v in mood['grade'][:3]])
         g, b, r = np.mgrid[0:16, 0:16, 0:16]/15
@@ -75,7 +82,9 @@ def bake(folder: Path, table: Path) -> None:
         lum = (rgb@[.2126, .7152, .0722])[..., None]
         rgb += rgb*(1-rgb)*(float(mood['grade'][3])*(lum-.5)+warm*(2*lum-1))
         Image.fromarray(np.rint(rgb.clip(0, 1)*255).astype('u1').reshape(16, 256, 3)).save(folder/f'Grade-{name}.png')
-        print(name, 'land in sun %.0f%%' % (100*lit[h > 1].mean()))
+        return name+' land in sun %.0f%%' % (100*lit[fine > 1].mean())
+    with ThreadPoolExecutor(5) as pool:
+        print('\n'.join(pool.map(light, moods(table).items())))
 
 
 if __name__ == '__main__':

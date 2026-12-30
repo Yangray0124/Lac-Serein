@@ -125,6 +125,7 @@ struct Viewer final : runtime::View
         shore.create(*scene,route);
         plants.create(*scene,route);
         for(auto id:{terrain.materialID,ridges.materialID,alpine::Crags::material}) moods.attach(*scene,id);
+        moods.attachRock(*scene,terrain.materialID);
         for(auto *group:{&route.shaded,&alpine::Scenery::shaded,&plants.shaded})
             for(auto id:*group) moods.attach(*scene,id);
         moods.lamps=alpine::Scenery::lamps;

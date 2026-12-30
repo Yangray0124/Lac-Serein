@@ -67,6 +67,16 @@ bool charted=all(abs(surface.P.xz)<2495);
     float3 q=P+float3(warp.x,patchiness-.5,warp.y)*1.6;
     float4 chart=float4(.3,0,.3,.9);
     [branch] if(charted) chart=material.textures[SHEENCOLORMAP].SampleLevel(sampler_linear_clamp,reliefUV.xyxy,0);
+    // Distant walls take their shape from the baked map, because the mesh loses it to simplification.
+    float2 cragUV=(float2(P.x,-P.z)/5000+.5)*(4095./4096.)+.5/4096.;
+    float2 cragX=ddx(cragUV), cragY=ddy(cragUV);
+    float carved=charted?smoothstep(110,360,dist):0;
+    float4 crag=float4(.5,.5,.6,.5);
+    [branch] if(carved>0 && material.textures[CLEARCOATNORMALMAP].IsValid()) {
+        crag=material.textures[CLEARCOATNORMALMAP].SampleGrad(sampler_aniso_clamp,cragUV.xyxy,cragX.xyxy,cragY.xyxy);
+        float2 lean=crag.rg*2-1;
+        N=normalize(lerp(N,float3(lean.x,sqrt(saturate(1-dot(lean,lean))),lean.y),carved));
+    }
     float cliff=smoothstep(.20,.46,1-N.y+(patchiness-.5)*.17+(fine-.5)*.09);
     float scree=saturate(chart.g*1.3+(patchiness-.5)*.55-.12)*(1-smoothstep(.40,.60,1-N.y))*smoothstep(12,40,P.y);
     float shore=1-smoothstep(1.1,8,P.y+(variation-.5)*10);
@@ -88,10 +98,27 @@ bool charted=all(abs(surface.P.xz)<2495);
     // Derivatives must be taken before branching on material coverage.
     float3 dqdx=ddx(q),dqdy=ddy(q);
     LayerSample stone=(LayerSample)0, grass=(LayerSample)0, gravel=(LayerSample)0, ice=(LayerSample)0;
-    [branch] if(cliff>0 || dist<155) stone=projectLayerGrad(material.userdata.x,q/2.7,N,dqdx/2.7,dqdy/2.7);
+    // Close maps repeat every three metres and average out far away. Read that average directly there.
+    float closeUp=1-smoothstep(380,520,dist);
+    [branch] if(closeUp>0 && (cliff>0 || dist<155)) stone=projectLayerGrad(material.userdata.x,q/2.7,N,dqdx/2.7,dqdy/2.7);
     [branch] if(cliff<1) grass=projectLayerGrad(material.userdata.y,q/15,N,dqdx/15,dqdy/15);
-    [branch] if(shore>0 || scree>0 || dist<155) gravel=projectLayerGrad(material.userdata.z,q/2.5,N,dqdx/2.5,dqdy/2.5);
-    [branch] if(snow>0) ice=projectLayerGrad(material.userdata.w,q/2,N,dqdx/2,dqdy/2);
+    [branch] if(closeUp>0 && (shore>0 || scree>0 || dist<155)) gravel=projectLayerGrad(material.userdata.z,q/2.5,N,dqdx/2.5,dqdy/2.5);
+    [branch] if(closeUp>0 && snow>0) ice=projectLayerGrad(material.userdata.w,q/2,N,dqdx/2,dqdy/2);
+    LayerSample stoneMean=(LayerSample)0;
+    [branch] if(closeUp<1) {
+        uint3 ids=uint3(material.userdata.x,material.userdata.z,material.userdata.w);
+        LayerSample means[3];
+        [unroll] for(int k=0;k<3;++k) {
+            float4 c=bindless_textures[NonUniformResourceIndex(descriptor_index(ids[k] & 65535u))].SampleLevel(sampler_linear_wrap,float2(.5,.5),16);
+            float4 d=bindless_textures[NonUniformResourceIndex(descriptor_index((ids[k] >> 16u) & 32767u))].SampleLevel(sampler_linear_wrap,float2(.5,.5),16);
+            means[k].albedo=c.rgb*c.rgb; means[k].bump=0; means[k].height=c.a; means[k].rough=d.b; means[k].ao=d.a;
+        }
+        stoneMean=means[0];
+        #define RT_MEAN(a,b) a.albedo=lerp(b.albedo,a.albedo,closeUp); a.bump*=closeUp; a.height=lerp(b.height,a.height,closeUp); a.rough=lerp(b.rough,a.rough,closeUp); a.ao=lerp(b.ao,a.ao,closeUp);
+        RT_MEAN(stone,means[0])
+        RT_MEAN(gravel,means[1])
+        RT_MEAN(ice,means[2])
+    }
     // Retain medium-sized fractures and drifts after the close maps mip out.
     // Two extra color reads, with no new texture allocations.
     float2 rockUV=float2(.79*P.x+.61*P.z,P.y+.38*P.x-.41*P.z)/87+warp*.075;
@@ -138,7 +165,14 @@ bool charted=all(abs(surface.P.xz)<2495);
     stone.albedo*=1-(.20+.42*chart.r)*streak*smoothstep(.42,.72,1-N.y);
     // Break up polished-looking cliffs with a second world-space fracture scale.
     LayerSample ledge=(LayerSample)0;
-    [branch] if(cliff>0) ledge=projectLayerGrad(material.userdata.x,q/19.5,N,dqdx/19.5,dqdy/19.5);
+    float ledgeUp=1-smoothstep(620,820,dist);
+    [branch] if(cliff>0 && ledgeUp>0) ledge=projectLayerGrad(material.userdata.x,q/19.5,N,dqdx/19.5,dqdy/19.5);
+    [branch] if(ledgeUp<1) {
+        #define closeUp ledgeUp
+        RT_MEAN(ledge,stoneMean)
+        #undef closeUp
+        #undef RT_MEAN
+    }
     float cavity=saturate((.53-ledge.height)*1.65+(.47-stone.height)*.65);
     float ledgeTone=dot(ledge.albedo,float3(.30,.52,.18));
     stone.albedo=lerp(stone.albedo,lerp(ledge.albedo,ledgeTone*float3(.98,1.04,1.10),.8),.24+.13*farMix)*(1-.32*cavity);
@@ -174,6 +208,10 @@ bool charted=all(abs(surface.P.xz)<2495);
     // Lake pebbles and scree are washed limestone, not orange sand.
     float pebble=dot(gravel.albedo,float3(.30,.52,.18));
     gravel.albedo=lerp(gravel.albedo,pebble*lerp(float3(1.32,1.27,1.16),float3(1.62,1.65,1.68),scree),.85);
+    // Cracks stay dark and runnels stained even when the sun is straight behind the viewer.
+    float carving=(.22+1.30*crag.b)*(.40+1.20*crag.a);
+    stone.albedo*=lerp(1,carving,carved);
+    gravel.albedo*=lerp(1,lerp(1,carving,.45),carved);
     float3 ground=stone.albedo*w.x+meadow*w.y+gravel.albedo*w.z*(.96-.45*wetness)+(ice.albedo*.78+.20)*w.w;
     // Distant stands hide the scree and ledges between their trunks.
     ground=lerp(ground,float3(.034,.047,.026),smoothstep(.10,.62,chart.b)*.80*farMix*(1-w.w)*(1-smoothstep(.36,.52,1-N.y)));
