@@ -126,6 +126,7 @@ struct Viewer final : runtime::View
         plants.create(*scene,route);
         for(auto id:{terrain.materialID,ridges.materialID,alpine::Crags::material}) moods.attach(*scene,id);
         moods.attachRock(*scene,terrain.materialID);
+        for(auto id:{terrain.materialID,ridges.materialID}) moods.attachBlocks(*scene,id);
         for(auto *group:{&route.shaded,&alpine::Scenery::shaded,&plants.shaded})
             for(auto id:*group) moods.attach(*scene,id);
         moods.lamps=alpine::Scenery::lamps;
@@ -357,7 +358,11 @@ struct Viewer final : runtime::View
         };
         if(look) {
             // Full HD captures of the same places for before and after comparisons.
-            static constexpr const char *names[]={"lake","drive","cut","field","wide","station","bridge","village"};
+            static constexpr const char *names[]={"lake","drive","cut","field","wide","station","bridge","village","face","wall"};
+            // Name views on the command line to capture only those.
+            std::vector<size_t> chosen;
+            for(size_t i=0;i<std::size(names);++i) if(wi::arguments::HasArgument(names[i])) chosen.push_back(i);
+            if(chosen.empty()) for(size_t i=0;i<std::size(names);++i) chosen.push_back(i);
             constexpr unsigned hold=64, settle=520; // Overlay notices from graphics tools fade within a few seconds.
             if(readyFrames==1) {
                 wi::graphics::GetDevice()->WaitForGPU();
@@ -365,9 +370,10 @@ struct Viewer final : runtime::View
                 SetWindowPos(h,nullptr,0,0,1920,1080,SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
             }
             unsigned frame=readyFrames>settle?readyFrames-settle-1:0;
-            size_t views=std::size(names), step=frame/hold, mood=lookFirst+step%(lookLast-lookFirst+1), view=step/(lookLast-lookFirst+1);
+            size_t views=chosen.size(), step=frame/hold, mood=lookFirst+step%(lookLast-lookFirst+1), view=step/(lookLast-lookFirst+1);
             if(readyFrames<=settle) view=0;
             if(view>=views) {PostMessage(h,WM_CLOSE,0,0);look=false;return;}
+            view=chosen[view];
             auto along=[&](float d,float yaw,float pitch) {
                 fly.pos=route.sample(d);
                 auto q=route.sample(d+16);
@@ -383,6 +389,9 @@ struct Viewer final : runtime::View
             case 5: along(2150,.36f,.05f); break;
             case 6: along(60,-.2f,0); break;
             case 7: overlook("Serein/Village.bin",92,27); break;
+            // Square on to rock, near and far. Oblique views hide stretching.
+            case 8: along(3690,1.25f,.42f); break;
+            case 9: fly.pos={92,420,900}; fly.yaw=0; fly.pitch=.12f; break;
             }
             if(readyFrames>settle && frame%hold==0 && mood!=moods.current) moods.apply(*scene,*this,mood);
             if(readyFrames>settle && frame%hold==hold-1)
@@ -406,7 +415,7 @@ struct Viewer final : runtime::View
                 fly.yaw=atan2f(q.x-fly.pos.x,q.z-fly.pos.z)+v.yaw;
                 fly.pitch=v.pitch;
                 if(v.distance==-1) {fly.pos={-1812,105,-322}; fly.yaw=-1.69f; fly.pitch=.11f;}
-                if(v.distance==-2) {fly.pos={1639,76,-392}; fly.yaw=.72f; fly.pitch=.19f;}
+                if(v.distance==-2) {fly.pos={1639,104,-392}; fly.yaw=.72f; fly.pitch=.13f;}
                 if(v.distance==-3) {
                     auto p=scene->transforms.GetComponent(shore.launch)->translation_local;
                     fly.pos={p.x+15,4,p.z-26}; fly.yaw=-.41f; fly.pitch=-.11f;

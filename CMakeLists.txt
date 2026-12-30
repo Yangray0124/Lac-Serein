@@ -86,10 +86,10 @@ add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Serein/Fir.bin" "${CMAKE_BINARY_D
     DEPENDS Tools/scatter.py ${biome_files} "${CMAKE_BINARY_DIR}/Serein/Land.tri" VERBATIM)
 add_custom_target(Plants DEPENDS "${CMAKE_BINARY_DIR}/Serein/Fir.bin" "${CMAKE_BINARY_DIR}/Serein/Grass.bin")
 add_dependencies(Plants Biome)
-add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Serein/Rock.png" "${CMAKE_BINARY_DIR}/Serein/Detail.bin"
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Serein/Rock.png" "${CMAKE_BINARY_DIR}/Serein/Blocks.png" "${CMAKE_BINARY_DIR}/Serein/Detail.bin"
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/rockface.py" "${CMAKE_BINARY_DIR}/Serein"
     DEPENDS Tools/rockface.py ${lake_files} VERBATIM)
-add_custom_target(RockFace DEPENDS "${CMAKE_BINARY_DIR}/Serein/Rock.png" "${CMAKE_BINARY_DIR}/Serein/Detail.bin")
+add_custom_target(RockFace DEPENDS "${CMAKE_BINARY_DIR}/Serein/Rock.png" "${CMAKE_BINARY_DIR}/Serein/Blocks.png" "${CMAKE_BINARY_DIR}/Serein/Detail.bin")
 add_dependencies(RockFace LakeData)
 set(daylight "${CMAKE_BINARY_DIR}/Serein/Relief.png")
 file(STRINGS Assets/Sky/moods.txt mood_lines REGEX "^mood ")

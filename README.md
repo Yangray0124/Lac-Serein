@@ -20,7 +20,7 @@ Run these commands separately from Build after a successful Release build. Each 
 | `SereinViewer.exe dx12 alwaysactive laptest upscale` | 1280×720 internal, 1920×1080 output, lap.csv |
 | `SereinViewer.exe dx12 alwaysactive laptest profile` | Per-pass timings in profile-1 to profile-3.jpg, not a benchmark |
 | `SereinViewer.exe dx12 alwaysactive tourtest upscale` | Continuous 32 m/s tour, tour.csv |
-| `SereinViewer.exe dx12 alwaysactive look` | Eight fixed 1920×1080 views as look-day-*.jpg. Add `moods` for all five moods |
+| `SereinViewer.exe dx12 alwaysactive look` | Ten fixed 1920×1080 views as look-day-*.jpg. Add `moods` for all five moods, or view names such as `face wall` for only those |
 | `SereinViewer.exe dx12 alwaysactive survey` | 17 roadside, transport and harbour JPGs |
 | `SereinViewer.exe dx12 alwaysactive review` | 10 landscape and village JPGs |
 | `SereinViewer.exe dx12 alwaysactive verify` | Camera and debug view smoke test |

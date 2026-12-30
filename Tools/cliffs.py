@@ -101,9 +101,9 @@ def build(folder: Path) -> None:
     rng = np.random.default_rng(6107)
     folds = map_coordinates(rng.uniform(-1, 1, (24, 24)), (pos[:, [2, 0]].T+2500)/5000*20+1, order=3)
     beds = pos.copy()
-    beds[:, 1] += .19*pos[:, 0]-.11*pos[:, 2]+75*folds.astype('f4')
-    big, joint = blocks(beds, np.array([11.5, 6.2, 11.5], 'f4'), 11)
-    small, crack = blocks(beds+big[:, None]*3, np.array([3.4, 1.5, 3.4], 'f4'), 29)
+    beds[:, 1] += .19*pos[:, 0]-.11*pos[:, 2]+24*folds.astype('f4')
+    big, joint = blocks(beds, np.array([11.5, 8.6, 11.5], 'f4'), 11)
+    small, crack = blocks(beds+big[:, None]*3, np.array([3.4, 2.6, 3.4], 'f4'), 29)
     push = .72+1.75*big+.62*small-.55*(1-joint)-.24*(1-crack)
     offset = np.where(grown > 0, grown*np.clip(push, -.2, 2.3)-.30*(1-grown), -.30)
     way = extra[:, 4:7]/np.maximum(np.linalg.norm(extra[:, 4:7], axis=1), 1e-6)[:, None]

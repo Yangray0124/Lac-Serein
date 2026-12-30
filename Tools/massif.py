@@ -158,11 +158,19 @@ def walls(x: Field, z: Field, bend: Field, rng: np.random.Generator) -> Field:
         foot = 150+210*ease(.5+.9*strip(3, s, d, 310, 9))
         steep = 1.34+.30*strip(4, s, d, 260, 9)
         drop = steep*d-(steep-.62)*70*np.logaddexp(0, (d-foot)/70)
-        ribs = ((10+74*grow)*(1-2.3*np.abs(strip(0, s, d, 205, 5)))
-                + (9+25*grow)*(1-2.3*np.abs(strip(1, s, d, 88, 6)))
-                + (5+7*grow)*(1-2.3*np.abs(strip(2, s, d, 37, 8))))
+        ribs = ((10+74*grow)*(1-2.3*np.abs(strip(0, s, d, 205, 4)))
+                + (7+17*grow)*(1-2.3*np.abs(strip(1, s, d, 88, 3)))
+                + (3+3*grow)*(1-2.3*np.abs(strip(2, s, d, 37, 3))))
         out = np.maximum(out, line-drop+ribs)
     return out
+
+
+def solid(x: Field, y: Field, z: Field, scale: float, rng: np.random.Generator) -> Field:
+    """Noise in space. Plan noise would stretch down steep walls."""
+    wide, tall = int(SPAN/scale)+5, int(1200/scale)+5
+    table = rng.uniform(-1, 1, (wide, tall, wide)).astype('f4')
+    at = np.stack([(x+SPAN/2)/scale+1, np.clip(y, 0, 1150)/scale+1, (z+SPAN/2)/scale+1])
+    return map_coordinates(table, at, order=2, output='f4', mode='nearest')*1.25
 
 
 def under(a: Field, b: Field, soft: float) -> Field:
@@ -206,7 +214,7 @@ def carve(h: Field, inland: Field, seed: int = 4471) -> tuple[Field, dict[str, F
     worn, _, _ = erode(coarse, (weight*top)[::2, ::2], step*2, rng, batches=12, drops=16000, life=70)
     h = h+1.25*map_coordinates(gaussian_filter(worn-coarse, .55), np.mgrid[0:n, 0:n]/2.0, order=1, mode='nearest')
     # Broken rock on steep ground.
-    crack = 1.2*(13*(.4-np.abs(noise(64)))+8*(.4-np.abs(noise(31)))+4*(.4-np.abs(noise(16))))
+    crack = 1.3*sum(size*(.4-np.abs(solid(wx, h, wz, scale, rng))) for scale, size in ((62, 15), (31, 10), (17, 6)))
     h = h+weight*top*crack*ease((ground(gaussian_filter(h, 1.5), step)-.55)/.5)
     # Beds are tilted, offset by faults and exposed only here and there. Continuous ones read as a layer cake.
     sites = rng.uniform(-2600, 2600, (170, 2))

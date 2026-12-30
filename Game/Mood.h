@@ -22,7 +22,7 @@ struct Moods {
     std::vector<wi::ecs::Entity> lamps;
     // Every material that samples the baked masks.
     std::vector<wi::ecs::Entity> shaded;
-    wi::Resource relief,rock;
+    wi::Resource relief,rock,blocks;
     std::vector<wi::Resource> skies,grades,shadows;
 
     void read(const std::string &path) {
@@ -62,6 +62,7 @@ struct Moods {
         skies.resize(list.size()); grades.resize(list.size()); shadows.resize(list.size());
         relief=load("Serein/Relief.png");
         rock=load("Serein/Rock.png");
+        blocks=load("Serein/Blocks.png");
     }
     static wi::Resource load(const std::string &path,wi::resourcemanager::Flags flags=wi::resourcemanager::Flags::NONE) {
         auto r=wi::resourcemanager::Load(path,flags);
@@ -80,6 +81,12 @@ struct Moods {
         auto &tex=s.materials.GetComponent(material)->textures[wi::scene::MaterialComponent::CLEARCOATNORMALMAP];
         tex.name="Serein/Rock.png";
         tex.resource=rock;
+    }
+    // Broken faces for steep rock, projected from the sides by the shader. Plain PBR leaves this slot unused.
+    void attachBlocks(wi::scene::Scene &s,wi::ecs::Entity material) {
+        auto &tex=s.materials.GetComponent(material)->textures[wi::scene::MaterialComponent::SHEENROUGHNESSMAP];
+        tex.name="Serein/Blocks.png";
+        tex.resource=blocks;
     }
     void apply(wi::scene::Scene &s,wi::RenderPath3D &path,size_t index) {
         current=index%list.size();

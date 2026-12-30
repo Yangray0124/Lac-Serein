@@ -69,6 +69,12 @@ bool charted=all(abs(surface.P.xz)<2495);
 #endif
 [branch] if ((material.userdata.x & 0x80000000u) != 0) {
     float3 P=surface.P, N=normalize(surface.N), tint=surface.baseColor.rgb;
+    // Shares of the west, top and north projections. Rock structure uses these, so walls never stretch it.
+    float3 side=pow(abs(N),6);
+    side=max(side/(side.x+side.y+side.z)-.14,0);
+    side/=side.x+side.y+side.z;
+    float3 dPdx=ddx(P),dPdy=ddy(P);
+    #define RT_SIDE(wide,tall) (side.x*rtNoise(P.zy/float2(wide,tall)+warp)+side.y*rtNoise(P.xz/float2(wide,wide)+warp)+side.z*rtNoise(P.xy/float2(wide,tall)-warp))
     float2 xy=P.xz+float2(.31,-.46)*P.y;
     float2 warp=rtWarp(xy/38);
     float regional=rtNoise(xy/155+warp*.35);
@@ -81,7 +87,8 @@ bool charted=all(abs(surface.P.xz)<2495);
     // Distant walls take their shape from the baked map, because the mesh loses it to simplification.
     float2 cragUV=(float2(P.x,-P.z)/5000+.5)*(4095./4096.)+.5/4096.;
     float2 cragX=ddx(cragUV), cragY=ddy(cragUV);
-    float carved=charted?smoothstep(110,360,dist):0;
+    // It is a plan view, so the steepest faces rely on the side projections below instead.
+    float carved=charted?smoothstep(110,360,dist)*(1-.7*smoothstep(.42,.72,1-N.y)):0;
     float4 crag=float4(.5,.5,.6,.5);
     [branch] if(carved>0 && material.textures[CLEARCOATNORMALMAP].IsValid()) {
         crag=material.textures[CLEARCOATNORMALMAP].SampleGrad(sampler_aniso_clamp,cragUV.xyxy,cragX.xyxy,cragY.xyxy);
@@ -101,16 +108,14 @@ bool charted=all(abs(surface.P.xz)<2495);
     float basin=rtNoise(P.xz/230+warp*.22);
     float drainage=rtNoise(P.xz/56+float2(basin,-basin)*1.6);
     float dry=saturate(.48*basin+.52*drainage+dot(N.xz,float2(.29,-.32))+.00025*P.y);
-    // Independent oblique projections break up bands on steep walls.
-    float2 faceA=float2(.8*P.x+.6*P.z, P.y+.24*P.z);
-    float2 faceB=float2(.6*P.x-.8*P.z, P.y-.31*P.x);
-    float mineral=.52*rtNoise(faceA/49+warp*.83)+.48*rtNoise(faceB/27-warp*.62);
+    float mineral=RT_SIDE(38,38);
     float macroMix=smoothstep(28,240,dist);
     // Derivatives must be taken before branching on material coverage.
     float3 dqdx=ddx(q),dqdy=ddy(q);
     LayerSample stone=(LayerSample)0, grass=(LayerSample)0, gravel=(LayerSample)0, ice=(LayerSample)0;
     // Close maps repeat every three metres and average out far away. Read that average directly there.
-    float closeUp=1-smoothstep(380,520,dist);
+    // The side-projected faces take over from there.
+    float closeUp=1-smoothstep(150,260,dist);
     [branch] if(closeUp>0 && (cliff>0 || dist<155)) stone=projectLayerGrad(material.userdata.x,q/2.7,N,dqdx/2.7,dqdy/2.7);
     [branch] if(cliff<1) grass=projectLayerGrad(material.userdata.y,q/15,N,dqdx/15,dqdy/15);
     [branch] if(closeUp>0 && (shore>0 || scree>0 || dist<155)) gravel=projectLayerGrad(material.userdata.z,q/2.5,N,dqdx/2.5,dqdy/2.5);
@@ -131,13 +136,36 @@ bool charted=all(abs(surface.P.xz)<2495);
         RT_MEAN(ice,means[2])
     }
     // Retain medium-sized fractures and drifts after the close maps mip out.
-    // Two extra color reads, with no new texture allocations.
-    float2 rockUV=float2(.79*P.x+.61*P.z,P.y+.38*P.x-.41*P.z)/87+warp*.075;
     float2 driftUV=float2(P.x+.47*P.z-.18*P.y,P.z-.47*P.x+.55*P.y)/61+warp*.12;
-    float4 fracture=bindless_textures[NonUniformResourceIndex(descriptor_index(material.userdata.x & 65535u))].Sample(sampler_aniso_wrap,rockUV);
+    float4 fracture=float4(.45,.45,.45,.5);
+    float3 broken=0;
+    float hollow=0, shade=0, blocky=cliff*smoothstep(4,30,dist);
+    float nearby=1-smoothstep(130,260,dist);
+    [branch] if(blocky>0 && material.textures[SHEENROUGHNESSMAP].IsValid()) {
+        fracture=0;
+        [loop] for(int face=0;face<3;++face) {
+            [branch] if(side[face]<=0) continue;
+            float3 U=face==0?float3(0,0,1):float3(1,0,0), V=face==1?float3(0,0,1):float3(0,1,0);
+            float2 at=float2(dot(P,U),dot(P,V)), ax=float2(dot(dPdx,U),dot(dPdx,V)), ay=float2(dot(dPdy,U),dot(dPdy,V));
+            // The same tile twice, at different sizes and turned, so its repeat does not show.
+            // Close by, a finer copy takes the place of the largest one.
+            float4 large=0;
+            [branch] if(nearby<1) large+=(1-nearby)*material.textures[SHEENROUGHNESSMAP].SampleGrad(sampler_aniso_wrap,(at/410+warp*.02+.37*face).xyxy,(ax/410).xyxy,(ay/410).xyxy);
+            [branch] if(nearby>0) large+=nearby*material.textures[SHEENROUGHNESSMAP].SampleGrad(sampler_aniso_wrap,(at/23+warp*.1+.71*face).xyxy,(ax/23).xyxy,(ay/23).xyxy);
+            float2 tilted=float2(.8*at.x-.6*at.y,.6*at.x+.8*at.y);
+            float4 small=material.textures[SHEENROUGHNESSMAP].SampleGrad(sampler_aniso_wrap,(tilted/97-warp*.03).xyxy,
+                (float2(.8*ax.x-.6*ax.y,.6*ax.x+.8*ax.y)/97).xyxy,(float2(.8*ay.x-.6*ay.y,.6*ay.x+.8*ay.y)/97).xyxy);
+            float2 a=large.xy*4-2, b=small.xy*4-2;
+            a+=.75*float2(.8*b.x+.6*b.y,.8*b.y-.6*b.x);
+            broken+=side[face]*(U*a.x+V*a.y);
+            hollow+=side[face]*(large.b-.6+.75*(small.b-.6));
+            shade+=side[face]*(large.a-.5+.75*(small.a-.5));
+            fracture+=side[face]*bindless_textures[NonUniformResourceIndex(descriptor_index(material.userdata.x & 65535u))].SampleGrad(sampler_linear_wrap,at/87+warp*.075,ax/87,ay/87);
+        }
+    }
     float4 drift=bindless_textures[NonUniformResourceIndex(descriptor_index(material.userdata.w & 65535u))].Sample(sampler_aniso_wrap,driftUV);
     float mountain=smoothstep(115,670,dist);
-    stone.albedo=lerp(stone.albedo,fracture.rgb*fracture.rgb,.46*mountain);
+    stone.albedo=lerp(stone.albedo,fracture.rgb*fracture.rgb,.22*mountain);
     ice.albedo=lerp(ice.albedo,drift.rgb*drift.rgb,.43*mountain);
     float breakup=(fracture.a-.5)*.52+(drift.a-.5)*.33+(mineral-.5)*.38;
     float deposit=saturate(snow+mountain*snow*(1-snow)*(breakup*3+N.y-.76));
@@ -169,14 +197,16 @@ bool charted=all(abs(surface.P.xz)<2495);
     stone.albedo*=lerp(float3(.82,.88,.95),float3(1.10,1.08,1.03),lerp(.5,mineral,macroMix)*.55+.45*regional);
     stone.albedo*=1+layerTone;
     // Ochre stains below overhangs and dark water streaks that follow the fall line.
-    float ochre=smoothstep(.60,.86,rtNoise(faceB/23+warp)*.66+.34*thick)*cliff;
-    stone.albedo*=lerp(float3(1,1,1),float3(1.17,.98,.70),ochre*.72);
-    float across=dot(P.xz,normalize(float2(-N.z,N.x)+1e-4));
-    float streak=smoothstep(.50,.84,rtNoise(float2(across/2.9,P.y/67))*.62+.38*rtNoise(float2(across/9.7,P.y/140)));
-    stone.albedo*=1-(.20+.42*chart.r)*streak*smoothstep(.42,.72,1-N.y);
+    [branch] if(cliff>0) {
+        float ochre=smoothstep(.60,.86,RT_SIDE(23,23)*.66+.34*thick)*cliff;
+        stone.albedo*=lerp(float3(1,1,1),float3(1.17,.98,.70),ochre*.72);
+        float streak=smoothstep(.55,.82,RT_SIDE(4.6,30));
+        stone.albedo*=1-(.05+.42*chart.r)*streak*smoothstep(.42,.72,1-N.y);
+    }
+    #undef RT_SIDE
     // Break up polished-looking cliffs with a second world-space fracture scale.
     LayerSample ledge=(LayerSample)0;
-    float ledgeUp=1-smoothstep(620,820,dist);
+    float ledgeUp=1-smoothstep(150,260,dist);
     [branch] if(cliff>0 && ledgeUp>0) ledge=projectLayerGrad(material.userdata.x,q/19.5,N,dqdx/19.5,dqdy/19.5);
     [branch] if(ledgeUp<1) {
         #define closeUp ledgeUp
@@ -191,16 +221,15 @@ bool charted=all(abs(surface.P.xz)<2495);
     stone.bump=stone.bump*lerp(.82,.40,farMix)+ledge.bump*(.52+.10*farMix);
     stone.rough=clamp(.74+.24*stone.rough+.045*cavity,.78,1);
     stone.ao*=lerp(1,ledge.ao,.65)*(1-.48*cavity);
-    // Reuse the oblique color projection for directional rock facets.
-    float4 outcrop=bindless_textures[NonUniformResourceIndex(descriptor_index((material.userdata.x >> 16u) & 32767u))].Sample(sampler_aniso_wrap,rockUV);
-    float2 slope=outcrop.xy*2-1;
-    float3 facet=float3(.79*slope.x+.38*slope.y,slope.y,.61*slope.x-.41*slope.y);
-    stone.bump+=mountain*(facet-dot(facet,N)*N)*.62;
+    // Light and shadow show the shape. Tone only darkens cracks, or far walls turn blotchy.
+    stone.bump-=blocky*(broken-dot(broken,N)*N)*1.25;
+    stone.albedo*=1+blocky*(clamp(.8*hollow,-.55,.10)+.22*shade);
+    stone.ao*=1+blocky*clamp(.8*hollow,-.45,0);
     // Bedding planes catch light on their upper lip and shade the notch below.
     float3 lip=float3(0,1,0)-N*N.y;
     stone.bump-=lip*layerEdge*1.15;
     stone.ao*=1-.42*saturate(layerEdge*1.5);
-    float fissure=mountain*saturate((.52-fracture.a)*1.9+.58*(1-outcrop.a));
+    float fissure=mountain*saturate((.45-fracture.a)*1.6);
     stone.albedo*=1-.36*fissure;
     stone.ao*=1-.45*fissure;
     // Fine turf and exposed soil on low ground, fading before subpixel aliasing.
