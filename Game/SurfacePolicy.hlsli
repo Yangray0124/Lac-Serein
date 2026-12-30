@@ -11,6 +11,13 @@ bool charted=all(abs(surface.P.xz)<2495);
     float moss=smoothstep(.62,.9,surface.N.y+.35*(rtNoise(surface.P.xz*2.3)-.5));
     surface.baseColor.rgb*=lerp(float3(1,1,1),float3(.60,.74,.42),moss*.7);
 }
+[branch] if(material.userdata.x==0x54524545u) {
+    // Far crowns merge into one canopy colour. Single trees two kilometres away are finer than the eye resolves.
+    float blend=smoothstep(200,1000,dist);
+    float light=dot(surface.baseColor.rgb,float3(.30,.52,.18))/.040;
+    surface.baseColor.rgb=lerp(surface.baseColor.rgb,float3(.036,.054,.028)*lerp(1,clamp(light,.4,1.8),.45),blend*.85);
+    surface.N=normalize(lerp(surface.N,float3(0,1,0),blend*.5));
+}
 [branch] if(material.userdata.x==0x5241494cu) {
     float3 world=surface.P;
     float2 mark=world.xz+world.y*float2(.4,.8);
@@ -209,19 +216,25 @@ bool charted=all(abs(surface.P.xz)<2495);
     float pebble=dot(gravel.albedo,float3(.30,.52,.18));
     gravel.albedo=lerp(gravel.albedo,pebble*lerp(float3(1.32,1.27,1.16),float3(1.62,1.65,1.68),scree),.85);
     // Cracks stay dark and runnels stained even when the sun is straight behind the viewer.
-    float carving=(.22+1.30*crag.b)*(.40+1.20*crag.a);
+    float carving=(.34+1.10*crag.b)*(.46+1.08*crag.a);
     stone.albedo*=lerp(1,carving,carved);
     gravel.albedo*=lerp(1,lerp(1,carving,.45),carved);
     float3 ground=stone.albedo*w.x+meadow*w.y+gravel.albedo*w.z*(.96-.45*wetness)+(ice.albedo*.78+.20)*w.w;
-    // Distant stands hide the scree and ledges between their trunks.
-    ground=lerp(ground,float3(.034,.047,.026),smoothstep(.10,.62,chart.b)*.80*farMix*(1-w.w)*(1-smoothstep(.36,.52,1-N.y)));
+    // Distant forest is a surface of its own: one carpet of crowns that hides the ground beneath it.
+    float canopy=smoothstep(.14,.44,chart.b+(patchiness-.5)*.20+(fine-.5)*.14)*farMix;
+    float crownScale=lerp(1,2.1,smoothstep(900,2600,dist));
+    float crowns=.62*rtNoise(P.xz/(6.1*crownScale)+warp)+.38*rtNoise(P.xz/(2.7*crownScale)-warp);
+    ground=lerp(ground,float3(.036,.054,.028)*(.45+1.10*crowns)*lerp(float3(.86,.92,1.10),float3(1.16,1.06,.84),regional),canopy);
     float3 bump=stone.bump*w.x+grass.bump*w.y+gravel.bump*w.z+ice.bump*w.w;
     bump *= 1 + .10*w.x + .10*w.z;
+    float2 tops=rtWarp(P.xz/(5.3*crownScale)+warp);
+    bump=lerp(bump,float3(tops.x,0,tops.y)*1.5,canopy);
+    N=normalize(lerp(N,float3(0,1,0),canopy*.28));
     float3 relief=float3(warp.x,mineral-.5,warp.y);
     relief+=mountain*float3(fracture.a-.5,breakup,drift.a-.5)*.48;
     bump+=(relief-N*dot(N,relief))*macroMix*(.38*w.x+.12*w.y+.14*w.w);
     surface.N=normalize(N+bump*lerp(1.12,.62,farMix));
-    surface.baseColor.rgb=lerp(ground,tint,lerp(.08,.16,farMix)*(1-shore)*(1-w.x)*(1-scree))*(.80+.40*variation);
+    surface.baseColor.rgb=lerp(ground,tint,lerp(.08,.16,farMix)*(1-shore)*(1-w.x)*(1-scree)*(1-canopy))*(.80+.40*variation);
     surfaceMap.g=clamp(dot(w,float4(stone.rough,grass.rough,gravel.rough,ice.rough))*(1-.57*wetness),.17,1);
     surfaceMap.r=lerp(1,dot(w,float4(stone.ao,grass.ao,gravel.ao,ice.ao)),.83)*lerp(1,chart.a,.8);
     // Limestone is matt. Sun glints on normal-mapped grain would shimmer.

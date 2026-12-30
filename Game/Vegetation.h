@@ -27,7 +27,7 @@ struct Vegetation {
     std::vector<ID> grassPool;
 
     Point lastEye{0,-10000,0};
-    struct Grove { std::vector<Point> points; ID object{}, coarse{}; };
+    struct Grove { std::vector<Point> points; ID object{}, coarse{}, mass{}; };
     std::map<Cell,Grove> forest;
     std::vector<ID> objects;
     std::ifstream grass;
@@ -304,7 +304,32 @@ struct Vegetation {
             upload(m,mat,true);
             ID e=object(s,mesh,layer>=2);
             s.objects.GetComponent(e)->draw_distance=range;
-            if(layer==2) {forest.at(cell).object=e; forest.at(cell).coarse=mesh;}
+            if(layer==2) {
+                forest.at(cell).object=e; forest.at(cell).coarse=mesh;
+                // Far groves use fewer, broader and lower crowns that overlap into one mass.
+                ID far_=s.Entity_CreateMesh("Canopy");
+                auto &mass=*s.meshes.GetComponent(far_);
+                for(size_t i=0;i<points.size();i+=points.size()>5?2:1) {
+                    auto p=points[i];
+                    float h=treeHeight(variant(p))*.40f+7.2f, width=h*.92f, angle=random()*3.14f, shade=.70f+.12f*random();
+                    int view=(variant(p)%3!=0?4:0)+2*int(variant(p)%2);
+                    for(int j=0;j<2;j++) {
+                        float a=angle+j*1.570796f,dx=cosf(a),dz=sinf(a);
+                        uint32_t k=uint32_t(mass.vertex_positions.size());
+                        int tile=view+j;
+                        for(int t=0;t<=1;t++) for(float side:{-1.f,1.f}) {
+                            float r=side*width*.5f;
+                            vertex(mass,{p.x+r*dx,p.y+t*h-1.6f,p.z+r*dz},{side*dx*.2f,.97f,side*dz*.2f},
+                                   {shade*.70f,shade*.83f,shade*.80f},t?1.f:.80f,0);
+                            mass.vertex_tangents.push_back({-dz,0,dx,1});
+                            mass.vertex_uvset_0.push_back({(tile%4+.5f+side*.496f)*.25f,(tile/4+.996f-.992f*t)*.5f});
+                        }
+                        mass.indices.insert(mass.indices.end(),{k,k+1,k+2,k+2,k+1,k+3,k+2,k+1,k,k+3,k+1,k+2});
+                    }
+                }
+                upload(mass,mat,true);
+                forest.at(cell).mass=far_;
+            }
             if(layer<2) {
                 meadowTiles.push_back(e);
                 s.objects.GetComponent(e)->SetNotVisibleInReflections(true);
@@ -367,6 +392,7 @@ struct Vegetation {
         crowns.SetDoubleSided(false);
         crowns.SetAlphaRef(.61f);
         crowns.SetReflectance(.008f);
+        crowns.userdata.x=0x54524545;
         biome(s,"Forest",2,groveSize,4200,canopy);
         biome(s,"Orchard",3,175,1500,atlas);
         biome(s,"Brush",1,110,375,atlas);
@@ -492,7 +518,21 @@ struct Vegetation {
         for(auto i:vacant) s.objects.GetComponent(grassPool[i])->SetRenderable(false);
     }
     enum class TreeView { Auto, Detailed, Distant };
+    Point lastSurvey{0,-10000,0};
+    void thin(Scene &s,Point eye) {
+        if(hypotf(eye.x-lastSurvey.x,eye.z-lastSurvey.z)<12) return;
+        lastSurvey=eye;
+        for(auto &[cell,g]:forest) {
+            if(!g.mass) continue;
+            float d=hypotf((cell.first+.5f)*groveSize-eye.x,(cell.second+.5f)*groveSize-eye.z);
+            auto &obj=*s.objects.GetComponent(g.object);
+            // The gap between both limits stops groves from flickering at the border.
+            if(d>780) obj.meshID=g.mass;
+            else if(d<740) obj.meshID=g.coarse;
+        }
+    }
     void streamTrees(Scene &s,Point eye,TreeView view) {
+        thin(s,eye);
         auto &set=branches;
         float span=groveSize;
         auto [cx,cz]=cellOf(eye,span);

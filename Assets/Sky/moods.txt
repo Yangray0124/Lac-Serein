@@ -1,6 +1,7 @@
 # One block per mood. Read by Game/Mood.h at start-up and by Tools/daylight.py when baking.
 # sun: compass bearing and height in degrees. disc: horizontal position of the sun in the photograph, 0 to 1.
-# shade: depth of baked mountain shadows. drift: strength of moving cloud shadows. haze: optional fog colour.
+# fog: start in metres, density per metre, heights where it begins and has gone. haze: its colour, close to the sky just above the horizon.
+# shade: depth of baked mountain shadows. drift: strength of moving cloud shadows.
 mood day
 label Clear afternoon
 sky kloofendal_48d_partly_cloudy_puresky_4k.hdr
@@ -9,8 +10,8 @@ sun 238 41
 light 1 .965 .915 7.4
 skylight 1.0
 ambient .150 .186 .236
-fog 220 .000105 60 1400
-air 1.1
+fog 150 .00020 60 5200
+haze .21 .32 .55
 key .17
 grade .030 .012 -.038 .24
 shade .74
@@ -24,8 +25,8 @@ sun 112 25
 light 1 .83 .64 5.2
 skylight .62
 ambient .150 .170 .205
-fog 40 .00062 8 300
-air 1.9
+fog 60 .00050 8 1500
+haze .50 .53 .58
 key .17
 grade .045 .020 -.030 .06
 shade .62
@@ -40,8 +41,8 @@ sun 257 14
 light 1 .60 .30 8.2
 skylight 1.7
 ambient .120 .140 .205
-fog 120 .000165 20 900
-air 1.5
+fog 120 .00023 20 4200
+haze .34 .36 .44
 key .14
 grade .110 .020 -.105 .26
 shade .80
@@ -56,9 +57,8 @@ sun 205 52
 light .84 .92 1 2.0
 skylight .95
 ambient .190 .215 .245
-fog 60 .00036 30 620
-air .8
-haze .36 .41 .46
+fog 80 .00036 30 3500
+haze .30 .33 .37
 key .155
 grade -.035 .000 .045 .20
 shade .10
@@ -73,8 +73,8 @@ sun 262 9
 light .72 .50 .74 1.3
 skylight .36
 ambient .085 .100 .165
-fog 80 .00026 10 520
-air 1.2
+fog 120 .00026 10 3500
+haze .16 .145 .21
 key .098
 grade .020 -.012 .055 .18
 shade .20

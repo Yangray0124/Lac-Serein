@@ -7,7 +7,7 @@ inline wi::ecs::Entity environment(wi::scene::Scene &scene)
     auto &sky = scene.weathers.Create(wi::ecs::CreateEntity());
     // Sky image, sun, fog and grade come from the active preset in Mood.h.
     sky.SetRealisticSky();
-    sky.SetRealisticSkyAerialPerspective(true);
+    sky.SetRealisticSkyAerialPerspective(false); // Mood haze does this job for less.
     sky.SetVolumetricClouds(false);
     sky.SetVolumetricCloudsCastShadow(false);
     auto &clouds = sky.volumetricCloudParameters;

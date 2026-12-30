@@ -74,20 +74,25 @@ def bake(folder: Path) -> None:
     slope = np.hypot(gx, gy)
     rock = ease((slope-.52)/.42).astype('f4')
     dx, dy = (gx/(slope+1e-5)).astype('f4'), (gy/(slope+1e-5)).astype('f4')
-    noise = rng.standard_normal((3, COARSE, COARSE)).astype('f4')
+    noise = rng.standard_normal((5, COARSE, COARSE)).astype('f4')
     wide = runnels(gaussian_filter(noise[0], 2.7), dx, dy, 22)
     thin = runnels(gaussian_filter(noise[1], .9), dx, dy, 9)
     stain = runnels(gaussian_filter(noise[2], 1.3), dx, dy, 40)
     patch = gaussian_filter(rng.standard_normal((256, 256)), 3)
     patch = resize((patch/patch.std()).astype('f4'), COARSE)
     # Sharp ribs between the wide runnels, sharp notches along the thin ones.
-    cut = rock*(1+.35*patch)*(-2.3*np.abs(wide)+1.7*np.abs(thin))
+    cut = -1.1*np.abs(wide)+.8*np.abs(thin)
+    # Knobs and clefts without direction keep the walls from looking combed.
+    for grain, sigma, metres in ((noise[3], 7., 1.0), (noise[4], 3., .7)):
+        lump = gaussian_filter(grain, sigma)
+        cut -= metres*np.abs(lump/lump.std())
+    cut *= rock*(1+.35*patch)
     cut -= gaussian_filter(cut, 24)
     detail = resize(cut.astype('f4'), FINE)
     mask = resize(rock, FINE)
     metres = SPAN/(FINE-1)
-    tone = resize((.55*np.clip(stain, -2, 2)*rock+.30*patch).astype('f4'), FINE)
-    for size, depth, weight in ((61., 11.5, .20), (25., 6.2, .26), (10., 2.6, .28)):
+    tone = resize((.38*np.clip(stain, -2, 2)*rock+.30*patch).astype('f4'), FINE)
+    for size, depth, weight in ((64., 21., .20), (25., 11., .26), (9.5, 4.6, .28)):
         height, shade = facets(size, metres, rng)
         detail += mask*np.tile(height, (4, 4))*depth
         tone += mask*np.tile(shade, (4, 4))*weight

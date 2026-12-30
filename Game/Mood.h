@@ -10,7 +10,7 @@ namespace alpine {
 struct Mood {
     using F3=DirectX::XMFLOAT3;
     std::string name,label,sky;
-    float disc=0,bearing=0,elevation=45,intensity=5,skylight=1,air=1,key=.19f,shade=.7f,drift=.5f,wet=0,night=0,shafts=0;
+    float disc=0,bearing=0,elevation=45,intensity=5,skylight=1,key=.19f,shade=.7f,drift=.5f,wet=0,night=0,shafts=0;
     float fogStart=150,fogDensity=.0001f,fogLow=60,fogHigh=1400;
     F3 light{1,1,1},ambient{.15f,.18f,.23f},haze{-1,-1,-1};
 };
@@ -47,7 +47,6 @@ struct Moods {
             else if(key=="skylight") row>>m.skylight;
             else if(key=="ambient") f3(m.ambient);
             else if(key=="fog") row>>m.fogStart>>m.fogDensity>>m.fogLow>>m.fogHigh;
-            else if(key=="air") row>>m.air;
             else if(key=="haze") f3(m.haze);
             else if(key=="key") row>>m.key;
             else if(key=="shade") row>>m.shade;
@@ -109,7 +108,6 @@ struct Moods {
         sky.ambient=m.ambient;
         sky.fogStart=m.fogStart; sky.fogDensity=m.fogDensity;
         sky.fogHeightStart=m.fogLow; sky.fogHeightEnd=m.fogHigh;
-        sky.atmosphereParameters.aerialPerspectiveScale=m.air;
         sky.SetOverrideFogColor(m.haze.x>=0);
         if(m.haze.x>=0) sky.horizon=m.haze;
         // The photographic sky never reads zenith. SurfacePolicy.hlsli gets wetness, cloud drift and night from it.
