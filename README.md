@@ -22,6 +22,7 @@ Run these commands separately from Build after a successful Release build. Each 
 | `SereinViewer.exe dx12 alwaysactive tourtest upscale` | Continuous 32 m/s tour, tour.csv |
 | `SereinViewer.exe dx12 alwaysactive look` | Ten fixed 1920×1080 views as look-day-*.jpg. Add `moods` for all five moods, or view names such as `face wall` for only those |
 | `SereinViewer.exe dx12 alwaysactive survey` | 17 roadside, transport and harbour JPGs |
+| `SereinViewer.exe dx12 alwaysactive boats` | Excursion boat, moored yachts and open water as boats-0 to boats-9.jpg, heading and wave height in viewer.log |
 | `SereinViewer.exe dx12 alwaysactive review` | 10 landscape and village JPGs |
 | `SereinViewer.exe dx12 alwaysactive verify` | Camera and debug view smoke test |
 

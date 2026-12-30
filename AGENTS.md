@@ -19,12 +19,14 @@ Game/Circuit.h 在柏油材質設定 userdata.x 為 0x41535048，讓 Game/Surfac
 從 Build 執行 SereinViewer.exe dx12 alwaysactive roadside 可依巡覽方向檢查道路設施，擷取 bridge-lamps.jpg、turn-left.jpg 和 turn-right.jpg 後自動退出。
 從 Build 執行 SereinViewer.exe dx12 alwaysactive forestcheck，在同一鏡位比較已載入分區的立體樹、遠景樹與正常切換，另拍駕駛視角，產生 forest-detail、forest-distant、forest-auto、forest-road 四張 JPG。遠景針葉林獨立材質共用 Biome.png。
 
-Phase 3 將地形、道路和設施改由 Game/Sectors.h 分區，地形共用邊界頂點及法線，簡化網格鎖邊。道路中心線 20 公尺內的地形頂點在各級簡化中保持不變，避免遠景地形蓋住路面，因此 Circuit::load 要先於 Sectors::create。Tools/outcrops.py 與 Tools/habitat.py 在 Biome 後生成掃描模型、錨點、步道及林下植物。Game/Crags.h 管理掃描模型的共用網格，Game/Districts.h 建立路旁設施和棚洞，Game/Lakeshore.h 管理水岸、石拱橋、纜車與遊船。Tools/biome_atlas.py 另輸出 Conifers.png，遠樹使用兩個方向的樹冠圖。Tools/water.cmake 僅處理 Build 內的投影和水面著色器副本。
+Phase 3 將地形、道路和設施改由 Game/Sectors.h 分區，地形共用邊界頂點及法線，簡化網格鎖邊。道路中心線 20 公尺內的地形頂點在各級簡化中保持不變，避免遠景地形蓋住路面，因此 Circuit::load 要先於 Sectors::create。Tools/outcrops.py 與 Tools/habitat.py 在 Biome 後生成掃描模型、錨點、步道及林下植物。Game/Crags.h 管理掃描模型的共用網格，Game/Districts.h 建立路旁設施和棚洞，Game/Lakeshore.h 管理水岸、石拱橋與纜車，Game/Boats.h 管理遊船和碼頭帆船。Tools/biome_atlas.py 另輸出 Conifers.png，遠樹使用兩個方向的樹冠圖。Tools/water.cmake 僅處理 Build 內的投影和水面著色器副本。
 
 山體由 Tools/massif.py 生成：稜線往下的山脊與沖溝、侵蝕、少量斷續岩層、碎石坡。纜車與鐵路拱橋走廊必須保留原始高度，Tools/validate_scenery.py 會檢查塔腳和橋台是否著地。Tools/cliffs.py 在路旁 292 公尺內的陡坡外覆蓋塊狀岩殼（Cliffs.bin，Game/Cliffs.h）。Tools/rockface.py 烘出 Rock.png（俯視圖，只放平緩的大起伏）、Detail.bin 和 Blocks.png（可重複的稜角岩面）。著色器把 Blocks.png 從山壁側面投影，近處用 23 與 97 公尺，遠處用 97 與 410 公尺。陡壁細節不可放進俯視圖或單一斜向投影，會被拉長，雜訊請用 SurfacePolicy.hlsli 的 RT_SIDE 或 massif.py 的 solid。
 
 氛圍設定集中在 Assets/Sky/moods.txt，Game/Mood.h 和 Tools/daylight.py 讀同一份。daylight.py 烘出 Relief.png（沖溝、碎石、樹冠、天空可見度）、每種氛圍的 Sun 陰影圖和 Grade 調色表，太陽角度或 shade、grade 改了要重建。Tools/skies.py 會壓暗天空照片裡的太陽，避免重複打光。著色器從 sky.zenith 讀取濕度、雲影與夜晚強度。陰影只用三層，560 公尺外改讀烘好的 Sun 圖。
 
 遠景森林分三級：174 公尺內立體樹，約 780 公尺內單棵交叉片，更遠用合併的樹團，地表同時畫成樹冠顏色。空氣霧用 moods.txt 的 fog 和 haze，不使用引擎的 Aerial Perspective。
+
+遊船沿橢圓航線等速前進，船身高度與傾斜讀引擎的 GetOceanPosAt。本地 +x 是船頭，+v 是左舷，朝向 (dx,dz) 的 yaw 為 atan2(-dz,dx)。船尾浪花和船波由 Tools/water.cmake 加進水面著色器，Boats.h 借用未使用的 rain_length、rain_speed、rain_scale、rain_splash_scale 傳船位、航向和轉彎率，日後要做下雨須先換傳遞方式。
 
 run-performance.cmd 啟用 upscale，run.cmd 保留原生解析度。Game/Main.cpp 的 laptest、tourtest、survey 驗證方式見 README.md。Tools/lap_report.py 讀取整圈幀時間，Tools/validate_scenery.py 檢查場景錨點與路線距離。

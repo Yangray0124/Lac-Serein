@@ -260,20 +260,6 @@ struct Scenery {
                 f.box(3.f*j,-5,side*1.08f,.2f,6.27f,.2f,slate);
             for(float side:{-1.f,1.f}) {
                 for(float lateral:{-5.6f,5.6f}) f.box(21+side*1.22f,-5,lateral,.23f,6.31f,.23f,timber);
-                float v=side*2.55f;
-                P hull=side<0?P{.64f,.061f,.025f}:P{.025f,.19f,.41f};
-                for(int j=0;j<10;j++) {
-                    auto hullAt=[&](int k,float scale,float y){
-                        float a=k*.62831853f;
-                        return f.pt(26+2.83f*cosf(a)*scale,y,v+1.04f*sinf(a)*scale*(1-.34f*cosf(a)));
-                    };
-                    f.panel(hullAt(j,.72f,-.32f),hullAt(j+1,.72f,-.32f),hullAt(j,1,.62f),hullAt(j+1,1,.62f),hull);
-                    f.panel(hullAt(j,1,.62f),hullAt(j+1,1,.62f),hullAt(j,.015f,.71f),hullAt(j+1,.015f,.71f),cream);
-                }
-                f.box(25.4f,.74f,v,1.7f,.64f,1.35f,cream);
-                f.box(25.4f,.98f,v,1.77f,.32f,1.42f,slate);
-                f.box(26,.74f,v,.068f,8,.068f,cream);
-                if(side>0) f.panel(f.pt(26.1f,1.7f,v),f.pt(28.8f,1.7f,v),f.pt(26.1f,8.4f,v),f.pt(26.16f,8.4f,v),cream);
             }
         }
         Crags::create(scene,route);

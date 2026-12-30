@@ -1,6 +1,6 @@
 #include "Terrain.h"
 #include "Circuit.h"
-#include "Lakeshore.h"
+#include "Boats.h"
 #include "Vegetation.h"
 #include "Mood.h"
 #include "Cliffs.h"
@@ -14,11 +14,12 @@ struct Viewer final : runtime::View
     alpine::Sectors sectors;
     alpine::Cliffs cliffs;
     alpine::Lakeshore shore;
+    alpine::Boats boats;
     runtime::Terrain terrain, ridges;
     runtime::SurfaceLayers layers;
     runtime::FlyCamera fly;
     bool hud = true, wire = false, height = false, preview = false, verify = false;
-    bool review=false, roadside=false, forestCheck=false;
+    bool review=false, roadside=false, forestCheck=false, harbour=false;
     bool survey=false,bench=false,continuous=false,profile=false;
     bool pipelineReady=false;
     std::ofstream timings;
@@ -123,10 +124,12 @@ struct Viewer final : runtime::View
         alpine::Scenery::create(*scene,route);
         alpine::Districts::create(*scene,route);
         shore.create(*scene,route);
+        boats.create(*scene);
         plants.create(*scene,route);
         for(auto id:{terrain.materialID,ridges.materialID,alpine::Crags::material}) moods.attach(*scene,id);
         moods.attachRock(*scene,terrain.materialID);
         for(auto id:{terrain.materialID,ridges.materialID}) moods.attachBlocks(*scene,id);
+        moods.attach(*scene,boats.paint);
         for(auto *group:{&route.shaded,&alpine::Scenery::shaded,&plants.shaded})
             for(auto id:*group) moods.attach(*scene,id);
         moods.lamps=alpine::Scenery::lamps;
@@ -145,8 +148,9 @@ struct Viewer final : runtime::View
 
         forestCheck=wi::arguments::HasArgument("forestcheck");
         roadside=!forestCheck && wi::arguments::HasArgument("roadside");
+        harbour=wi::arguments::HasArgument("boats");
         review=!forestCheck && !roadside && wi::arguments::HasArgument("review");
-        if(review || roadside || forestCheck || look) hud=false;
+        if(review || roadside || forestCheck || look || harbour) hud=false;
         if(look) setMotionBlurEnabled(false);
         preview = wi::arguments::HasArgument("preview");
         verify = wi::arguments::HasArgument("verify");
@@ -177,6 +181,7 @@ struct Viewer final : runtime::View
         if (taps[VK_F9]) grass=!grass;
         if (taps[VK_F10]) trees=!trees;
         shore.update(*scene,dt);
+        boats.update(*scene,dt,fly.pos);
         if(taps[VK_F7] || taps[VK_F9]) for(auto id:shore.plants) scene->objects.GetComponent(id)->SetRenderable(foliage && grass);
         if (taps[VK_F7] || taps[VK_F9] || taps[VK_F10])
             plants.visible(*scene,foliage && trees,foliage && grass);
@@ -417,7 +422,7 @@ struct Viewer final : runtime::View
                 if(v.distance==-1) {fly.pos={-1812,105,-322}; fly.yaw=-1.69f; fly.pitch=.11f;}
                 if(v.distance==-2) {fly.pos={1639,104,-392}; fly.yaw=.72f; fly.pitch=.13f;}
                 if(v.distance==-3) {
-                    auto p=scene->transforms.GetComponent(shore.launch)->translation_local;
+                    auto p=scene->transforms.GetComponent(boats.launch)->translation_local;
                     fly.pos={p.x+15,4,p.z-26}; fly.yaw=-.41f; fly.pitch=-.11f;
                 }
                 if(v.distance==-4) {fly.pos=route.sample(1790); fly.yaw+=1.f; fly.pitch=-.23f;}
@@ -461,6 +466,39 @@ struct Viewer final : runtime::View
             case 180: runtime::capture("turn-left.jpg"); approach(2641); break;
             case 270: runtime::capture("turn-right.jpg"); PostMessage(h,WM_CLOSE,0,0); break;
             }
+        }
+        if(harbour) {
+            // Stills of one place moments apart show whether boats, foam and waves move.
+            auto aim=[&](XMFLOAT3 eye,XMFLOAT3 at) {
+                fly.pos=eye;
+                fly.yaw=atan2f(at.x-eye.x,at.z-eye.z);
+                fly.pitch=atan2f(at.y-eye.y,hypotf(at.x-eye.x,at.z-eye.z));
+            };
+            auto p=boats.place(),d=boats.heading();
+            auto beside=[&](float u,float y,float v) {return XMFLOAT3{p.x+d.x*u-d.z*v,y,p.z+d.z*u+d.x*v};};
+            auto berth=boats.berths.front().at;
+            unsigned f=readyFrames;
+            if(f==1) aim(beside(6,5,-27),beside(5,1,0));
+            if(f>=300 && f<380) aim(beside(-17,5.5f,9),beside(0,1,0));
+            if(f>=380 && f<460) aim(beside(12,3,8),beside(0,1.3f,0));
+            if(f==460) aim({berth.x*.985f,3.2f,berth.z*.985f},{berth.x,1.6f,berth.z});
+            if(f==620) aim({96,3,-67},{96,0,-90});
+            static constexpr unsigned shots[]={120,180,298,378,458,540,618,700,730,840};
+            for(size_t i=0;i<std::size(shots);++i) if(f==shots[i]) {
+                runtime::capture(("boats-"+std::to_string(i)+".jpg").c_str());
+                auto m=scene->transforms.GetComponent(boats.launch)->world;
+                log<<"boats-"<<i<<" at "<<std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count()
+                   <<" s, bow along course "<<m._11*d.x+m._13*d.z<<", FPS "<<fps<<std::endl;
+            }
+            if(f==400) {
+                float low=9,high=-9;
+                for(int k=0;k<2500;++k) {
+                    float y=scene->GetOceanPosAt(XMFLOAT3{float(k%50),0,float(k/50)}).y;
+                    low=std::min(low,y); high=std::max(high,y);
+                }
+                log<<"Waves "<<low<<" to "<<high<<" m, boat at "<<boats.ride.y<<" m, roll "<<boats.ride.roll<<", pitch "<<boats.ride.pitch<<std::endl;
+            }
+            if(f==850) PostMessage(h,WM_CLOSE,0,0);
         }
         if(review && readyFrames%90==0) {
             log<<"view "<<readyFrames<<" FPS "<<fps<<std::endl;

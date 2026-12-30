@@ -3,7 +3,7 @@
 namespace alpine {
 struct Lakeshore : Districts {
     using Scene=wi::scene::Scene;
-    Entity launch{},cabin{};
+    Entity cabin{};
     float time=0;
     std::vector<Entity> plants;
     static Entity drawable(Scene &s,Mesh &src,Entity mat) {
@@ -138,36 +138,6 @@ struct Lakeshore : Districts {
         for(int j=-1;j<=1;j++) g.box(1.38f*j,-3.39f,0,.115f,1.67f,2.42f,red);
         g.box(0,-4.26f,0,2.9f,.88f,2.43f,red);
         cabin=drawable(s,car,mat);
-        Mesh boat;
-        Frame b{boat,{},1,0};
-        for(int j=0;j<16;j++) {
-            auto hull=[&](int k,float r,float h) {
-                float a=.3926991f*k;
-                return b.pt(5.41f*r*cosf(a),h,1.93f*r*sinf(a)*(1-.27f*cosf(a)));
-            };
-            b.panel(hull(j,.75f,-.52f),hull(j+1,.75f,-.52f),hull(j,1,.97f),hull(j+1,1,.97f),cream);
-            b.panel(hull(j,1,.97f),hull(j+1,1,.97f),hull(j,.01f,.99f),hull(j+1,.01f,.99f),wood);
-        }
-        b.box(-.65f,.95f,0,5.75f,1.36f,2.72f,cream);
-        for(int j=-2;j<=2;j++) b.box(j*1.09f-.65f,1.32f,0,.978f,.87f,2.76f,iron);
-        b.box(-.65f,2.31f,0,6.17f,.17f,2.99f,red);
-        b.box(-1,2.47f,0,.097f,1.63f,.095f,iron);
-        launch=drawable(s,boat,mat);
-        Mesh wake;
-        Frame w{wake,{},1,0};
-        for(int j=0;j<220;j++) {
-            float u=j*.15f, v=(j%2?1:-1)*(1.35f+.33f*u+.54f*sinf(j*17.f));
-            float r=.28f+.24f*sinf(j*13.f);
-            w.panel(w.pt(-u,.09f,v),w.pt(-u-.8f,.09f,v+r*.71f),
-                    w.pt(-u-1.2f,.09f,v-r*.97f),w.pt(-u-1.52f,.09f,v),cream);
-        }
-        auto foam=s.Entity_CreateMaterial("Wake");
-        auto &a=*s.materials.GetComponent(foam);
-        a.SetBaseColor({.71f,.89f,.93f,.43f});
-        a.SetDoubleSided(true); a.SetCastShadow(false);
-        a.userBlendMode=wi::enums::BLENDMODE_ALPHA;
-        auto child=drawable(s,wake,foam);
-        s.Component_Attach(child,launch);
     }
     void create(Scene &s,const Circuit &route) {
         auto id=s.Entity_CreateMaterial("Shore and uplands");
@@ -207,11 +177,6 @@ struct Lakeshore : Districts {
     }
     void update(Scene &s,float dt) {
         time+=dt;
-        auto &tr=*s.transforms.GetComponent(launch);
-        float a=time*.021f;
-        tr.ClearTransform();
-        tr.RotateRollPitchYaw(P{0,atan2f(-171*sinf(a),348*cosf(a)),.008f*sinf(time)});
-        tr.Translate(P{348*sinf(a),.043f*sinf(time*1.3f),171*cosf(a)-187});
         auto &g=*s.transforms.GetComponent(cabin);
         g.ClearTransform();
         g.Translate(cable(.5f-.47f*cosf(.018f*time+1.03f),-303));

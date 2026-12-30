@@ -3,12 +3,12 @@ project(LakeViewer LANGUAGES C CXX)
 set(ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Engine" CACHE PATH "Runtime source directory")
 add_subdirectory("${ENGINE_DIR}" runtime)
 runtime_app(LakeViewer Game/Main.cpp)
+# Ninja reads header dependencies from compiler messages, which fails when Visual Studio is not in English.
+file(GLOB game_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Game/*.h")
+set_property(SOURCE Game/Main.cpp APPEND PROPERTY OBJECT_DEPENDS ${game_headers})
 if(MSVC)
     target_link_options(LakeViewer PRIVATE "/MAP:SereinViewer.map")
 endif()
-set_property(SOURCE Game/Main.cpp APPEND PROPERTY OBJECT_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/Game/Lakeshore.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Sectors.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Crags.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Districts.h"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Game/Vegetation.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Scenery.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Circuit.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Terrain.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Mood.h" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Cliffs.h")
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(lake_files)
 foreach(file AlpineLake.bin Ridges.bin Land.tri Circuit.bin Houses.bin Stones.bin Relief.bin Mist.png)
