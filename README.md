@@ -1,12 +1,30 @@
 # Lac Serein
 
-A fictional Swiss alpine circuit preview for Windows x64. Run build.cmd with the sibling Engine checkout in place, then run.cmd. The local run-lake271.cmd launcher uses the retained legacy build. The old executable is not rebuilt by this target.
+A fictional Swiss alpine circuit for Windows x64, to look around or to race on. Run build.cmd with the sibling Engine checkout in place, then run.cmd. The local run-lake271.cmd launcher uses the retained legacy build. The old executable is not rebuilt by this target.
 
-R starts or pauses the 32 m/s camera tour. B toggles motion blur. G toggles the grading LUT. Home shows the panorama, F4 visits the bridge, F8 restores (96,50,-67), F11 faces south from the north shore. The tour has no vehicle physics. F5 adds volumetric clouds over the photographic sky.
+R starts or pauses the 32 m/s camera tour. B toggles motion blur. G toggles the grading LUT. Home shows the panorama, F4 visits the bridge, F8 restores (96,50,-67), F11 faces south from the north shore. F5 adds volumetric clouds over the photographic sky.
 
 T switches to the next mood behind a short fade: clear afternoon, morning mist, golden hour, after the rain, blue hour. Y changes the mood every 75 seconds. Alt+Enter toggles borderless full screen. Pass a mood name to start in it, for example `SereinViewer.exe dx12 golden`. Assets/Sky/moods.txt holds every mood setting, including the wind speed in metres per second. Rebuild after changing a sun, shade or grade line, because Tools/daylight.py bakes them.
 
 Run python -B Tools/validate_serein.py for offline mesh, route and vegetation checks. Use python -B Tools/plot_serein.py to regenerate Build/Serein/Circuit.png.
+
+## Racing
+
+Press Enter in the viewer, or start with `SereinViewer.exe dx12 race`. The menu offers a race against five cars over 1, 2, 3 or 5 laps, a time trial with the ghost of your best lap, and free driving.
+
+| Key | Gamepad | Action |
+| --- | --- | --- |
+| W, S or up, down | Right, left trigger | Throttle, brake and reverse |
+| A, D or left, right | Left stick | Steer |
+| C | Y | Camera: near, far, roll hoop, helmet, trackside |
+| V | Left shoulder | Look back |
+| R | X | Put the car back on the road |
+| L | | Racing line on or off. Yellow and red ask for less speed |
+| P or Esc | Start | Pause. From there Enter restarts and Backspace leaves |
+| M | | Sound |
+| T | | Next mood |
+
+With STEERING on ASSISTED the car follows the bends by itself and the keys choose the line. FREE hands over the whole wheel. The gamepad always steers directly. The best time trial lap is kept in Build/records.bin. A lap with a reset does not count.
 
 ## Circuit detail and performance
 
@@ -26,12 +44,14 @@ Run these commands separately from Build after a successful Release build. Each 
 | `SereinViewer.exe dx12 alwaysactive boats` | Excursion boat, moored yachts and open water as boats-0 to boats-9.jpg, heading and wave height in viewer.log |
 | `SereinViewer.exe dx12 alwaysactive forestcheck` | Modelled against distant trees from one spot, sunlit and backlit, as six forest-*.jpg |
 | `SereinViewer.exe dx12 alwaysactive specimens` | The eight kinds of tree as specimen-0 to specimen-7.jpg, then 30 stills each in a light breeze and in a storm as wind-*.jpg, with scene times in viewer.log |
+| `SereinViewer.exe dx12 alwaysactive racetest` | A computer-driven race of one lap as race-*.jpg with places and times in viewer.log. Add `quick` for the first bends only, or `trial` for the time trial, ghost, pause and all moods as trial-*.jpg |
+| `SereinViewer.exe dx12 alwaysactive shots` | One shot-*.jpg for each line of Build/shots.txt: name, eye x y z, target x y z. Add `faces` to write faces.bin for Tools/overlaps.py |
 | `SereinViewer.exe dx12 alwaysactive review` | 10 landscape and village JPGs |
 | `SereinViewer.exe dx12 alwaysactive verify` | Camera and debug view smoke test |
 
 The benchmark ignores initial pipeline compilation and discards 150 warmup frames. The timer measures wall time between completed application iterations, including presentation and CPU work. The fixed-distance lap includes the first sample at or past the finish. The normal tour uses elapsed frame time capped at 80 ms per update. Both test modes temporarily size only their own window. Check the logged dimensions before interpreting the results.
 
-From the project root run `python -B Tools/lap_report.py Build/lap.csv` or `python -B Tools/lap_report.py Build/tour.csv`. Run `python -B Tools/validate_scenery.py` for the extra landmark and path checks. The checks sample terrain and design envelopes. They do not simulate car collisions.
+From the project root run `python -B Tools/lap_report.py Build/lap.csv` or `python -B Tools/lap_report.py Build/tour.csv`. Run `python -B Tools/validate_scenery.py` for the extra landmark and path checks. The checks sample terrain and design envelopes. `python -B Tools/overlaps.py` lists faces that share a plane and would flicker, after a run with `shots faces`.
 
 The project uses [Poly Haven scans](Assets/Serein/README.md) and the meshoptimizer library already bundled with Wicked Engine. No separate asset account is required.
 

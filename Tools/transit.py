@@ -146,6 +146,22 @@ def stops(road: Field) -> list[tuple[Field, Field, float, float, float]]:
     return out
 
 
+# Race equipment on the start straight: metres along the road from and to, metres to its right from and to. See Game/Raceway.h.
+STANDS = ((208., 266., 8., 25.), (264., 322., 8., 25.), (320., 402., 8., 25.), (400., 508., 8., 16.))
+
+
+def stands(road: Field) -> list[tuple[Field, Field, float, float, float]]:
+    """Ground below grandstands, race control and service park, in the same form as pads()."""
+    run = np.r_[0, np.cumsum(np.linalg.norm(np.diff(road[:, ::2], axis=0), axis=1))]
+    out = []
+    for low, high, near, far in STANDS:
+        i = int(np.searchsorted(run, (low+high)/2))
+        t = road[i+1, ::2]-road[i-1, ::2]
+        t /= np.linalg.norm(t)
+        out.append((road[i, ::2]+np.array([t[1], -t[0]])*(near+far)/2, t, (high-low)/2, (far-near)/2, float(road[i, 1])))
+    return out
+
+
 def yard(q: Field, road: Field) -> tuple[Field, Field]:
     """Distance outside the parking area and the road height next to it."""
     near, k = cKDTree(road[:, ::2]).query(q, distance_upper_bound=70)
@@ -239,7 +255,7 @@ def blocked(q: Field, road: Field, margin: float, h: Field | None = None) -> NDA
     out = cKDTree(open_air).query(q, distance_upper_bound=wide+1, workers=3)[0] < wide
     gates = np.array([line[i, ::2]+frame(line)[0][i]*way*5 for i, way in mouths(line)])
     out |= cKDTree(gates).query(q, distance_upper_bound=margin+15, workers=3)[0] < margin+14
-    for pad in pads()+stops(road):
+    for pad in pads()+stops(road)+stands(road):
         out |= outside(q, pad) < margin+.8
     out |= yard(q, road)[0] < margin+.8
     if h is not None:
@@ -263,6 +279,9 @@ def bare(q: Field, ground: Field, road: Field) -> NDArray[np.bool_]:
         out |= outside(q, pad) < .4
     for stop in stops(road):
         out |= outside(q, stop) < .2
+    # Grass stays short of the seats and the tents.
+    for place in stands(road):
+        out |= outside(q, place) < -2.6
     return out | (yard(q, road)[0] < .3)
 
 

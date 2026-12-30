@@ -5,6 +5,7 @@
 #include "Mood.h"
 #include "Cliffs.h"
 #include "Cableway.h"
+#include "RaceTest.h"
 #include <runtime/SurfaceLayers.h>
 #include <cstdio>
 #include <chrono>
@@ -20,6 +21,8 @@ struct Viewer final : runtime::View
     alpine::Railway railway;
     alpine::Cableway cableway;
     alpine::Boats boats;
+    alpine::Race race;
+    alpine::RaceTest raceTest;
     runtime::Terrain terrain, ridges;
     runtime::SurfaceLayers layers;
     runtime::FlyCamera fly;
@@ -139,6 +142,7 @@ struct Viewer final : runtime::View
         cableway.create(*scene,transit,route);
         boats.create(*scene);
         plants.create(*scene,route);
+        race.create(*scene,route,plants.meadow);
         for(auto id:{terrain.materialID,ridges.materialID,alpine::Crags::material}) moods.attach(*scene,id);
         moods.attachRock(*scene,terrain.materialID);
         for(auto id:{terrain.materialID,ridges.materialID}) moods.attachBlocks(*scene,id);
@@ -212,14 +216,20 @@ struct Viewer final : runtime::View
             hud=false;
         }
         if(look || specimens || !shots.empty()) setMotionBlurEnabled(false);
+        raceTest.on=wi::arguments::HasArgument("racetest");
+        if(wi::arguments::HasArgument("race") || raceTest.on) race.open(*scene);
         preview = wi::arguments::HasArgument("preview");
         verify = wi::arguments::HasArgument("verify");
     }
     void tick(float dt) override
     {
         auto &taps = input.taps;
+        const bool racing=race.phase!=alpine::Race::Off;
+        if(!racing && taps[VK_RETURN]) {route.touring=false; race.open(*scene); taps[VK_RETURN]=false;}
+        // The game has its own keys. Only the moods and the function keys below stay.
+        if(racing) taps[VK_HOME]=taps[VK_F4]=taps[VK_F8]=taps[VK_F11]=false;
         if(taps[VK_HOME] || taps[VK_F4] || taps[VK_F8] || taps[VK_F11]) route.touring=false;
-        if(taps['R']) route.touring=!route.touring;
+        if(!racing && taps['R']) route.touring=!route.touring;
         if(taps['T']) changeMood(moods.current+1);
         if(taps['Y']) {autoMood=!autoMood; moodTime=0;}
         if(autoMood && (moodTime+=dt)>75) changeMood(moods.current+1);
@@ -231,8 +241,8 @@ struct Viewer final : runtime::View
                 moods.apply(*scene,*this,nextMood);
             }
         }
-        if(taps['B']) setMotionBlurEnabled(!getMotionBlurEnabled());
-        if(taps['G']) setColorGradingEnabled(!getColorGradingEnabled());
+        if(!racing && taps['B']) setMotionBlurEnabled(!getMotionBlurEnabled());
+        if(!racing && taps['G']) setColorGradingEnabled(!getColorGradingEnabled());
         if (taps[VK_HOME])
             home();
         if (taps[VK_F8]) lakeStart();
@@ -287,7 +297,9 @@ struct Viewer final : runtime::View
             fly.yaw=atan2f(p.x-fly.pos.x,p.z-fly.pos.z);
             fly.pitch=atan2f(p.y-fly.pos.y,15.f)-.034f;
             fly.update(*camera,{},0);
-        } else fly.update(*camera,input,dt);
+        } else if(race.phase==alpine::Race::Off) fly.update(*camera,input,dt);
+        race.update(*scene,input,dt);
+        if(race.phase!=alpine::Race::Off) race.apply(*camera,fly);
         if (foliage && trees) {
             auto mode=alpine::Vegetation::TreeView::Auto;
             // Two views, one with the sun behind the camera and one against it.
@@ -296,10 +308,12 @@ struct Viewer final : runtime::View
             plants.streamTrees(*scene,fly.pos,mode);
         }
         if (foliage && grass) plants.meadow.stream(*scene,{fly.pos,fly.yaw,fly.pitch,camera->width/std::max(1.f,camera->height)});
-        camera->zNearP = 0.3f;
-        camera->zFarP = 10000;
-        camera->fov = XMConvertToRadians(57.f);
-        camera->UpdateCamera();
+        if(race.phase==alpine::Race::Off) {
+            camera->zNearP = 0.3f;
+            camera->zFarP = 10000;
+            camera->fov = XMConvertToRadians(57.f);
+            camera->UpdateCamera();
+        }
     }
     void PreRender() override
     {
@@ -324,6 +338,10 @@ struct Viewer final : runtime::View
         }
         if (!hud)
             return;
+        if(race.phase!=alpine::Race::Off) {
+            race.display(cmd,GetLogicalWidth(),GetLogicalHeight());
+            return;
+        }
         auto label = [&](float x, float y, int size, const char *text, wi::Color color) {
             wi::font::Params p(x, y, size);
             p.color = color;
@@ -347,6 +365,7 @@ struct Viewer final : runtime::View
         label(26,167,14,line,white);
         snprintf(line,sizeof line,"T  %s    Y  Auto %s    Alt+Enter  Full screen",moods.list[moods.current].label.c_str(),autoMood?"ON":"OFF");
         label(26,188,14,line,white);
+        label(26,211,15,"ENTER    Race",mint);
         snprintf(line, sizeof line, "%.0f FPS    /    X %.0f    Y %.0f    Z %.0f m    /    %.0f m/s", fps, fly.pos.x,
                  fly.pos.y, fly.pos.z, route.touring?32.f:fly.speed);
         label(26, GetLogicalHeight() - 66, 16, line, white);
@@ -360,6 +379,7 @@ struct Viewer final : runtime::View
     {
         auto &taps = input.taps;
         auto &keys = input.keys;
+        race.attach(h);
         // Wicked publishes finished pipelines on EVENT_THREAD_SAFE_POINT
         // at the beginning of the next frame. Never draw meshes before it.
         if(!pipelineReady) {
@@ -480,6 +500,20 @@ struct Viewer final : runtime::View
             if(readyFrames>settle && frame%hold==hold-1)
                 runtime::capture((view>=both ? "scan-"+std::to_string((view-both)/2*400+120)+(view%2?"-right.jpg":"-left.jpg")
                     : "look-"+moods.list[mood].name+"-"+names[view]+".jpg").c_str());
+            return;
+        }
+        if(raceTest.on) {
+            if(readyFrames==1) {
+                wi::graphics::GetDevice()->WaitForGPU();
+                SetWindowLongPtr(h,GWL_STYLE,WS_POPUP|WS_VISIBLE);
+                SetWindowPos(h,nullptr,0,0,1920,1080,SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+                size_t limits=0;
+                for(int i=0;i<race.track.count();i++) limits+=race.track.high[i]<9 || race.track.low[i]>-9;
+                log<<"Car "<<race.garage.file<<" triangles, "<<race.garage.triangles<<" in the finest level, limited width at "<<limits<<" of "<<race.track.count()<<std::endl;
+            }
+            if(readyFrames==260) runtime::capture("race-menu.jpg");
+            if(readyFrames==262) raceTest.start(race,*scene,input,log,moods,[this](size_t k) {wi::graphics::GetDevice()->WaitForGPU(); moods.apply(*scene,*this,k);});
+            if(readyFrames>262 && !raceTest.step(race,fps,log)) PostMessage(h,WM_CLOSE,0,0);
             return;
         }
         if(!shots.empty()) {

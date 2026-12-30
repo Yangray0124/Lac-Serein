@@ -120,6 +120,22 @@ add_custom_command(TARGET LakeViewer POST_BUILD COMMAND ${CMAKE_COMMAND}
     "-Ddir=$<TARGET_FILE_DIR:LakeViewer>/shaders" "-Dwind=${CMAKE_CURRENT_SOURCE_DIR}/Game/Wind.hlsli"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/wind.cmake" VERBATIM)
 
+# The car model stays as it is. Its parts, finishes and the racing line are generated.
+set(race_files "${CMAKE_BINARY_DIR}/Serein/Race.bin" "${CMAKE_BINARY_DIR}/Serein/Minimap.png" "${CMAKE_BINARY_DIR}/Serein/Boards.png")
+add_custom_command(OUTPUT ${race_files}
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/race.py" "${CMAKE_BINARY_DIR}/Serein"
+    DEPENDS Tools/race.py ${lake_files} VERBATIM)
+set(car_files "${CMAKE_BINARY_DIR}/Serein/Car.bin")
+foreach(finish paint carbon metal matt rubber)
+    list(APPEND car_files "${CMAKE_BINARY_DIR}/Serein/Car_${finish}.png" "${CMAKE_BINARY_DIR}/Serein/Car_${finish}_n.png" "${CMAKE_BINARY_DIR}/Serein/Car_${finish}_s.png")
+endforeach()
+add_custom_command(OUTPUT ${car_files}
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/car.py" "${CMAKE_CURRENT_SOURCE_DIR}/V27-Twin.glb" "${CMAKE_BINARY_DIR}/Serein"
+    DEPENDS Tools/car.py V27-Twin.glb VERBATIM)
+add_custom_target(RaceData DEPENDS ${race_files} ${car_files})
+add_dependencies(RaceData LakeData)
+add_dependencies(LakeViewer RaceData)
+
 # Keep the previous viewer executable usable during the transition.
 set_target_properties(LakeViewer PROPERTIES OUTPUT_NAME SereinViewer)
 file(GLOB foliage_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Vegetation/*.jpg" "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Vegetation/*.png")

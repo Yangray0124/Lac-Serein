@@ -17,3 +17,10 @@ Phase 2.7 Tools/foliage.py 自 Assets/Vegetation 製作近景松枝、草葉和�
 賽道規劃沿主湖岸環繞一圈，預留俯視圖下方陸地斷口作跨水橋位。後續先量測高程、坡度及橋台位置，尚未生成道路與橋梁。
 2.7.1 Build/Lake271 存放獨立地形與植被資料，run.cmd 使用 LakeViewer271.exe。低坡限制平滑，草叢使用 32 種固定模型，30 m 內取最近 2048 叢。Tools/audit_slopes.py 檢查低坡局部高度差。
 目前主線為 Lac Serein，流程見 AGENTS.md。新圖用 Tools/serein.py 與 Game/Circuit.h。舊版保留 Build/Lake271 和 run-lake271.cmd。
+
+## 比賽資料
+
+Tools/race.py 讀 Circuit.bin 產生 Race.bin：uint32 中心點數與彎道數，float32 起跑里程、兩個分段里程、小地圖西緣、南緣與邊長，接著每個中心點的走線偏移、建議速度、曲率，最後是每個彎的起點、頂點、終點、方向、半徑、角度。同一支程式畫 Minimap.png 與 Boards.png，圖樣在 Boards.png 的位置要和 Game/Raceway.h 的座標一致。
+Tools/car.py 產生 Car.bin 與 Car_*.png。Game/Car.h 在載入時簡化成六級網格，六台車與幽靈車共用。
+Game/Race.h 每幀以至少 240 Hz 的小步計算車輛，流程為選單、發車、比賽、結束。Build/records.bin 存計時賽最佳成績、分段、每 10 公尺的時間與幽靈車軌跡。
+Tools/transit.py 產生 Transit.bin（鐵路、橋墩、洞口、纜線與塔柱）和 Sites.bin（整平後的用地高度格）。

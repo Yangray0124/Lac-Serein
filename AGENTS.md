@@ -7,7 +7,7 @@
 
 # Architecture
 
-本專案是 Windows C++ 瑞士山湖賽道預覽。build.cmd 透過 CMake 和相鄰的 Engine 建置，run.cmd 從 Build 執行 SereinViewer.exe。遊戲資產和參數留在此專案。
+本專案是 Windows C++ 瑞士山湖賽道，可自由參觀，也可開車比賽。build.cmd 透過 CMake 和相鄰的 Engine 建置，run.cmd 從 Build 執行 SereinViewer.exe。遊戲資產和參數留在此專案。
 
 Tools/serein.py 生成閉合中心線、地形、調色表與霧粒子。Tools/refine.py 細分主網格，Tools/bake.py 的 backdrop 生成遠山，Tools/scatter.py 依三角形與道路淨空配置植被。新圖資料位於 Build/Serein，舊資料留在 Build/Lake271。
 
@@ -19,7 +19,7 @@ Game/Circuit.h 在柏油材質設定 userdata.x 為 0x41535048，讓 Game/Surfac
 從 Build 執行 SereinViewer.exe dx12 alwaysactive roadside 可依巡覽方向檢查道路設施，擷取 bridge-lamps.jpg、turn-left.jpg 和 turn-right.jpg 後自動退出。
 從 Build 執行 SereinViewer.exe dx12 alwaysactive forestcheck，在同一鏡位比較已載入分區的立體樹、遠景樹與正常切換，另拍駕駛視角，產生 forest-detail、forest-distant、forest-auto、forest-road，以及逆光的 forest-back-detail、forest-back-distant 六張 JPG。
 
-Phase 3 將地形、道路和設施改由 Game/Sectors.h 分區，地形共用邊界頂點及法線，簡化網格鎖邊。道路中心線 20 公尺內的地形頂點在各級簡化中保持不變，避免遠景地形蓋住路面，因此 Circuit::load 要先於 Sectors::create。Tools/outcrops.py 與 Tools/habitat.py 在 Biome 後生成掃描模型、錨點、步道及林下植物。步道高度取自 Land.tri，不可用 AlpineLake.bin 的粗網格，否則路邊會浮空。Game/Crags.h 管理掃描模型的共用網格，Game/Districts.h 建立路旁設施和棚洞，Game/Lakeshore.h 管理水岸、石拱橋與纜車，Game/Boats.h 管理遊船和碼頭帆船。Tools/water.cmake 僅處理 Build 內的投影和水面著色器副本。
+Phase 3 將地形、道路和設施改由 Game/Sectors.h 分區，地形共用邊界頂點及法線，簡化網格鎖邊。道路中心線 20 公尺內的地形頂點在各級簡化中保持不變，避免遠景地形蓋住路面，因此 Circuit::load 要先於 Sectors::create。Tools/outcrops.py 與 Tools/habitat.py 在 Biome 後生成掃描模型、錨點、步道及林下植物。步道高度取自 Land.tri，不可用 AlpineLake.bin 的粗網格，否則路邊會浮空。Game/Crags.h 管理掃描模型的共用網格，Game/Districts.h 建立路旁設施和棚洞，Game/Lakeshore.h 管理水岸，Game/Boats.h 管理遊船和碼頭帆船。Tools/water.cmake 僅處理 Build 內的投影和水面著色器副本。
 
 山體由 Tools/massif.py 生成：稜線往下的山脊與沖溝、侵蝕、少量斷續岩層、碎石坡。纜車與鐵路拱橋走廊必須保留原始高度，Tools/validate_scenery.py 會檢查塔腳和橋台是否著地。Tools/cliffs.py 在路旁 292 公尺內的陡坡外覆蓋塊狀岩殼（Cliffs.bin，Game/Cliffs.h）。Tools/rockface.py 烘出 Rock.png（俯視圖，只放平緩的大起伏）、Detail.bin 和 Blocks.png（可重複的稜角岩面）。著色器把 Blocks.png 從山壁側面投影，近處用 23 與 97 公尺，遠處用 97 與 410 公尺。Cliffs.bin 在 165 公尺換成較粗網格，交界的中點貼在粗網格邊上，不可用壓平的方式接合，會留下光滑帶。陡壁細節不可放進俯視圖或單一斜向投影，會被拉長，雜訊請用 SurfacePolicy.hlsli 的 RT_SIDE 或 massif.py 的 solid。
 
@@ -35,8 +35,15 @@ Phase 3 將地形、道路和設施改由 Game/Sectors.h 分區，地形共用�
 
 灌木與蕨類由 Tools/shrubs.py 成群配置，Tools/shrub_atlas.py 畫枝葉貼圖，Game/Shrubs.h 建網格。蕨類只種在樹蔭下。針葉與草的反射率在 SurfacePolicy.hlsli 隨距離降低（NEED、GRAS），否則逆光時整片枝葉會反光發白。螢幕空間接觸陰影已關閉，它需要的全畫面法線每幀約 3 ms。
 
-Game/Scenery.h 的 Frame::panel 決定建築表面。大片木牆用 Cladding，單根木料用 Timber（紋理順著長邊），兩者共用 weathered_planks。混凝土用 Concrete，貼圖寬 2.71 公尺，擋土牆與棚洞在 Districts.h 用 cast 依里程連續貼，雨痕與牆腳泥水由 SurfacePolicy.hlsli 的 CONC 區塊畫，淋不到雨的面（棚洞內牆）用 0.96 的頂點色標記，雨痕較淡。Plain 只有頂點色與雜訊，不要用在木牆。
+Game/Scenery.h 的 Frame::panel 決定建築表面。大片木牆用 Cladding，單根木料用 Timber（紋理順著長邊），兩者共用 weathered_planks。混凝土用 Concrete，貼圖寬 2.71 公尺，擋土牆與棚洞在 Districts.h 用 cast 依里程連續貼，雨痕與牆腳泥水由 SurfacePolicy.hlsli 的 CONC 區塊畫，淋不到雨的面（棚洞內牆）用 0.96 的頂點色標記，雨痕較淡。漆面、帆布、葉片、鋪面與步道分別用 Paint、Canvas、Leaf、Paving、Path，灰階紋理由 Tools/finishes.py 產生，顏色來自頂點色。金屬或漆面零件用 Circuit::coat。不要留下純色面。
 
 遊船沿橢圓航線等速前進，船身高度與傾斜讀引擎的 GetOceanPosAt。本地 +x 是船頭，+v 是左舷，朝向 (dx,dz) 的 yaw 為 atan2(-dz,dx)。船尾浪花和船波由 Tools/water.cmake 加進水面著色器，Boats.h 借用未使用的 rain_length、rain_speed、rain_scale、rain_splash_scale 傳船位、航向和轉彎率，日後要做下雨須先換傳遞方式。
 
 run-performance.cmd 啟用 upscale，run.cmd 保留原生解析度。Game/Main.cpp 的 laptest、tourtest、survey 驗證方式見 README.md。Tools/lap_report.py 讀取整圈幀時間，Tools/validate_scenery.py 檢查場景錨點與路線距離。
+
+鐵路與纜車的路線、橋墩、隧道、車站用地都由 Tools/transit.py 決定，整地、植被避讓、檢查與畫面讀同一份（路線在 Transit.bin，整平後的用地高度在 Sites.bin）。Game/Transit.h 讀取並挖出洞口，Railway.h 建橋、隧道與行駛的列車，Cableway.h 建車站與循環纜車。要在路邊清出空地，加在 transit.py 的 pads、stops 或 stands，再重建並跑三支 validate。
+
+兩個面共用同一平面會閃爍。改建築後從 Build 執行 SereinViewer.exe dx12 alwaysactive shots faces，再從專案根目錄執行 python -B Tools/overlaps.py，剩下的應只有手掌大小的接縫。看完刪除 Build/faces.bin。shots 讀 Build/shots.txt，每行是名稱、鏡頭與目標座標，輸出 shot-*.jpg。
+
+比賽由五個檔案組成。Drive.h 是賽道座標、車輛物理、電腦車手與鍵盤轉向輔助，不依賴引擎，可單獨編譯測試。Car.h 載入車輛，Race.h 管理選單、流程、計時、鏡頭與畫面資訊，Raceway.h 建起跑門架、看台、路緣與廣告板，Sound.h 即時合成聲音。Tools/race.py 算出走線、建議速度、彎道表、小地圖與廣告板圖樣，Tools/car.py 從 V27-Twin.glb 抽出車輛，原檔不動。車能走多寬由 Race::walls 從已建好的護欄和牆量出，因此新設施要在 walls 之前加入場景，名稱含 Raceway 或 Village sector。發車與三座看台的位置同時寫在 Raceway.h 與 transit.py 的 STANDS，要一起改。
+改物理或路線後從 Build 執行 SereinViewer.exe dx12 alwaysactive racetest 和 racetest trial，兩者會自動開車、拍照、寫 viewer.log 後退出，成績另存測試檔並刪除，不會蓋掉 Build/records.bin。
