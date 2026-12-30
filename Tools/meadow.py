@@ -6,6 +6,7 @@ import sys
 import numpy as np
 from scipy.ndimage import map_coordinates
 from scipy.spatial import cKDTree
+import transit
 
 SPAN=5000.
 CELLS=4000
@@ -71,6 +72,8 @@ def bake(folder: Path) -> None:
         colors=np.fromfile(f,'u1',int(n)*4).reshape(-1,4)
         faces=np.fromfile(f,'<u4',int(count)).reshape(-1,3)
     height,slope,tint=rasterize(pos,colors,faces)
+    centre=(np.arange(CELLS)+.5)*STEP-SPAN/2
+    height=transit.finish(folder,np.column_stack((np.tile(centre,CELLS),np.repeat(centre,CELLS))),height)
     missing=int((height==FLOOR).sum())
     assert missing<CELLS*8, f'{missing} cells have no ground'
     # The same limits as the grass layer in Game/SurfacePolicy.hlsli.
@@ -123,6 +126,11 @@ def bake(folder: Path) -> None:
     fine[key[verge.query(q,workers=4)[0]<7.25]]=0
     key,q=children(np.flatnonzero(way.query(at,distance_upper_bound=3,workers=4)[0]<3))
     fine[key[way.query(q,workers=4)[0]<1.25]]=0
+    # Track bed and paving of the railway and the cable car.
+    lane=np.fromfile(folder/'Circuit.bin','<f4').reshape(-1,3)
+    ids=np.flatnonzero(transit.blocked(at,lane,2))
+    key,q=children(ids)
+    fine[key[transit.bare(q,np.tile(height[live[ids]],4),lane)]]=0
     for row,wide,deep in sites:
         key,q=children(np.asarray(near.query_ball_point(row[:2],11),dtype=int))
         d=q-row[:2]

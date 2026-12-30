@@ -95,6 +95,35 @@ bool charted=all(abs(surface.P.xz)<2495);
     surface.baseColor.rgb*=1-.35*rtMood.x;
     surfaceMap.a*=.4;
 }
+[branch] if(material.userdata.x==0x4d41534fu) {
+    // Masonry weathers in broad patches, with rain marks below ledges and lichen where it stays damp.
+    float3 face=normalize(input.nor);
+    float2 along=normalize(float2(-face.z,face.x)+1e-5), mark=float2(dot(surface.P.xz,along),surface.P.y);
+    float wall=1-smoothstep(.5,.8,abs(face.y)), close_=1-smoothstep(70,240,dist);
+    float cloud=.6*rtNoise(mark*.16)+.4*rtNoise(mark*.57+9);
+    float drip=.62*rtNoise(mark*float2(1.1,.055))+.38*lerp(.5,rtNoise(mark*float2(3.9,.10)),close_);
+    surface.baseColor.rgb*=lerp(.70,1.20,cloud)*(1-.36*wall*smoothstep(.50,.76,drip));
+    float lichen=smoothstep(.58,.80,rtNoise(mark*.33+31))*lerp(.4,rtNoise(mark*6.1),close_);
+    surface.baseColor.rgb*=lerp(float3(1,1,1),float3(.80,.86,.62),lichen*.8);
+    surface.baseColor.rgb*=1-.38*rtMood.x;
+}
+[branch] if(material.userdata.x==0x434f4154u) {
+    // Painted sheet and galvanised steel. Dust settles on top and rain leaves faint marks, so no face has one even colour.
+    float3 face=normalize(input.nor);
+    float2 along=normalize(float2(-face.z,face.x)+1e-5);
+    // Vehicles use their own coordinates, or the dirt would slide over them.
+    float2 mark=material.userdata.y==1?uvsets.xy*1.2:abs(face.y)>.7?surface.P.xz:float2(dot(surface.P.xz,along),surface.P.y);
+    float wall=1-smoothstep(.5,.8,abs(face.y)), close_=1-smoothstep(50,170,dist);
+    float cloud=.6*rtNoise(mark*.83)+.4*rtNoise(mark*3.3+5);
+    float drip=lerp(.5,.62*rtNoise(mark*float2(4.7,.42))+.38*rtNoise(mark*float2(15,.9)),close_);
+    // Vehicles are washed.
+    float worn=material.userdata.y==1?.4:1;
+    surface.baseColor.rgb*=lerp(1,lerp(.90,1.06,cloud)*(1-.13*wall*smoothstep(.54,.80,drip)),worn);
+    float dust=worn*(.03+.20*saturate(face.y))*smoothstep(.35,.75,cloud);
+    surface.baseColor.rgb=lerp(surface.baseColor.rgb,float3(.29,.27,.235),dust);
+    surfaceMap.g=saturate(surfaceMap.g*lerp(.82,1.22,cloud)+.2*dust);
+    surface.baseColor.rgb*=1-.12*rtMood.x;
+}
 [branch] if(material.userdata.x==0x474c4153u) {
     // Recessed curtain plane behind the glass, offset by the view direction.
     float3 eyeRay=surface.V;
@@ -119,7 +148,8 @@ bool charted=all(abs(surface.P.xz)<2495);
     surface.baseColor.rgb=lerp(surface.baseColor.rgb,repair*.66,.14+.76*wear);
     float patch=smoothstep(.67,.705,rtNoise(roadP/6.8)+.09*rtNoise(roadP/.54));
     // The scan is cracked everywhere. Keep that for old stretches and seal most of the road.
-    float old=smoothstep(.55,.70,rtNoise(roadP/33+7));
+    // Car parks and forecourts are newer than the road.
+    float old=material.userdata.y==1?0:smoothstep(.55,.70,rtNoise(roadP/33+7));
     float3 plain=material.textures[BASECOLORMAP].SampleLevel(sampler_objectshader,float4(.5,.5,.5,.5),9).rgb;
     surface.baseColor.rgb=max(surface.baseColor.rgb,plain*.74*(1-old));
     surface.baseColor.rgb*=1-.24*patch;
@@ -145,7 +175,8 @@ bool charted=all(abs(surface.P.xz)<2495);
     float2 warp=rtWarp(xy/38);
     float regional=rtNoise(xy/155+warp*.35);
     float patchiness=rtNoise(xy/18+warp*.65);
-    float fine=rtNoise(xy/3.6+warp);
+    // Small grain must not come from the slanted plane above. On slopes that face its way it stretches into threads.
+    float fine=RT_SIDE(3.6,3.6);
     float variation=.48*regional+.34*patchiness+.18*fine;
     float3 q=P+float3(warp.x,patchiness-.5,warp.y)*1.6;
     float4 chart=float4(.3,0,.3,.9);
@@ -269,7 +300,6 @@ bool charted=all(abs(surface.P.xz)<2495);
         float streak=smoothstep(.55,.82,RT_SIDE(4.6,30));
         stone.albedo*=1-(.05+.42*chart.r)*streak*smoothstep(.42,.72,1-N.y);
     }
-    #undef RT_SIDE
     // Break up polished-looking cliffs with a second world-space fracture scale.
     LayerSample ledge=(LayerSample)0;
     float ledgeUp=1-smoothstep(150,260,dist);
@@ -317,7 +347,9 @@ bool charted=all(abs(surface.P.xz)<2495);
     }
     // Fine turf and exposed soil on low ground, fading before subpixel aliasing.
     float turf=(1-smoothstep(22,150,dist))*w.y;
-    float grit=rtNoise(xy/.64+warp*.72);
+    float grit=.5;
+    [branch] if(turf>0) grit=RT_SIDE(.64,.64);
+    #undef RT_SIDE
     float worn=smoothstep(.55,.85,.52*fine+.28*patchiness+.2*grit);
     // Little light reaches the soil between the blades of Game/Meadow.h.
     float under=(1-smoothstep(150,350,dist))*smoothstep(.60,.77,N.y)*smoothstep(2,5,P.y);
@@ -327,9 +359,11 @@ bool charted=all(abs(surface.P.xz)<2495);
     meadow*=1-under*lerp(.46,.24,smoothstep(8,60,dist));
     grass.bump+=turf*(.48*gravel.bump+.32*stone.bump);
     grass.ao*=1-.32*turf*(1-grit);
+    // Blades cover a grassy bank. With the sun low over it, the relief of the soil would show between them as fine slanting lines.
+    grass.bump*=lerp(1,.3,under*smoothstep(.03,.14,1-N.y));
     float gust=rtNoise(P.xz/float2(18,6)+GetTime()*float2(.24,.095)+warp);
     float mow=sin(dot(P.xz,float2(.32,.51))+3*warp.x);
-    meadow*=1+.095*(gust-.5)+.041*mow*smoothstep(.45,.8,dry);
+    meadow*=1+.095*(gust-.5)+.041*mow*smoothstep(.45,.8,dry)*smoothstep(.93,.98,N.y);
     // Needle litter and shade under closed forest, so distant stands read as one mass.
     meadow=lerp(meadow,dot(meadow,float3(.33,.34,.33))*float3(.46,.50,.33),smoothstep(.12,.75,chart.b)*.86);
     // Lake pebbles and scree are washed limestone, not orange sand.

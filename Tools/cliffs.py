@@ -6,6 +6,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.ndimage import map_coordinates
 from scipy.spatial import cKDTree
+import transit
 
 Array = NDArray[np.float32]
 Index = NDArray[np.int64]
@@ -84,6 +85,8 @@ def build(folder: Path) -> None:
     rim = np.unique(np.stack(np.divmod(key[times == 1], len(pos))))
     weight = ease((.735-face_up[:, 1])/.13)*ease((away-15)/9)*ease((292-away)/70)
     weight[rim] = 0
+    # Tunnel mouths and stations are cut to size. Blocks would lean into them.
+    weight[transit.blocked(pos[:, ::2].astype(float), road, 6)] = 0
     extra = np.column_stack((colour, face_up, weight, away))
     print('Cliff base triangles', len(faces))
     hang = ends = np.empty(0, np.int64)

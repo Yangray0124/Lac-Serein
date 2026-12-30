@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 import numpy as np
 from scipy.spatial import cKDTree
+import transit
 
 
 def convert(folder: Path, name: str) -> None:
@@ -78,6 +79,7 @@ def generate(folder: Path) -> None:
             if not limit:
                 break
     out=np.array(items,dtype="<f4")
+    out=out[~transit.blocked(out[:,[0,2]].astype(float),road,3)]
     assert np.isfinite(out).all() and set(out[:,5])=={0,1,2}
     out.tofile(folder/"Crags.bin")
     print("Crags, talus, shore", np.bincount(out[:,5].astype(int)))

@@ -1,6 +1,8 @@
 #pragma once
 #include "Sectors.h"
+#include <array>
 #include <fstream>
+#include <tuple>
 #include <vector>
 
 namespace alpine {
@@ -28,7 +30,10 @@ struct Circuit {
         using namespace DirectX;
         auto i=uint32_t(m.vertex_positions.size());
         XMVECTOR tangent=XMVector3Normalize(XMLoadFloat3(&b)-XMLoadFloat3(&a));
-        XMVECTOR normal=XMVector3Normalize(XMVector3Cross(XMLoadFloat3(&c)-XMLoadFloat3(&a),tangent));
+        XMVECTOR normal=XMVector3Cross(XMLoadFloat3(&c)-XMLoadFloat3(&a),tangent);
+        // Fans repeat a corner. Their fourth point still gives the plane.
+        if(XMVectorGetX(XMVector3LengthSq(normal))<1e-9f) normal=XMVector3Cross(XMLoadFloat3(&d)-XMLoadFloat3(&a),XMLoadFloat3(&b)-XMLoadFloat3(&a));
+        normal=XMVector3Normalize(normal);
         XMFLOAT3 n;
         XMFLOAT4 t;
         XMStoreFloat3(&n,normal);
@@ -41,6 +46,43 @@ struct Circuit {
         }
         m.vertex_uvset_0.insert(m.vertex_uvset_0.end(),{{0,v},{u,v},{0,end},{u,end}});
         m.indices.insert(m.indices.end(),{i,i+1,i+2,i+2,i+1,i+3});
+    }
+    // A painted or metal face. The grain is laid flat on it in metres, so it has one size everywhere and runs on across joints.
+    static void coat(Mesh &m,P a,P b,P c,P d,P color) {
+        constexpr float size=1.2f;
+        quad(m,a,b,c,d,color);
+        const size_t from=m.vertex_positions.size()-4;
+        const P n=m.vertex_normals[from];
+        const int axis=fabsf(n.y)>.7f?1:fabsf(n.x)>fabsf(n.z)?0:2;
+        XMFLOAT2 uv[4],low{1e9f,1e9f},high{-1e9f,-1e9f};
+        for(int k=0;k<4;k++) {
+            const P p=m.vertex_positions[from+k];
+            uv[k]=axis==1?XMFLOAT2{p.x,p.z}:XMFLOAT2{axis?p.x:p.z,p.y};
+            uv[k].x/=size; uv[k].y/=size;
+            low={std::min(low.x,uv[k].x),std::min(low.y,uv[k].y)};
+            high={std::max(high.x,uv[k].x),std::max(high.y,uv[k].y)};
+        }
+        // Far from the origin the coordinates lose precision. Whole repeats can go.
+        if(std::max({-low.x,-low.y,high.x,high.y})>24) for(auto &q:uv) {q.x-=floorf(low.x); q.y-=floorf(low.y);}
+        const XMVECTOR normal=XMLoadFloat3(&n),u=axis?XMVectorSet(1,0,0,0):XMVectorSet(0,0,1,0),v=axis==1?XMVectorSet(0,0,1,0):XMVectorSet(0,1,0,0);
+        const XMVECTOR t=XMVector3Normalize(u-normal*XMVector3Dot(u,normal));
+        XMFLOAT4 tangent;
+        XMStoreFloat4(&tangent,XMVectorSetW(t,XMVectorGetX(XMVector3Dot(XMVector3Cross(normal,t),v))<0?-1.f:1.f));
+        for(int k=0;k<4;k++) {m.vertex_uvset_0[from+k]=uv[k]; m.vertex_tangents[from+k]=tangent;}
+    }
+    // Scanned grain for coat(). The colour stays with the vertices. moving: the object travels, so its dirt must not slide over it.
+    static void finish(wi::scene::MaterialComponent &mat,float rough,bool moving=false) {
+        using Mat=wi::scene::MaterialComponent;
+        map(mat,Mat::BASECOLORMAP,"Sheet_Diffuse.jpg");
+        map(mat,Mat::NORMALMAP,"Sheet_nor_gl.jpg");
+        map(mat,Mat::SURFACEMAP,"Sheet_arm.jpg");
+        mat.SetUseVertexColors(true);
+        mat.SetDoubleSided(true);
+        mat.SetBaseColor({2,2,2,1});
+        mat.SetRoughness(std::min(1.f,rough/.8f));
+        mat.SetNormalMapStrength(moving?.35f:.9f);
+        mat.userdata.x=0x434f4154u; // COAT
+        mat.userdata.y=moving;
     }
     // The terrain needs the centreline before the road mesh is built.
     void load() {
@@ -78,18 +120,29 @@ struct Circuit {
         tar.SetUseVertexColors(true);
         tar.userdata.x=0x41535048u; // ASPH, secondary wear projection
         auto trim=s.Entity_CreateMaterial("Markings and concrete");
-        shaded={road,trim};
+        auto gravel=s.Entity_CreateMaterial("Shoulder"),cast=s.Entity_CreateMaterial("Bridge concrete");
+        shaded={road,trim,gravel,cast};
         auto &paint=*s.materials.GetComponent(trim);
-        paint.SetUseVertexColors(true);
-        paint.SetRoughness(.73f);
+        finish(paint,.73f);
         paint.userdata.x=0x5241494cu; // RAIL
-        paint.SetDoubleSided(true);
+        for(auto [id,scan,tone]:{std::tuple{gravel,"gravel_ground_01_",XMFLOAT4{.95f,1.06f,1.42f,1}},std::tuple{cast,"concrete_wall_008_",XMFLOAT4{1.18f,1.30f,1.80f,1}}}) {
+            auto &mat=*s.materials.GetComponent(id);
+            map(mat,Mat::BASECOLORMAP,std::string(scan)+"Diffuse.jpg");
+            map(mat,Mat::NORMALMAP,std::string(scan)+"nor_gl.jpg");
+            map(mat,Mat::SURFACEMAP,std::string(scan)+"arm.jpg");
+            mat.SetUseVertexColors(true); mat.SetDoubleSided(true); mat.SetOcclusionEnabled_Primary(true);
+            mat.SetBaseColor(tone);
+            mat.SetRoughness(.95f);
+        }
         Mesh m;
         m.SetQuantizedPositionsDisabled(true);
         m.SetDoubleSided(true);
-        m.subsets.resize(2);
+        m.subsets.resize(4);
         m.subsets[0].materialID=road;
         m.subsets[1].materialID=trim;
+        m.subsets[2].materialID=gravel;
+        m.subsets[3].materialID=cast;
+        std::array<std::vector<uint32_t>,2> scanned;
         // Wrap a whole number of repeats around the lap. Rebase V per segment
         // for half precision UVs while keeping adjacent endpoints continuous.
         float repeats=roundf(arc.back()/3.38f);
@@ -123,7 +176,17 @@ struct Circuit {
             if(post) postAt+=3.9f;
             bool bridge=i<90 || i>=count-90;
             auto strip=[&](float a,float b,float y,float z,P rgb) {
-                quad(m,at(i,a,y),at(i,b,z),at(i+1,a,y),at(i+1,b,z),rgb);
+                coat(m,at(i,a,y),at(i,b,z),at(i+1,a,y),at(i+1,b,z),rgb);
+            };
+            // Gravel or concrete, laid out in metres along the road. run is the distance across from the first edge.
+            auto bed=[&](int part,float a,float b,float y,float z,float run,float tone) {
+                const float size=part?2.71f:3.f,from=arc[i]/size-floorf(arc[i]/size),to=from+(arc[i+1]-arc[i])/size,next=run+hypotf(b-a,z-y);
+                quad(m,at(i,a,y),at(i+1,a,y),at(i,b,z),at(i+1,b,z),{tone,tone,tone});
+                const size_t k=m.vertex_uvset_0.size()-4;
+                m.vertex_uvset_0[k]={from,run/size}; m.vertex_uvset_0[k+1]={to,run/size};
+                m.vertex_uvset_0[k+2]={from,next/size}; m.vertex_uvset_0[k+3]={to,next/size};
+                scanned[part].insert(scanned[part].end(),m.indices.end()-6,m.indices.end());
+                m.indices.resize(m.indices.size()-6);
             };
             // Clip the 4 m painted dashes to each road segment.
             float start=floorf(arc[i]/period)*period;
@@ -135,16 +198,15 @@ struct Circuit {
                     auto p=at(i,offset,.018f),q=at(i+1,offset,.018f);
                     return P{p.x+(q.x-p.x)*t,p.y+(q.y-p.y)*t,p.z+(q.z-p.z)*t};
                 };
-                quad(m,edge(a,-.07f),edge(a,.07f),edge(b,-.07f),edge(b,.07f),white);
+                coat(m,edge(a,-.07f),edge(a,.07f),edge(b,-.07f),edge(b,.07f),white);
             }
             for(int sgn:{-1,1}) {
                 float side=float(sgn);
                 strip(side*5.34f,side*5.51f,.02f,.02f,white);
                 // Sloped aggregate shoulder with a separate dark drainage channel.
-                P edge=bridge?stone:P{.265f,.241f,.208f};
-                strip(side*6,side*6.6f,0,-.028f,edge);
-                strip(side*6.6f,side*6.85f,-.028f,-.04f,bridge?stone:P{.145f,.139f,.122f});
-                strip(side*6.85f,side*6.85f,-.04f,bridge?-1.65f:-.40f,stone);
+                bed(bridge,side*6,side*6.6f,0,-.028f,.3f,bridge?.95f:.9f);
+                bed(1,side*6.6f,side*6.85f,-.028f,-.04f,.9f,bridge?.95f:.52f);
+                bed(1,side*6.85f,side*6.85f,-.04f,bridge?-1.65f:-.40f,1.15f,.95f);
                 if(bridge || sgn==-1 || line[i].y>36) {
                     // Corrugated steel W-beam, folded return, posts and reflectors.
                     constexpr float y[]={.49f,.53f,.615f,.695f,.78f,.815f};
@@ -155,7 +217,7 @@ struct Circuit {
                         auto plate=[&](float u,float v,float low,float high,float width,P color){
                             P p=at(i,u*side,0),q=at(i,v*side,0);
                             auto offset=[&](P r,float dy,float w){return P{r.x-right[i].z*w,r.y+dy,r.z+right[i].x*w};};
-                            quad(m,offset(p,low,-width),offset(p,low,width),offset(q,high,-width),offset(q,high,width),color);
+                            coat(m,offset(p,low,-width),offset(p,low,width),offset(q,high,-width),offset(q,high,width),color);
                         };
                         plate(6.51f,6.51f,-.14f,.79f,.072f,stone);
                         plate(6.35f,6.36f,.586f,.63f,.027f,{.092f,.115f,.12f});
@@ -165,19 +227,30 @@ struct Circuit {
                 }
             }
             if(bridge) {
-                strip(6.85f,-6.85f,-1.65f,-1.65f,stone);
+                bed(1,6.85f,-6.85f,-1.65f,-1.65f,0,.9f);
                 if((i+24)%48==0) {
                     for(int j=0;j<16;j++) {
                         auto pier=[&](int k,float dy) {
                             float t=k*.39269908f;
                             return P{line[i].x+1.75f*cosf(t),dy,line[i].z+4.9f*sinf(t)};
                         };
-                        quad(m,pier(j,-5),pier(j+1,-5),pier(j,line[i].y-1),pier(j+1,line[i].y-1),stone);
+                        const float round=j*1.42f/2.71f,tall=line[i].y+4;
+                        quad(m,pier(j,-5),pier(j+1,-5),pier(j,line[i].y-1),pier(j+1,line[i].y-1),{.95f,.95f,.95f});
+                        const size_t k=m.vertex_uvset_0.size()-4;
+                        m.vertex_uvset_0[k]={round,0}; m.vertex_uvset_0[k+1]={round+.524f,0};
+                        m.vertex_uvset_0[k+2]={round,tall/2.71f}; m.vertex_uvset_0[k+3]={round+.524f,tall/2.71f};
+                        scanned[1].insert(scanned[1].end(),m.indices.end()-6,m.indices.end());
+                        m.indices.resize(m.indices.size()-6);
                     }
                 }
             }
         }
         m.subsets[1].indexCount=uint32_t(m.indices.size())-m.subsets[1].indexOffset;
+        for(int k=0;k<2;k++) {
+            m.subsets[2+k].indexOffset=uint32_t(m.indices.size());
+            m.subsets[2+k].indexCount=uint32_t(scanned[k].size());
+            m.indices.insert(m.indices.end(),scanned[k].begin(),scanned[k].end());
+        }
         Sectors{}.split(s,m,280,false);
     }
     std::vector<wi::ecs::Entity> shaded;

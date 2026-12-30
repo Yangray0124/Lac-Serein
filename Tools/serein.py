@@ -11,6 +11,7 @@ from PIL import Image
 from bake import backdrop
 from refine import refine
 from massif import carve
+import transit
 
 Field = NDArray[np.float64]
 
@@ -129,21 +130,29 @@ def bake(folder: Path) -> None:
     base=np.array([29,49,18])+rock[...,None]*[31,11,42]+noise(121)[...,None]*[7,7,5]
     rgba=np.full((n,n,4),255,np.uint8)
     rgba[:,:,:3]=np.clip(base+snow[...,None]*[155,161,171],0,255)
-    with (folder/'AlpineLake.bin').open('wb') as out:
-        out.write(struct.pack('<4sIf',b'ALP1',n,5000))
-        out.write(h.tobytes())
-        out.write(rgba.tobytes())
     np.rint(np.stack([layers[k] for k in ('flow','talus')]).clip(0,1)*255).astype('u1').tofile(folder/'Relief.bin')
     refine(folder/'Land.tri',h,rgba,5000.)
     # Spline refinement can push uphill vertices through the shoulder.
     with (folder/'Land.tri').open('rb') as src:
         src.seek(4)
-        nverts=int(np.fromfile(src,'<u4',1)[0])
+        nverts,corners=map(int,np.fromfile(src,'<u4',2))
+        src.seek(16+nverts*16)
+        faces=np.fromfile(src,'<u4',corners).reshape(-1,3).astype(np.int64)
     vertices=np.memmap(folder/'Land.tri',dtype='<f4',offset=16,mode='r+',shape=(nverts,3))
     d,k=tree.query(vertices[:,[0,2]],distance_upper_bound=45,workers=3)
     road=d<13
     vertices[road,1]=np.minimum(vertices[road,1],route[k[road],1]-.15)
+    # Tunnel mouths, station platforms and parking. Applied last, so the mesh keeps its layout and all placements stay put.
+    posts=transit.supports(h)
+    areas=transit.sites(route,posts,vertices.astype(float),faces)
+    vertices[:,1]=transit.shape(*vertices.T.astype(float),route,posts)
     vertices.flush()
+    h=transit.shape(x.ravel(),h.ravel().astype(float),z.ravel(),route,posts).reshape(n,n).astype('<f4')
+    with (folder/'AlpineLake.bin').open('wb') as out:
+        out.write(struct.pack('<4sIf',b'ALP1',n,5000))
+        out.write(h.tobytes())
+        out.write(rgba.tobytes())
+    transit.write(folder,h.astype(float),areas)
     # Anchor boulders to actual mesh vertices, in irregular groups outside the verge.
     flat=map_coordinates(np.hypot(gx,gy),[(2500-vertices[:,2])*1023/5000,(vertices[:,0]+2500)*1023/5000],order=1)<.62
     candidates=np.flatnonzero((d>11)&(d<43)&(vertices[:,1]>4)&flat)
@@ -158,7 +167,8 @@ def bake(folder: Path) -> None:
         stones.append([px,py,pz,float(rng.uniform(.32,1.65))])
         if len(stones)>=440:
             break
-    np.asarray(stones,dtype='<f4').tofile(folder/'Stones.bin')
+    rocks=np.asarray(stones)
+    rocks[~transit.blocked(rocks[:,[0,2]],route,2)].astype('<f4').tofile(folder/'Stones.bin')
     backdrop(folder/'Ridges.bin',h)
     v,u=np.mgrid[-1:1:64j,-1:1:64j]
     sprite=np.full((64,64,4),255,np.uint8)

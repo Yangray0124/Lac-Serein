@@ -4,6 +4,7 @@ import sys
 import numpy as np
 from scipy.spatial import cKDTree
 from numpy.typing import NDArray
+import transit
 
 
 def landscape(folder: Path) -> None:
@@ -41,7 +42,7 @@ def landscape(folder: Path) -> None:
         tx,tz=np.cos(theta),np.sin(theta)
         corners=np.array([[px+j*tx-k*tz,pz+j*tz+k*tx] for j in (-6,0,6) for k in (-5,0,5)])
         levels=height(corners)
-        if np.ptp(levels)>1.4:
+        if np.ptp(levels)>1.4 or transit.blocked(np.array([[px,pz]]),road,9)[0]:
             continue
         cabins.append([px,pz,float(levels.mean()),tx,tz])
         if len(cabins)>=88:
@@ -120,6 +121,7 @@ def landscape(folder: Path) -> None:
     company=trunks.query(roots[:,[0,2]],k=7,workers=4)[0][:,-1]
     road_gap=center.query(roots[:,[0,2]],workers=4)[0]
     roots=roots[(company<17)|(road_gap<260)]
+    roots=roots[~transit.blocked(roots[:,[0,2]].astype(float),road,3,heights.astype(float))]
     print('Forest candidates',len(roots))
     roots=roots[:300000]
     roots.tofile(folder/'Forest.bin')
@@ -138,6 +140,7 @@ def landscape(folder: Path) -> None:
     q=p[:,[0,2]]
     ok=(p[:,1]>.4)&(center.query(q,workers=3)[0]>16)&(keep.query(q,workers=3)[0]>10)
     ok&=(np.sin(q[:,0]/15)+np.cos(q[:,1]/17)>-.48)
+    ok&=~transit.blocked(q,road,3,heights.astype(float))
     p[ok].astype('<f4').tofile(folder/'Orchard.bin')
     print('Orchard',ok.sum())
     for name in ('Forest',):

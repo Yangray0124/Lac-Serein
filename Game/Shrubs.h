@@ -50,7 +50,7 @@ struct Shrubs {
                     m.vertex_positions.push_back(p);
                     m.vertex_normals.push_back({n.x/l,n.y/l,n.z/l});
                     m.vertex_tangents.push_back({side.x,side.y,side.z,1});
-                    m.vertex_uvset_0.push_back({(kind+.5f+edge*.486f)*.2f,.985f-.97f*v});
+                    m.vertex_uvset_0.push_back({(kind+.5f+edge*.486f)/6,.985f-.97f*v});
                     m.vertex_colors.push_back(wi::Color::fromFloat3({leaf.x*depth,leaf.y*depth,leaf.z*depth}).rgba);
                     m.vertex_windweights.push_back(uint8_t(255*f.sway*v*v));
                 }

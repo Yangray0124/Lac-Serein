@@ -4,9 +4,11 @@
 #include "Vegetation.h"
 #include "Mood.h"
 #include "Cliffs.h"
+#include "Cableway.h"
 #include <runtime/SurfaceLayers.h>
 #include <cstdio>
 #include <chrono>
+#include <sstream>
 #include <runtime/Runtime.h>
 using namespace DirectX;
 struct Viewer final : runtime::View
@@ -14,6 +16,9 @@ struct Viewer final : runtime::View
     alpine::Sectors sectors;
     alpine::Cliffs cliffs;
     alpine::Lakeshore shore;
+    alpine::Transit transit;
+    alpine::Railway railway;
+    alpine::Cableway cableway;
     alpine::Boats boats;
     runtime::Terrain terrain, ridges;
     runtime::SurfaceLayers layers;
@@ -21,6 +26,9 @@ struct Viewer final : runtime::View
     bool hud = true, wire = false, height = false, preview = false, verify = false;
     bool review=false, roadside=false, forestCheck=false, harbour=false, specimens=false;
     std::vector<XMFLOAT3> row;
+    // Free captures listed in shots.txt: name, eye, target, then an optional clock in seconds for the train and the cable car.
+    struct Shot { std::string name; XMFLOAT3 eye,at; float clock=-1; };
+    std::vector<Shot> shots;
     bool survey=false,bench=false,continuous=false,profile=false;
     bool pipelineReady=false;
     std::ofstream timings;
@@ -105,7 +113,10 @@ struct Viewer final : runtime::View
         setMotionBlurEnabled(true);
         terrain.createIndexed(*scene, "Serein/Land.tri");
         route.load();
-        sectors.create(*scene,terrain,route.line);
+        transit.load();
+        transit.grade(*scene->meshes.GetComponent(terrain.meshID));
+        transit.open(*scene->meshes.GetComponent(terrain.meshID));
+        sectors.create(*scene,terrain,transit.anchors(route.line));
         if (terrain.peak != 1000.f)
             throw std::runtime_error("Expected summit at 1000 m");
         layers.bind(*scene->materials.GetComponent(terrain.materialID),
@@ -124,6 +135,8 @@ struct Viewer final : runtime::View
         alpine::Scenery::create(*scene,route);
         alpine::Districts::create(*scene,route);
         shore.create(*scene,route);
+        railway.create(*scene,transit);
+        cableway.create(*scene,transit,route);
         boats.create(*scene);
         plants.create(*scene,route);
         for(auto id:{terrain.materialID,ridges.materialID,alpine::Crags::material}) moods.attach(*scene,id);
@@ -152,7 +165,53 @@ struct Viewer final : runtime::View
         specimens=wi::arguments::HasArgument("specimens");
         review=!forestCheck && !roadside && wi::arguments::HasArgument("review");
         if(review || roadside || forestCheck || look || harbour || specimens) hud=false;
-        if(look || specimens) setMotionBlurEnabled(false);
+        if(wi::arguments::HasArgument("shots")) {
+            // Names every material on screen that has no texture, and the extra ground triangles of the building sites.
+            std::map<std::string,int> plain;
+            for(size_t i=0;i<scene->meshes.GetCount();i++) for(auto &part:scene->meshes[i].subsets) {
+                auto *mat=scene->materials.GetComponent(part.materialID);
+                if(mat && !mat->textures[wi::scene::MaterialComponent::BASECOLORMAP].resource.IsValid()) {
+                    auto *name=scene->names.GetComponent(part.materialID);
+                    plain[name?name->name:"?"]++;
+                }
+            }
+            std::ofstream list("bare.txt");
+            list<<"site triangles "<<transit.added<<std::endl;
+            for(auto &[name,n]:plain) list<<name<<' '<<n<<std::endl;
+            // Every quad of the buildings, for Tools/overlaps.py. About 220 MB.
+            const bool all=wi::arguments::HasArgument("faces");
+            std::ofstream faces;
+            if(all) faces.open("faces.bin",std::ios::binary);
+            for(size_t i=0;all && i<scene->meshes.GetCount();i++) {
+                auto &m=scene->meshes[i];
+                auto *title=scene->names.GetComponent(scene->meshes.GetEntity(i));
+                if(!title || m.subsets_per_lod || m.vertex_uvset_0.empty() || title->name.find("Meadow")!=std::string::npos) continue;
+                for(auto &part:m.subsets) {
+                    auto *name=scene->names.GetComponent(part.materialID);
+                    char text[24]{};
+                    if(name) snprintf(text,sizeof text,"%s",name->name.c_str());
+                    for(uint32_t k=0;k+5<part.indexCount;k+=6) {
+                        const uint32_t *v=&m.indices[part.indexOffset+k];
+                        if(v[2]!=v[3] || v[1]!=v[4]) continue;
+                        const uint32_t mesh=uint32_t(i);
+                        faces.write((char*)&mesh,4); faces.write(text,24);
+                        for(int j:{0,1,2,5}) faces.write((char*)&m.vertex_positions[v[j]],12);
+                        faces.write((char*)&m.vertex_colors[v[0]],4);
+                    }
+                }
+            }
+            std::ifstream in("shots.txt");
+            for(std::string text;std::getline(in,text);) {
+                std::istringstream words(text);
+                Shot s;
+                if(!(words>>s.name>>s.eye.x>>s.eye.y>>s.eye.z>>s.at.x>>s.at.y>>s.at.z)) continue;
+                if(!(words>>s.clock)) s.clock=-1;
+                shots.push_back(s);
+            }
+            if(shots.empty()) throw std::runtime_error("shots.txt is missing or empty");
+            hud=false;
+        }
+        if(look || specimens || !shots.empty()) setMotionBlurEnabled(false);
         preview = wi::arguments::HasArgument("preview");
         verify = wi::arguments::HasArgument("verify");
     }
@@ -181,7 +240,8 @@ struct Viewer final : runtime::View
         if (taps[VK_F7]) foliage=!foliage;
         if (taps[VK_F9]) grass=!grass;
         if (taps[VK_F10]) trees=!trees;
-        shore.update(*scene,dt);
+        railway.update(*scene,dt);
+        cableway.update(*scene,dt);
         boats.update(*scene,dt,fly.pos);
         if(taps[VK_F7] || taps[VK_F9]) for(auto id:shore.plants) scene->objects.GetComponent(id)->SetRenderable(foliage && grass);
         if (taps[VK_F7] || taps[VK_F9] || taps[VK_F10])
@@ -422,6 +482,23 @@ struct Viewer final : runtime::View
                     : "look-"+moods.list[mood].name+"-"+names[view]+".jpg").c_str());
             return;
         }
+        if(!shots.empty()) {
+            constexpr unsigned hold=60, settle=420;
+            if(readyFrames==1) {
+                wi::graphics::GetDevice()->WaitForGPU();
+                SetWindowLongPtr(h,GWL_STYLE,WS_POPUP|WS_VISIBLE);
+                SetWindowPos(h,nullptr,0,0,1920,1080,SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+            }
+            unsigned frame=readyFrames>settle?readyFrames-settle-1:0;
+            size_t i=frame/hold;
+            if(i>=shots.size()) {PostMessage(h,WM_CLOSE,0,0);shots.clear();return;}
+            const auto &s=shots[i];
+            float x=s.at.x-s.eye.x,y=s.at.y-s.eye.y,z=s.at.z-s.eye.z;
+            if(s.clock>=0) railway.time=cableway.time=s.clock;
+            fly.pos=s.eye; fly.yaw=atan2f(x,z); fly.pitch=atan2f(y,hypotf(x,z));
+            if(readyFrames>settle && frame%hold==hold-1) runtime::capture(("shot-"+s.name+".jpg").c_str());
+            return;
+        }
         if(survey) {
             static constexpr struct {float distance,yaw,pitch; const char *file;} views[]={
                 {391,0,-.04f,"pavement.jpg"}, {960,-.39f,-.06f,"terrace.jpg"},
@@ -430,6 +507,7 @@ struct Viewer final : runtime::View
                 {4048,0,0,"exit.jpg"},{5370,.39f,-.03f,"field.jpg"},
                 {8380,0,-.045f,"hamlet.jpg"},{0,0,0,"marina.jpg"},
                 {-1,0,0,"arches.jpg"},{-2,0,0,"lift.jpg"},{-3,0,0,"ferry.jpg"},
+                {-6,0,0,"train.jpg"},{-7,0,0,"tunnel.jpg"},{-8,0,0,"summit.jpg"},{-9,0,0,"dock.jpg"},
                 {-4,0,0,"verge.jpg"},{-5,0,0,"cottages.jpg"},{879,.67f,.04f,"arrival.jpg"},{8954,.82f,.02f,"shops.jpg"}};
             size_t index=(readyFrames-1)/72;
             if(readyFrames%72==1 && index<std::size(views)) {
@@ -438,8 +516,17 @@ struct Viewer final : runtime::View
                 auto q=route.sample(v.distance+16);
                 fly.yaw=atan2f(q.x-fly.pos.x,q.z-fly.pos.z)+v.yaw;
                 fly.pitch=v.pitch;
-                if(v.distance==-1) {fly.pos={-1812,105,-322}; fly.yaw=-1.69f; fly.pitch=.11f;}
-                if(v.distance==-2) {fly.pos={1639,104,-392}; fly.yaw=.72f; fly.pitch=.13f;}
+                auto aim=[&](XMFLOAT3 eye,XMFLOAT3 at,float clock) {
+                    railway.time=cableway.time=clock;
+                    fly.pos=eye;
+                    fly.yaw=atan2f(at.x-eye.x,at.z-eye.z); fly.pitch=atan2f(at.y-eye.y,hypotf(at.x-eye.x,at.z-eye.z));
+                };
+                if(v.distance==-1) aim({-1812,105,-322},{-1986,125,-354},14);
+                if(v.distance==-2) aim({1514.9f,31.7f,-378.6f},{1562,33.5f,-363.8f},10);
+                if(v.distance==-6) aim({-1858,123.5f,248},{-1883,122.8f,212},52.6f);
+                if(v.distance==-7) aim({-1826.5f,120,357},{-1821,117,387},63);
+                if(v.distance==-8) aim({2049.5f,352,-380.4f},{2118,349,-341.7f},69);
+                if(v.distance==-9) aim({1615.5f,44,-348.7f},{1578,34,-363.2f},3);
                 if(v.distance==-3) {
                     auto p=scene->transforms.GetComponent(boats.launch)->translation_local;
                     fly.pos={p.x+15,4,p.z-26}; fly.yaw=-.41f; fly.pitch=-.11f;

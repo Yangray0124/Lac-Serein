@@ -13,115 +13,283 @@ struct Districts : Scenery {
         for(int i=0;i<4;++i) f.box(u,level+.44f,v-.19f+.12f*i,1.91f,.054f,.106f,wood,Timber);
         for(int i=0;i<2;++i) f.box(u,level+.65f+i*.145f,v+.24f,1.91f,.12f,.06f,wood,Timber);
     }
+    // A striped awning on a wall at v, reaching out by its depth along way.
+    static void awning(const Frame &f,float u0,float u1,float y,float v,float way,float depth,P a,P b) {
+        const int n=std::max(2,int((u1-u0)/.36f));
+        const float w=(u1-u0)/n,out=v+way*depth,low=y-.32f*depth;
+        for(int i=0;i<n;i++) {
+            float l=u0+i*w,r=l+w;
+            P tone=i%2?a:b;
+            f.panel(f.pt(l,y,v),f.pt(r,y,v),f.pt(l,low,out),f.pt(r,low,out),tone,Canvas);
+            f.panel(f.pt(l,low,out),f.pt(r,low,out),f.pt(l,low-.2f,out),f.pt(r,low-.2f,out),tone,Canvas);
+        }
+        f.box((u0+u1)/2,y-.03f,v+way*.05f,u1-u0,.1f,.1f,iron);
+        for(float u:{u0+.12f,(u0+u1)/2,u1-.12f}) rod(f,{u,y-.55f,v},{u,low+.02f,out-way*.05f},.018f,iron);
+    }
     static void terrace(const Frame &f,bool cafe) {
         f.box(0,-1.45f,0,16,1.55f,7,cement,Concrete);
-        f.box(0,.1f,0,15.9f,.052f,7,wood,Cladding);
-        for(float y:{.61f,1.18f}) f.box(0,y,3.38f,16,.065f,.085f,iron);
-        for(int j=-6;j<=6;j++) f.box(j*1.31f,.11f,3.38f,.08f,1.09f,.08f,iron);
+        // Deck boards run along the lake side with a dark gap between them.
+        f.box(0,.1f,0,15.9f,.022f,6.96f,{.02f,.017f,.014f});
+        for(int j=0;j<46;j++) f.box(0,.1f,-3.42f+j*.152f,15.94f,.055f,.138f,wood,Timber);
+        f.box(0,1.18f,3.38f,16,.06f,.11f,wood,Timber);
+        for(int k=0;k<4;k++) f.box(0,.32f+k*.21f,3.38f,16,.018f,.018f,iron);
+        for(int j=-6;j<=6;j++) f.box(j*1.31f,.11f,3.38f,.06f,1.08f,.06f,iron);
         bench(f,5.5f,2.32f,.15f);
         if(!cafe) {
             bench(f,-5.5f,2.32f,.15f);
-            for(float x:{-1.6f,1.6f}) f.box(x,.15f,.4f,.14f,2.08f,.15f,wood,Timber);
-            f.box(0,.83f,.4f,3.45f,1.24f,.15f,cream);
-            f.box(0,2.1f,.4f,3.86f,.15f,.7f,iron);
-            for(int i=0;i<19;i++) {
-                float h=.2f+.57f*fabsf(sinf(i*.49f));
-                f.box((i-9)*.165f,1,.31f,.165f,h,.04f,{.043f,.193f,.21f});
+            // Panorama board under a small roof.
+            for(float x:{-1.6f,1.6f}) f.box(x,.15f,.4f,.14f,2.28f,.15f,wood,Timber);
+            f.box(0,.83f,.4f,3.05f,1.24f,.07f,cream,Paint);
+            for(float y:{.77f,2.05f}) f.box(0,y,.4f,3.2f,.08f,.13f,wood,Timber);
+            lean(f,-1.95f,1.95f,.82f,2.62f,-.12f,2.36f,{.62f,.66f,.70f},Metal);
+            // Two ridges of the panorama, the far one paler, with snow on the high tops.
+            for(int k=0;k<2;k++) {
+                auto crest=[&](int i) {return k?.10f+.30f*fabsf(sinf(i*.31f+1.2f))+.10f*fabsf(sinf(i*1.13f)):.22f+.32f*fabsf(sinf(i*.23f+.4f))+.13f*fabsf(sinf(i*.91f+.6f));};
+                const float v=.352f-.006f*k;
+                for(int i=0;i<34;i++) {
+                    const float a=-1.445f+i*.085f,b=a+.085f,l=crest(i),r=crest(i+1);
+                    f.panel(f.pt(a,1.2f,v),f.pt(b,1.2f,v),f.pt(a,1.2f+l,v),f.pt(b,1.2f+r,v),k?P{.10f,.17f,.12f}:P{.30f,.34f,.38f});
+                    if(!k) {
+                        const float p=std::max(0.f,l-.44f)*.8f,q=std::max(0.f,r-.44f)*.8f;
+                        f.panel(f.pt(a,1.2f+l-p,v-.003f),f.pt(b,1.2f+r-q,v-.003f),f.pt(a,1.2f+l,v-.003f),f.pt(b,1.2f+r,v-.003f),{.85f,.87f,.88f});
+                    }
+                }
             }
+            f.box(0,.9f,.343f,2.89f,.3f,.02f,{.043f,.193f,.25f});
+            letters(f,"LAC SEREIN",0,1.89f,.355f,.11f,{.05f,.09f,.11f},-1);
             return;
         }
-        f.box(-4,.15f,-.3f,5,2.94f,4.9f,wood,Cladding);
-        for(float x:{-6.5f,-1.5f}) for(float z:{-2.75f,2.15f}) f.box(x,.15f,z,.13f,2.94f,.13f,wood,Timber);
-        f.box(-4,3.09f,-.3f,5.62f,.26f,5.44f,iron);
-        f.box(-4,1.17f,2.18f,3.8f,1.32f,.07f,iron);
-        f.box(-4,1.17f,-2.78f,3.98f,1.32f,.07f,iron);
-        for(int k=-2;k<=2;k++) f.box(-4+.84f*k,1.17f,-2.83f,.096f,1.35f,.13f,cream);
-        f.box(-4,2.51f,-2.99f,4.44f,.11f,.65f,red);
-        f.box(-4,1.09f,2.36f,4.41f,.12f,.54f,cream);
+        // Kiosk of vertical boards. The roof falls towards the road and shades the counter.
+        constexpr float l=-6.5f,r=-1.5f,back=-2.75f,front=1.85f;
+        for(float v:{back,front}) f.box(-4,.15f,v,5,v>0?3.1f:2.55f,.12f,wood,Cladding);
+        for(float u:{l,r}) f.panel(f.pt(u,.15f,back),f.pt(u,.15f,front),f.pt(u,2.7f,back),f.pt(u,3.25f,front),wood,Cladding);
+        for(float u:{l,r}) for(float v:{back,front}) f.box(u,.15f,v,.17f,v>0?3.1f:2.55f,.17f,wood,Timber);
+        f.box(-4,.12f,-.45f,5.14f,.26f,4.76f,cement,Concrete);
+        lean(f,l-.55f,r+.55f,front+.95f,3.5f,back-.55f,2.78f,{.86f,.17f,.09f},Metal);
+        // Serving hatch: a dark room, framed panes pushed up and a wooden counter.
+        f.box(-4.35f,1.16f,front+.03f,3.5f,1.16f,.1f,{.022f,.018f,.015f});
+        f.box(-4.35f,1.24f,front+.05f,3.3f,.06f,.12f,cream);
+        for(int j=0;j<9;j++) f.box(-5.8f+j*.36f,1.3f,front+.06f,.11f,.18f+.07f*(j%3),.08f,j%2?P{.33f,.09f,.03f}:P{.62f,.55f,.40f});
+        for(float u:{-6.12f,-4.35f,-2.58f}) f.box(u,1.1f,front+.07f,.1f,1.3f,.14f,wood,Timber);
+        for(float y:{1.05f,2.32f}) f.box(-4.35f,y,front+.07f,3.64f,.1f,.15f,wood,Timber);
+        f.box(-4.35f,1.05f,front+.28f,3.8f,.06f,.5f,wood,Timber);
+        for(float u:{-5.9f,-4.35f,-2.8f}) rod(f,{u,.72f,front+.06f},{u,1.05f,front+.44f},.03f,wood,Timber);
+        awning(f,-6.2f,-2.5f,2.66f,front+.06f,1,1.05f,cream,red);
+        letters(f,"CAFE",-4.35f,2.78f,front+.1f,.3f,cream);
+        // Menu board and side door.
+        f.box(-1.95f,1.15f,front+.08f,.5f,.86f,.04f,{.018f,.024f,.021f});
+        for(int j=0;j<6;j++) f.box(-1.93f+.02f*(j%2),1.82f-j*.11f,front+.105f,.34f-.05f*(j%3),.025f,.01f,cream);
+        const Frame side=turned(f,r,-1.1f),rear=turned(f,l,-.5f);
+        door(side,0,.15f,-.06f,-1,.92f,2.02f,false);
+        window(rear,0,1.2f,.06f,1,1.3f,.9f,2,wood,true);
+        window(f,-5.1f,1.35f,back-.06f,-1,1.1f,.8f,2,wood,true);
+        window(f,-2.9f,1.35f,back-.06f,-1,1.1f,.8f,2,wood,true);
+        rod(f,{l-.09f,.1f,back-.12f},{l-.09f,2.6f,back-.12f},.04f,zinc);
         for(float x:{1.f,5.f}) {
-            f.box(x,.15f,-.7f,.088f,2.56f,.088f,iron);
-            f.box(x,.85f,-.7f,1.16f,.086f,1.18f,cream);
+            f.box(x,.15f,-.7f,.055f,2.56f,.055f,iron);
+            f.box(x,.13f,-.7f,.5f,.09f,.5f,cement,Concrete);
+            for(int j=0;j<6;j++) f.box(x,.85f,-1.19f+j*.196f,1.16f,.04f,.17f,wood,Timber);
+            f.box(x,.8f,-.7f,.1f,.05f,1.1f,iron);
             for(int i=0;i<10;i++) {
                 auto rim=[&](int j,float r,float y) {return f.pt(x+r*cosf(.628319f*j),y,-.7f+r*sinf(.628319f*j));};
-                f.panel(rim(i,1.67f,2.27f),rim(i+1,1.67f,2.27f),rim(i,.07f,2.78f),rim(i+1,.07f,2.78f),i%2?cream:red);
+                P tone=i%2?cream:red;
+                f.panel(rim(i,1.67f,2.27f),rim(i+1,1.67f,2.27f),rim(i,.07f,2.78f),rim(i+1,.07f,2.78f),tone,Canvas);
+                f.panel(rim(i,1.67f,2.27f),rim(i+1,1.67f,2.27f),rim(i,1.69f,2.1f),rim(i+1,1.69f,2.1f),tone,Canvas);
+                rod(f,{x,2.05f,-.7f},{x+1.6f*cosf(.628319f*i),2.26f,-.7f+1.6f*sinf(.628319f*i)},.011f,iron);
             }
             for(float side:{-1.f,1.f}) {
-                f.box(x,.15f,-.7f+side,.78f,.39f,.32f,wood,Timber);
-                f.box(x,.54f,-.7f+side,.9f,.06f,.43f,cream);
+                for(float leg:{-.38f,.38f}) f.box(x+leg,.15f,-.7f+side,.05f,.42f,.34f,iron);
+                for(int j=0;j<3;j++) f.box(x,.57f,-.7f+side-.13f+j*.13f,.95f,.04f,.115f,wood,Timber);
             }
         }
     }
-    static void forecourt(const Frame &f,bool visitor) {
-        // Road-facing frontage, accessible through the two gaps in the parking bays.
-        f.box(0,-2.65f,0,42,2.68f,19,{.17f,.162f,.148f});
-        f.box(0,.03f,1.27f,41,.14f,1.54f,cement);
-        for(float x:{-18.f,-15.f,-12.f,-9.f,-6.f,6.f,9.f,12.f,15.f,18.f})
-            f.box(x,.032f,-2.12f,.087f,.01f,5.21f,cream);
-        f.box(-4,.03f,5.21f,19,3.77f,6.76f,visitor?wood:cream,visitor?Cladding:Plain);
-        f.box(11,.03f,5.5f,9,3.35f,6.18f,wood,Cladding);
-        for(float x:{6.5f,15.5f}) for(float z:{2.41f,8.59f}) f.box(x,.03f,z,.15f,3.35f,.15f,wood,Timber);
-        for(float x:{9.f,13.f}) {
-            f.box(x,.09f,2.37f,3.39f,2.91f,.16f,iron);
-            for(int j=0;j<9;j++) f.box(x,.19f+j*.302f,2.27f,3.18f,.275f,.08f,{.32f,.35f,.36f});
-        }
-        f.box(11,3.36f,5.5f,10.41f,.36f,7.22f,iron);
-        for(int i=0;i<7;i++) {
-            float u=-11.86f+i*2.62f;
-            f.box(u,.23f,1.8f,2.37f,2.45f,.11f,{.041f,.123f,.155f});
-            f.box(u,.23f,1.68f,.082f,2.47f,.14f,wood,Timber);
-            f.box(u,2.13f,1.66f,2.38f,.085f,.12f,cream);
-            f.box(u,2.76f,1.19f,2.62f,.15f,1.61f,visitor?iron:(i%2?red:cream));
+    // Asphalt from the road to the pavement. It starts flush with the shoulder at any gradient and is level at the building.
+    static void apron(const Frame &f,const Circuit &route,float centre) {
+        constexpr float reach=20.9f,start=6.58f,flat=16.2f;
+        auto spot=[&](float d,float offset,float lift) {
+            const size_t i=std::upper_bound(route.arc.begin(),route.arc.end(),d)-route.arc.begin()-1;
+            const float t=(d-route.arc[i])/(route.arc[i+1]-route.arc[i]);
+            const P a=route.at(i,offset,0),b=route.at(i+1,offset,0);
+            float w=std::clamp((offset-7)/(flat-7),0.f,1.f);
+            w=w*w*(3-2*w);
+            const float slope=a.y+(b.y-a.y)*t-.022f;
+            // The road bends, the pavement is straight. Its frame looks against the direction of travel.
+            const P end=f.pt(centre-d,.03f,offset-16.27f),side{a.x+(b.x-a.x)*t,slope,a.z+(b.z-a.z)*t};
+            return P{side.x+(end.x-side.x)*w,side.y+(end.y-side.y)*w+lift,side.z+(end.z-side.z)*w};
+        };
+        constexpr float rows[]={start,7.4f,8.6f,10,11.6f,13.2f,14.8f,flat,17.2f};
+        for(int i=0;i<20;i++) for(int j=0;j<8;j++) {
+            const float a=centre-reach+i*reach/10,b=a+reach/10;
+            f.panel(spot(a,rows[j],0),spot(b,rows[j],0),spot(a,rows[j+1],0),spot(b,rows[j+1],0),{.62f,.62f,.61f},Asphalt);
         }
         for(float side:{-1.f,1.f}) {
-            float v=5.21f+side*4.47f;
-            f.panel(f.pt(-14.4f,5.64f,5.21f),f.pt(-14.4f,3.47f,v),
-                    f.pt(6.4f,5.64f,5.21f),f.pt(6.4f,3.47f,v),iron,Slate);
-            float u=-4+9.5f*side;
-            f.panel(f.pt(u,3.77f,1.83f),f.pt(u,3.77f,8.59f),f.pt(u,5.6f,5.17f),f.pt(u,5.6f,5.25f),wood,Cladding);
+            const float d=centre+side*reach;
+            for(int j=0;j<8;j++) {
+                // The kerb sinks into the surface where cars turn in from the road.
+                auto lift=[&](float offset) {return .132f*std::clamp((offset-7.6f)/2.4f,0.f,1.f);};
+                const float l=rows[j],r=rows[j+1];
+                f.panel(spot(d,l,0),spot(d,r,0),spot(d,l,lift(l)),spot(d,r,lift(r)),cement,Concrete);
+                f.panel(spot(d,l,lift(l)),spot(d,r,lift(r)),spot(d+side*.18f,l,lift(l)),spot(d+side*.18f,r,lift(r)),cement,Concrete);
+                f.panel(spot(d+side*.18f,l,-2.4f),spot(d+side*.18f,r,-2.4f),spot(d+side*.18f,l,lift(l)),spot(d+side*.18f,r,lift(r)),cement,Concrete);
+            }
+            // White lines of the parking bays.
+            for(float u:{6.f,9.f,12.f,15.f,18.f}) for(int j=0;j<4;j++) {
+                const float a=11.6f+j*1.27f,b=a+1.27f,d=centre+side*u;
+                f.panel(spot(d-.05f,a,.012f),spot(d+.05f,a,.012f),spot(d-.05f,b,.012f),spot(d+.05f,b,.012f),cream);
+            }
         }
-        f.box(-4,3.08f,1.59f,6.32f,.86f,.2f,visitor?P{.038f,.22f,.31f}:red);
-        // White Swiss cross and an information or bakery sign.
-        f.box(-4,3.22f,1.45f,.16f,.55f,.1f,cream);
-        f.box(-4,3.405f,1.445f,.55f,.16f,.11f,cream);
+    }
+    static void forecourt(const Frame &f,const Circuit &route,float centre,bool visitor) {
+        // Road-facing frontage, accessible through the two gaps in the parking bays.
+        apron(f,route,centre);
+        f.box(0,-2.65f,5.2f,42.1f,2.66f,8.6f,cement,Concrete);
+        for(int i=0;i<7;i++) for(int j=0;j<2;j++) {
+            float u=-21+i*6.f,v=.9f+j*4.3f;
+            f.panel(f.pt(u,.03f,v),f.pt(u+6,.03f,v),f.pt(u,.03f,v+4.3f),f.pt(u+6,.03f,v+4.3f),{.62f,.62f,.61f},Asphalt);
+        }
+        for(float u:{-20.98f,20.98f}) f.box(u,-.2f,5.2f,.18f,.36f,8.6f,cement,Concrete);
+        f.box(0,-.2f,9.43f,42.1f,.36f,.2f,cement,Concrete);
+        // Slab pavement behind a kerb.
+        f.box(0,-.1f,1.26f,41.8f,.262f,1.52f,{1,1,1},Paving);
+        for(int i=0;i<21;i++) f.box(-19.9f+i*1.99f,-.1f,.44f,1.98f,.27f,.17f,cement,Concrete);
+        const Surface wall=visitor?Cladding:Render;
+        const P paint=visitor?wood:P{.88f,.80f,.62f};
+        f.box(-4,.03f,5.21f,19,3.77f,6.76f,paint,wall);
+        f.box(-4,-.3f,5.21f,19.14f,.86f,6.9f,cement,Masonry);
+        const Frame ridge=turned(f,-4,5.21f);
+        for(float side:{-1.f,1.f}) {
+            const float u=-9.5f*side;
+            ridge.panel(ridge.pt(-3.38f,3.8f,u),ridge.pt(3.38f,3.8f,u),ridge.pt(-.01f,5.5f,u),ridge.pt(.01f,5.5f,u),wood,Cladding);
+            for(float v:{-1.9f,1.9f}) window(ridge,v,1.15f,u,-side,1.3f,1.25f,2,wood,true);
+            ridge.box(0,3.7f,u-side*.04f,6.9f,.2f,.12f,wood,Timber);
+            for(float v:{-3.38f,3.38f}) f.box(-4+9.5f*side,.56f,5.21f+v,.2f,3.2f,.2f,wood,Timber);
+        }
+        gable(ridge,4.47f,3.47f,5.64f,10.35f,visitor?P{.25f,.1f,.05f}:P{.08f,.09f,.1f},Slate);
+        for(float u:{-10.f,-4.f,2.f}) window(f,u,1.35f,8.59f,1,1.5f,1.15f,2,wood,true);
+        // Shop windows between timber posts, over a low wall, with one pair of doors in the middle.
+        for(int i=0;i<7;i++) {
+            float u=-11.86f+i*2.62f;
+            bool entry=i==3;
+            f.box(u,entry?.18f:.62f,1.78f,2.4f,entry?2.32f:1.88f,.1f,{.05f,.09f,.11f},Glass);
+            f.box(u,2.5f,1.76f,2.62f,.14f,.18f,wood,Timber);
+            if(!entry) f.box(u,.56f,1.72f,2.5f,.07f,.3f,wood,Timber);
+            for(float side:{-1.f,1.f}) if(i==0 || side>0) f.box(u+side*1.31f,.16f,1.74f,.2f,2.4f,.2f,wood,Timber);
+            f.box(u,entry?.18f:.62f,1.71f,.06f,entry?2.32f:1.88f,.07f,wood,Timber);
+            if(entry) for(float side:{-.12f,.12f}) f.box(u+side,1.02f,1.66f,.03f,.42f,.05f,zinc);
+        }
+        if(visitor) {
+            lean(f,-13.4f,5.4f,1.8f,3.16f,.42f,2.78f,{.62f,.66f,.70f},Metal);
+            for(int i=0;i<8;i++) rod(f,{-13.1f+i*2.6f,2.55f,1.72f},{-13.1f+i*2.6f,2.7f,.72f},.045f,wood,Timber);
+        } else awning(f,-13.2f,5.2f,3.04f,1.76f,-1,1.35f,cream,red);
+        // Board on the edge of the roof, clear of the eaves: lettering next to a white Swiss cross.
+        const P board=visitor?P{.038f,.22f,.31f}:red;
+        f.box(-4,3.56f,.60f,6.6f,.98f,.09f,board);
+        for(float y:{3.52f,4.52f}) f.box(-4,y,.60f,6.72f,.07f,.15f,zinc);
+        for(float u:{-7.33f,-.67f}) f.box(u,3.52f,.60f,.07f,1.07f,.15f,zinc);
+        for(float u:{-6.6f,-4.f,-1.4f}) {
+            f.box(u,3.36f,.70f,.08f,1.1f,.08f,iron);
+            rod(f,{u,4.4f,.72f},{u,4.33f,2.05f},.03f,iron);
+        }
+        letters(f,visitor?"INFO":"SHOP",-4.7f,3.74f,.53f,.62f,cream,-1);
+        f.box(-1.6f,3.74f,.54f,.21f,.62f,.05f,cream);
+        f.box(-1.6f,3.945f,.54f,.62f,.21f,.055f,cream);
+        for(float u:{-6.f,-2.f}) {
+            rod(f,{u,4.62f,.6f},{u,4.80f,.12f},.02f,iron);
+            f.box(u,4.72f,.06f,.42f,.08f,.13f,iron);
+        }
+        for(float u:{-13.3f,5.3f}) rod(f,{u,.1f,1.72f},{u,3.3f,1.72f},.045f,zinc);
+        // Garage under its own lower roof. The door ribs lie flat.
+        f.box(11,.03f,5.5f,9,3.05f,6.18f,wood,Cladding);
+        f.box(11,-.3f,5.5f,9.14f,.8f,6.32f,cement,Masonry);
+        const Frame shed=turned(f,11,5.5f);
+        for(float side:{-1.f,1.f}) {
+            const float u=-4.5f*side;
+            shed.panel(shed.pt(-3.09f,3.08f,u),shed.pt(3.09f,3.08f,u),shed.pt(-.01f,4.55f,u),shed.pt(.01f,4.55f,u),wood,Cladding);
+            for(float v:{-3.09f,3.09f}) f.box(11+4.5f*side,.5f,5.5f+v,.19f,2.6f,.19f,wood,Timber);
+        }
+        window(shed,1.1f,1.25f,-4.5f,-1,1.2f,1,2,wood,true);
+        door(shed,-1.5f,.05f,-4.5f,-1,.95f,2.05f,false);
+        gable(shed,3.95f,2.76f,4.68f,5.15f,{.36f,.39f,.42f},Metal);
+        for(float x:{9.f,13.f}) {
+            constexpr float v=2.36f;
+            f.box(x,.05f,v,3.1f,2.5f,.04f,iron);
+            for(int j=0;j<14;j++) {
+                float y=.07f+j*.178f;
+                P light{.40f,.42f,.42f},dark{.27f,.29f,.30f};
+                f.panel(f.pt(x-1.55f,y,v-.03f),f.pt(x+1.55f,y,v-.03f),f.pt(x-1.55f,y+.15f,v-.06f),f.pt(x+1.55f,y+.15f,v-.06f),light);
+                f.panel(f.pt(x-1.55f,y+.15f,v-.06f),f.pt(x+1.55f,y+.15f,v-.06f),f.pt(x-1.55f,y+.178f,v-.03f),f.pt(x+1.55f,y+.178f,v-.03f),dark);
+            }
+            for(float side:{-1.f,1.f}) f.box(x+1.64f*side,.03f,v-.02f,.19f,2.62f,.2f,wood,Timber);
+            f.box(x,2.55f,v-.02f,3.6f,.2f,.22f,wood,Timber);
+            f.box(x,.95f,v-.09f,.22f,.035f,.05f,iron);
+        }
         f.box(-19,.04f,-.12f,.11f,2.91f,.11f,iron);
-        f.box(-19,2.18f,-.12f,.88f,.88f,.14f,{.018f,.116f,.54f});
-        f.box(-19.13f,2.31f,-.21f,.095f,.58f,.05f,cream);
-        f.box(-18.97f,2.51f,-.21f,.33f,.093f,.05f,cream);
-        f.box(-18.97f,2.81f,-.21f,.33f,.093f,.05f,cream);
-        f.box(-18.84f,2.52f,-.21f,.092f,.32f,.05f,cream);
-        bench(f,3,.25f,.13f);
+        f.box(-19,2.18f,-.12f,.88f,.88f,.06f,{.018f,.116f,.54f});
+        for(float way:{-1.f,1.f}) letters(f,"P",-19,2.3f,-.12f+way*.04f,.62f,cream,way);
+        bench(f,3,.55f,.13f);
+        for(float u:{-17.f,7.2f}) {
+            f.box(u,.1f,1.2f,1.3f,.5f,.5f,cement,Concrete);
+            f.box(u,.59f,1.2f,1.2f,.02f,.4f,{.045f,.032f,.022f});
+            for(int k=0;k<4;k++) bush(f,u-.45f+k*.3f,.58f,1.2f,.30f,k%3?.42f:.55f,k%3?5:3,9);
+        }
+    }
+    static void shelter(const Frame &f) {
+        f.box(0,-.45f,0,5.3f,.53f,3.68f,cement,Concrete);
+        f.box(0,.05f,0,5.28f,.04f,3.66f,{1,1,1},Paving);
+        for(float x:{-2.28f,0.f,2.28f}) {
+            f.box(x,.09f,1.34f,.13f,2.29f,.13f,wood,Timber);
+            if(x) f.box(x,.09f,-.95f,.13f,2.62f,.13f,wood,Timber);
+            rod(f,{x,2.33f,1.34f},{x,2.68f,-.95f},.06f,wood,Timber);
+        }
+        for(float side:{-1.f,1.f}) {
+            rod(f,{side*2.28f,2.1f,-.95f},{side*1.75f,2.6f,-.95f},.04f,wood,Timber);
+            // Half-height side wall with a pane above it.
+            f.box(side*2.28f,.3f,.55f,.06f,.95f,1.45f,wood,Cladding);
+            f.box(side*2.28f,1.32f,.55f,.03f,.88f,1.4f,{.05f,.09f,.1f},Glass);
+            for(float y:{1.25f,2.2f}) f.box(side*2.28f,y,.55f,.1f,.08f,1.55f,wood,Timber);
+            f.box(side*2.28f,.3f,-.18f,.1f,1.95f,.1f,wood,Timber);
+        }
+        for(float y:{2.31f,2.6f}) f.box(0,y,y<2.5f?1.34f:-.95f,4.95f,.14f,.13f,wood,Timber);
+        f.box(0,.26f,1.41f,4.56f,2.02f,.05f,wood,Cladding);
+        lean(f,-2.85f,2.85f,-1.75f,2.98f,1.85f,2.48f,{.62f,.66f,.70f},Metal);
+        bench(f,0,.75f,.09f);
+        f.box(1.62f,1.12f,1.36f,.62f,.86f,.04f,cream);
+        for(int j=0;j<7;j++) f.box(1.62f,1.86f-j*.1f,1.335f,.46f-.07f*(j%3),.022f,.01f,iron);
+        f.box(3,-.5f,-1,.07f,3.45f,.07f,iron);
+        f.box(3,2.25f,-1,.05f,.71f,.67f,{.015f,.139f,.41f});
+        f.box(3,2.49f,-1,.06f,.26f,.47f,cream);
+        for(int k:{-1,1}) f.box(3,2.43f,-1+.13f*k,.062f,.07f,.09f,iron);
     }
     static void create(wi::scene::Scene &s,const Circuit &route) {
         Mesh m;
         Batches batches;
         auto mat=s.Entity_CreateMaterial("Road engineering");
-        auto &finish=*s.materials.GetComponent(mat);
-        finish.SetUseVertexColors(true);
-        finish.SetDoubleSided(true);
-        finish.SetRoughness(.83f);
-        finish.userdata.x=0x5241494cu;
+        auto &plain=*s.materials.GetComponent(mat);
+        Circuit::finish(plain,.83f);
+        plain.userdata.x=0x5241494cu;
         auto at=[&](size_t i,float offset) {
             auto n=route.right[i];
             return Frame{m,route.at(i,offset,0),n.z,-n.x,&batches};
         };
         for(float d:{900.f,8970.f}) {
             auto f=at(std::lower_bound(route.arc.begin(),route.arc.end(),d)-route.arc.begin(),16.27f);
-            forecourt(f,d==900);
+            forecourt(f,route,d,d==900);
         }
         float drain=40, rib=3840, lamp=3850, net=3660, rail=5310, joint=0, hole=0;
         for(size_t i=0;i<route.line.size();++i) {
             float d=route.arc[i];
             if(d>drain) {
                 drain+=57;
-                if(d>170 && d<9390) {
+                if(d>170 && d<9390 && fabsf(d-900)>23 && fabsf(d-8970)>23 && fabsf(d-1920)>36) {
                     auto f=at(i,6.69f);
                     f.box(0,-.054f,0,.87f,.05f,.29f,iron);
                     for(int k=-4;k<=4;k++) f.box(.093f*k,-.004f,0,.03f,.014f,.28f,cement);
                 }
             }
             auto strip=[&](float x,float y,float u,float v,P shade) {
-                Circuit::quad(m,route.at(i,x,y),route.at(i,u,v),route.at(i+1,x,y),route.at(i+1,u,v),shade);
+                Circuit::coat(m,route.at(i,x,y),route.at(i,u,v),route.at(i+1,x,y),route.at(i+1,u,v),shade);
             };
+            const Frame world{m,{},1,0,&batches};
             // Cast concrete at the size of the scan. Sheltered faces get fewer rain streaks, marked by a darker vertex colour.
             // low is the height of the first edge above the road, measured up the face.
             auto cast=[&](float x,float y,float u,float v,float low,bool sheltered=false) {
@@ -138,8 +306,8 @@ struct Districts : Scenery {
                 cast(9.31f,3.42f,9.2f,3.42f,3.5f);
                 cast(9.2f,3.42f,9.2f,3.6f,3.5f);
                 cast(9.2f,3.6f,9.75f,3.6f,3.6f);
-                strip(9.75f,3.6f,9.75f,3.4f,{.27f,.26f,.23f});
-                strip(9.75f,3.42f,10.4f,3.42f,{.20f,.19f,.165f});
+                cast(9.75f,3.6f,9.75f,3.4f,4.1f);
+                world.panel(route.at(i,9.75f,3.42f),route.at(i+1,9.75f,3.42f),route.at(i,10.4f,3.42f),route.at(i+1,10.4f,3.42f),{.8f,.8f,.8f},Gravel);
                 // Expansion joints every 8 m and two rows of drain holes.
                 auto up=[&](float y) {return 8.2f+(y+1)*1.11f/4.42f-.012f;};
                 if(d>=joint) {
@@ -148,7 +316,7 @@ struct Districts : Scenery {
                         auto p=route.at(i,up(y),y);
                         return P{p.x-route.right[i].z*along,p.y,p.z+route.right[i].x*along};
                     };
-                    Circuit::quad(m,side(-1,-.013f),side(-1,.013f),side(3.42f,-.013f),side(3.42f,.013f),{.035f,.034f,.031f});
+                    Circuit::coat(m,side(-1,-.013f),side(-1,.013f),side(3.42f,-.013f),side(3.42f,.013f),{.035f,.034f,.031f});
                 }
                 if(d>=hole) {
                     hole=d+2.71f;
@@ -174,15 +342,15 @@ struct Districts : Scenery {
                 }
                 bool enclosed=d>3895 && d<4015;
                 cast(7.49f,-1,7.49f,6.85f,-1,true);
-                strip(7.49f,6.85f,-7.96f,6.85f,{.22f,.23f,.22f});
+                cast(7.49f,6.85f,-7.96f,6.85f,2,true);
                 cast(-7.96f,6.85f,-7.96f,7.78f,6.85f);
-                strip(-7.96f,7.78f,8.4f,7.78f,cement);
-                strip(8.4f,7.78f,8.4f,-1,iron);
+                cast(-7.96f,7.78f,8.4f,7.78f,2);
+                cast(8.4f,7.78f,8.4f,-1,0);
                 if(enclosed) cast(-7.46f,-1,-7.46f,6.85f,-1,true);
                 for(float side:{-1.f,1.f}) {
                     if(side<0 && !enclosed) continue;
                     strip(side*7.43f,.73f,side*7.43f,.89f,{.59f,.174f,.021f});
-                    strip(side*7.4f,5.33f,side*5.86f,6.84f,{.31f,.317f,.31f});
+                    cast(side*7.4f,5.33f,side*5.86f,6.84f,5.4f,true);
                     strip(side*7.41f,1.15f,side*7.41f,1.19f,cream);
                 }
                 if(d>=rib) {
@@ -218,14 +386,7 @@ struct Districts : Scenery {
         for(float d:{535.f,2170.f,4495.f,6920.f,8370.f}) {
             size_t i=std::lower_bound(route.arc.begin(),route.arc.end(),d)-route.arc.begin();
             auto f=at(i,9.6f);
-            f.box(0,-.45f,0,5.3f,.54f,3.68f,cement,Concrete);
-            f.box(0,2.64f,0,5.45f,.19f,3.75f,iron);
-            for(float x:{-2.28f,0.f,2.28f}) f.box(x,.09f,1.34f,.12f,2.61f,.14f,wood,Timber);
-            for(int j=0;j<28;j++) f.box((j-13.5f)*.162f,.32f,1.4f,.138f,2.04f,.032f,wood,Timber);
-            bench(f,0,.61f,.09f);
-            f.box(3,-.5f,-1,.09f,3.45f,.09f,iron);
-            f.box(3,2.25f,-1,.11f,.71f,.67f,{.015f,.139f,.41f});
-            f.box(3.07f,2.49f,-1,.04f,.22f,.47f,cream);
+            shelter(f);
         }
         for(float d:{980.f,2405.f,6130.f,7735.f,9130.f}) {
             auto f=at(std::lower_bound(route.arc.begin(),route.arc.end(),d)-route.arc.begin(),-10.65f);

@@ -11,12 +11,12 @@ if(MSVC)
 endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(lake_files)
-foreach(file AlpineLake.bin Ridges.bin Land.tri Circuit.bin Houses.bin Stones.bin Relief.bin Mist.png)
+foreach(file Transit.bin Sites.bin AlpineLake.bin Ridges.bin Land.tri Circuit.bin Houses.bin Stones.bin Relief.bin Mist.png)
     list(APPEND lake_files "${CMAKE_BINARY_DIR}/Serein/${file}")
 endforeach()
 add_custom_command(OUTPUT ${lake_files}
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/serein.py" "${CMAKE_BINARY_DIR}/Serein"
-    DEPENDS Tools/refine.py Tools/bake.py Tools/massif.py Tools/serein.py VERBATIM)
+    DEPENDS Tools/refine.py Tools/bake.py Tools/massif.py Tools/transit.py Tools/serein.py VERBATIM)
 add_custom_target(LakeData DEPENDS ${lake_files})
 add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Serein/Cliffs.bin"
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/cliffs.py" "${CMAKE_BINARY_DIR}/Serein"
@@ -123,6 +123,16 @@ add_custom_command(TARGET LakeViewer POST_BUILD COMMAND ${CMAKE_COMMAND}
 # Keep the previous viewer executable usable during the transition.
 set_target_properties(LakeViewer PROPERTIES OUTPUT_NAME SereinViewer)
 file(GLOB foliage_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Vegetation/*.jpg" "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Vegetation/*.png")
+set(finishes)
+foreach(map Sheet_Diffuse Sheet_nor_gl Sheet_arm Canvas_Diffuse Canvas_nor_gl Canvas_arm Paint_Diffuse)
+    list(APPEND finishes "${CMAKE_BINARY_DIR}/Serein/${map}.jpg")
+endforeach()
+file(GLOB finish_scans CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Serein/Metal038_*.jpg" "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Serein/Fabric030_*.jpg")
+add_custom_command(OUTPUT ${finishes}
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/finishes.py" "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Serein" "${CMAKE_BINARY_DIR}/Serein"
+    DEPENDS Tools/finishes.py Assets/Serein/weathered_planks_Diffuse.jpg ${finish_scans} VERBATIM)
+add_custom_target(Finishes DEPENDS ${finishes})
+add_dependencies(LakeViewer Finishes)
 file(GLOB scenic_maps CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Serein/*.jpg" "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Serein/*.png")
 foreach(asset IN LISTS scenic_maps)
     get_filename_component(filename "${asset}" NAME)

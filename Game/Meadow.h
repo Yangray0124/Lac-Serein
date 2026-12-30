@@ -337,9 +337,22 @@ struct Meadow {
             }
             mean/=n*n; gx/=spread*step; gz/=spread*step;
         }
+        // Domes and hollows: a flat tile would bury its blades in the middle or at the edges and leave rows of bare ground.
+        // Three curvatures travel in the unused shear of the upright axis, and Game/Wind.hlsli bends the tile.
+        float kx=0,kz=0,kt=0;
+        const float vary=step*step*(n*n-1)/12.f;
+        if(n>1) {
+            float sq=0,cr=0;
+            for(int j=0;j<n;j++) for(int i=0;i<n;i++) {
+                float h=ground(left+i,back+j),dx=step*(i-centre),dz=step*(j-centre);
+                kx+=h*(dx*dx-vary); kz+=h*(dz*dz-vary); kt+=h*dx*dz;
+                sq+=(dx*dx-vary)*(dx*dx-vary); cr+=dx*dx*dz*dz;
+            }
+            kx=n>2?std::clamp(kx/sq,-.06f,.06f):0; kz=n>2?std::clamp(kz/sq,-.06f,.06f):0; kt=std::clamp(kt/cr,-.06f,.06f);
+        }
+        auto fit=[&](float dx,float dz) {return mean+gx*dx+gz*dz+kx*(dx*dx-vary)+kz*(dz*dz-vary)+kt*dx*dz;};
         float sink=0;
-        for(int j=0;j<n;j++) for(int i=0;i<n;i++)
-            sink=std::max(sink,mean+gx*step*(i-centre)+gz*step*(j-centre)-ground(left+i,back+j));
+        for(int j=0;j<n;j++) for(int i=0;i<n;i++) sink=std::max(sink,fit(step*(i-centre),step*(j-centre))-ground(left+i,back+j));
         uint32_t luck=scramble(slot.x,slot.z);
         float x=(left+mx+.5f-half)*step, z=(back+mz+.5f-half)*step;
         float patch=.5f+.22f*sinf(x*.071f+z*.043f)+.16f*cosf(z*.113f-x*.052f)+.12f*sinf((x+z)*.31f);
@@ -350,8 +363,11 @@ struct Meadow {
         if(level.big>0) slot.tall=.85f+.3f*float(luck>>8&255)/255;
         float bloom=.5f+.28f*sinf(x*.037f-z*.061f)+.22f*sinf(z*.149f+x*.083f)+.10f*(float(luck>>20&255)/255-.5f);
         slot.kind=level.big>0 ? int(luck>>16)%variants : bloom>.62f && thick>.45f ? plain+std::min(variants-plain-1,int((bloom-.62f)*8)) : int(luck>>16)%plain;
-        slot.lay={ax,gx*ax+gz*az,az,0, 0,1,0,0, bx,gx*bx+gz*bz,bz,0,
-                  x,mean+gx*step*(mx-centre)+gz*step*(mz-centre)-.7f*sink,z,1};
+        // The tile may be off centre. Seen from its own middle the same surface has another slope.
+        const float ox=step*(mx-centre),oz=step*(mz-centre),sx_=gx+2*kx*ox+kt*oz,sz_=gz+2*kz*oz+kt*ox;
+        // The last bits of kz carry the twist.
+        const float both=(floorf(kz*16384)+(kt+.0625f)*7.9f)/16384;
+        slot.lay={ax,sx_*ax+sz_*az,az,0, kx,1,both,0, bx,sx_*bx+sz_*bz,bz,0, x,fit(ox,oz)-.7f*sink,z,1};
         slot.planted=true;
     }
     void stream(Scene &s,const View &view) {

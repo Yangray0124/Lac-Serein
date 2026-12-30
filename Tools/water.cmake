@@ -29,8 +29,26 @@ file(WRITE "${dir}/Projection.hlsli" "${proj}")
 file(READ "${path}" ocean)
 string(REPLACE "surface.roughness = 0.1;" [=[
     float2 shoreXZ=input.GetPos3D().xz;
-    float windMask=.5+.5*sin(dot(shoreXZ,float2(.023,.046))-GetTime()*.4 + 1.5*sin(shoreXZ.y*.061));
-    gradient.rg *= lerp(.48,1.23,windMask);
+    // Cat's paws: patches of ruffled water of every size that drift with the wind, longer along it than across.
+    // Regular bands or a repeating texture show at once from a distance.
+    float2 breeze=normalize(GetWeather().wind.direction.xz+1e-4);
+    float2 carried=float2(dot(shoreXZ,breeze),dot(shoreXZ,float2(-breeze.y,breeze.x)))-float2(GetTime()*2.2,0);
+    float2 bent=carried+34*float2(noise_simplex_2D(carried/183),noise_simplex_2D(carried/183+41));
+    float ruffle=.50*noise_simplex_2D(bent/float2(620,270))+.32*noise_simplex_2D(bent/float2(233,97)+7)+.18*noise_simplex_2D(bent/float2(71,37)+19);
+    float windMask=smoothstep(-.45,.55,ruffle);
+    gradient.rg *= lerp(.42,1.2,windMask);
+    // Far out the simulated patch has faded. Swell that never repeats takes over, each size gone before it gets finer than a pixel.
+    [branch] if(gradient_fade>0) {
+        float footprint=max(length(ddx(shoreXZ)),length(ddy(shoreXZ)));
+        static const float4 swell[4]={float4(9.7,.8,.6,1.),float4(23,.95,-.31,.9),float4(57,.6,.8,.7),float4(131,.98,.2,.5)};
+        float2 far=0;
+        [unroll] for(int k=0;k<4;++k) {
+            float2 at=float2(dot(bent,swell[k].yz),dot(bent,float2(-swell[k].z,swell[k].y)))/(swell[k].x*float2(1,1.7));
+            at.x-=GetTime()*.55/sqrt(swell[k].x);
+            far+=swell[k].w*(1-smoothstep(.16,.5,footprint/swell[k].x))*float2(noise_simplex_2D(at),noise_simplex_2D(at+float2(17.3,5.1)));
+        }
+        gradient.rg=lerp(gradient.rg,gradient.rg*.35+far*.0062*lerp(.35,1.3,windMask),gradient_fade);
+    }
     surface.roughness=lerp(.072,.19,windMask);
     // Wake of the excursion boat. Game/Boats.h sends its place, course and turn through the unused rain settings.
     float wake=0;
@@ -66,6 +84,13 @@ string(FIND "${ocean}" "foam = saturate(foam);" foam_line)
 if(foam_line LESS 0)
     message(FATAL_ERROR "Unexpected water foam layout")
 endif()
+# The rim of froth is thinner than a pixel far away and breaks into white dashes there.
+string(FIND "${ocean}" "float foam_wave = pow" rim)
+if(rim LESS 0)
+    message(FATAL_ERROR "Unexpected water foam layout")
+endif()
+string(REPLACE "float foam_wave = pow" "foam_shore *= lerp(1.,.42,smoothstep(180.,700.,dist));
+		float foam_wave = pow" ocean "${ocean}")
 string(REPLACE "foam = saturate(foam);" "foam = saturate(foam + wake * .9);" ocean "${ocean}")
 string(REPLACE "surface.refraction.rgb *= transmittance;" [=[
     surface.refraction.rgb *= transmittance;

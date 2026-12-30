@@ -2,6 +2,7 @@
 from pathlib import Path
 import sys
 import numpy as np
+import transit
 
 
 def scatter(folder: Path) -> None:
@@ -55,6 +56,8 @@ def scatter(folder: Path) -> None:
         raise ValueError("Invalid Fir scatter")
     rng.shuffle(points)
     points = points[:15500]
+    heights = np.fromfile(folder/'AlpineLake.bin','<f4',1024**2,offset=12).reshape(1024,1024).astype(float)
+    points = points[~transit.blocked(points[:,[0,2]].astype(float),np.fromfile(route,'<f4').reshape(-1,3),3,heights)]
     points.tofile(folder / "Fir.bin")
     print("Fir",len(points),points.min(axis=0),points.max(axis=0))
 

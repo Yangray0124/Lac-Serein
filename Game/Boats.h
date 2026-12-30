@@ -22,17 +22,10 @@ struct Boats {
     float travelled=0;
     static constexpr float speed=4.4f, bow=5.6f;
 
-    static void rod(const Frame &f,P a,P b,float r,P color) {
-        XMVECTOR from=XMLoadFloat3(&a),to=XMLoadFloat3(&b),d=XMVector3Normalize(to-from);
-        XMVECTOR s=XMVector3Normalize(XMVector3Cross(d,fabsf(XMVectorGetY(d))>.9f?XMVectorSet(1,0,0,0):XMVectorSet(0,1,0,0)));
-        XMVECTOR t=XMVector3Cross(d,s);
-        auto edge=[&](int k,XMVECTOR end) {
-            P p;
-            XMStoreFloat3(&p,end+s*(k%4<2?r:-r)+t*((k+1)%4<2?r:-r));
-            return f.pt(p.x,p.y,p.z);
-        };
-        for(int k=0;k<4;k++) f.panel(edge(k,from),edge(k,to),edge(k+1,from),edge(k+1,to),color);
+    static void rod(const Frame &f,P a,P b,float r,P color,Scenery::Surface finish=Scenery::Plain) {
+        Scenery::rod(f,a,b,r,color,finish);
     }
+    static constexpr auto Timber=Scenery::Timber, Canvas=Scenery::Canvas;
     struct Hull {
         float half,beam,rise;
         float sheer(float t) const {return rise*(1+.36f*t*t*t+.06f*(1-t)*(1-t));}
@@ -47,7 +40,7 @@ struct Boats {
             float rake=half*.11f*t*t*t*(y[level]+.3f);
             return {-half+2*half*t*.95f+rake,y[level],side*wide(t)*out[level]};
         }
-        void build(const Frame &f,P topside,P trim,P deck) const {
+        void build(const Frame &f,P topside,P trim,bool planked) const {
             constexpr int n=14;
             const P bands[]={bottom,bottom,white,topside,trim};
             auto p=[&](float t,int k,float side) {auto q=at(t,k,side); return f.pt(q.x,q.y,q.z);};
@@ -55,7 +48,10 @@ struct Boats {
                 float a=float(j)/n,b=float(j+1)/n;
                 for(float side:{-1.f,1.f}) for(int k=0;k<5;k++) f.panel(p(a,k,side),p(b,k,side),p(a,k+1,side),p(b,k+1,side),bands[k]);
                 auto inner=[&](float t,float side) {auto q=at(t,5,side); return f.pt(q.x,q.y-.05f,q.z*.98f);};
-                f.panel(inner(a,-1),inner(b,-1),inner(a,1),inner(b,1),deck);
+                if(!planked) {f.panel(inner(a,-1),inner(b,-1),inner(a,1),inner(b,1),white);continue;}
+                // Deck boards run from stern to bow.
+                const auto p0=at(a,5,-.98f),p1=at(b,5,-.98f);
+                Scenery::lay(f.m,*f.parts,Scenery::Cladding,inner(a,-1),inner(a,1),inner(b,-1),inner(b,1),p0.z,-p0.z,p1.z,-p1.z,p0.x,p0.x,p1.x,p1.x,{1,.86f,.66f});
             }
             for(int k=0;k<5;k++) f.panel(p(0,k,-1),p(0,k,1),p(0,k+1,-1),p(0,k+1,1),bands[k]);
         }
@@ -79,7 +75,7 @@ struct Boats {
     };
     static void excursion(const Frame &f) {
         Hull h{bow,1.92f,.95f};
-        h.build(f,white,red,teak);
+        h.build(f,white,red,true);
         f.box(-.55f,.9f,0,5.6f,1.42f,2.54f,white);
         for(int j=-2;j<=2;j++) f.box(j*1.07f-.6f,1.38f,0,.93f,.74f,2.60f,dark);
         // Raked windscreen in front of the helm.
@@ -89,9 +85,9 @@ struct Boats {
         f.box(2.6f,.9f,0,.74f,.32f,2.4f,white);
         f.box(-.35f,2.31f,0,6.35f,.09f,2.95f,white);
         f.box(-.35f,2.40f,0,6.15f,.10f,2.75f,red);
-        f.box(-3.38f,.93f,0,.06f,1.3f,.72f,teak);
+        f.box(-3.38f,.93f,0,.06f,1.3f,.72f,teak,Timber);
         // Benches, bollards and lifebuoys.
-        for(float v:{-1.05f,1.05f}) f.box(-4.25f,1.18f,v,1.3f,.07f,.42f,teak);
+        for(float v:{-1.05f,1.05f}) f.box(-4.25f,1.18f,v,1.3f,.07f,.42f,teak,Timber);
         for(float v:{-1.05f,1.05f}) f.box(-4.25f,.93f,v,1.1f,.25f,.08f,dark);
         for(float u:{-5.2f,4.1f}) for(float v:{-.5f,.5f}) f.box(u,.93f,v*(u>0?.8f:1.6f),.12f,.22f,.12f,dark);
         for(float side:{-1.f,1.f}) {
@@ -116,21 +112,21 @@ struct Boats {
         for(float v:{-.5f,.5f}) f.box(1.7f,2.5f,v,.2f,.16f,.2f,v>0?red:P{.02f,.22f,.09f});
         // Swiss flag at the stern.
         rod(f,{-5.3f,.95f,0},{-5.75f,2.55f,0},.022f,white);
-        f.box(-6.02f,1.92f,0,.62f,.58f,.018f,red);
+        f.box(-6.02f,1.92f,0,.62f,.58f,.018f,red,Canvas);
         f.box(-6.02f,2.155f,0,.36f,.11f,.026f,white);
         f.box(-6.02f,2.03f,0,.11f,.36f,.026f,white);
     }
     static void yacht(const Frame &f,P color,bool sailing) {
         Hull h{2.9f,1.03f,.66f};
-        h.build(f,color,teak,white);
+        h.build(f,color,teak,false);
         // Coachroof with windows, cockpit with benches, tiller and rudder.
         f.box(.45f,.62f,0,2.0f,.36f,1.12f,white);
         f.box(.45f,.76f,0,1.62f,.13f,1.15f,dark);
         f.panel(f.pt(1.45f,.98f,-.56f),f.pt(1.45f,.98f,.56f),f.pt(2.0f,.70f,-.34f),f.pt(2.0f,.70f,.34f),white);
-        f.box(-.28f,.98f,0,.52f,.045f,.56f,teak);
+        f.box(-.28f,.98f,0,.52f,.045f,.56f,teak,Timber);
         f.box(-1.55f,.645f,0,1.75f,.02f,.92f,dark);
-        for(float v:{-.56f,.56f}) f.box(-1.55f,.64f,v,1.75f,.17f,.24f,teak);
-        rod(f,{-2.72f,.92f,0},{-1.75f,1.02f,.08f},.025f,teak);
+        for(float v:{-.56f,.56f}) f.box(-1.55f,.64f,v,1.75f,.17f,.24f,teak,Timber);
+        rod(f,{-2.72f,.92f,0},{-1.75f,1.02f,.08f},.025f,teak,Timber);
         f.box(-2.86f,-.4f,0,.26f,1.3f,.05f,color);
         // The mast stands forward of midships. Boom and mainsail reach aft from it.
         const float m=.62f;
@@ -148,9 +144,9 @@ struct Boats {
         rod(f,{m,7.95f,0},{2.88f,.98f,0},.010f,steel);
         rod(f,{m,8.15f,0},{-2.78f,.74f,0},.010f,steel);
         // The foresail stays rolled around its stay.
-        rod(f,{m+.16f,7.4f,0},{2.76f,1.33f,0},.045f,canvas);
+        rod(f,{m+.16f,7.4f,0},{2.76f,1.33f,0},.045f,canvas,Canvas);
         if(!sailing) {
-            f.box(-.66f,1.70f,0,2.42f,.20f,.19f,color);
+            f.box(-.66f,1.70f,0,2.42f,.20f,.19f,color,Canvas);
             return;
         }
         constexpr int rows=9,columns=5;
@@ -160,24 +156,26 @@ struct Boats {
         };
         for(int row=0;row<rows;row++) for(int column=0;column<columns;column++) {
             float tone=row%2?1.f:.94f;
-            f.panel(sail(row,column),sail(row,column+1),sail(row+1,column),sail(row+1,column+1),{canvas.x*tone,canvas.y*tone,canvas.z*tone});
+            f.panel(sail(row,column),sail(row,column+1),sail(row+1,column),sail(row+1,column+1),{canvas.x*tone,canvas.y*tone,canvas.z*tone},Canvas);
         }
     }
     void create(Scene &s) {
         paint=s.Entity_CreateMaterial("Boat paint");
         auto &gloss=*s.materials.GetComponent(paint);
-        gloss.SetUseVertexColors(true); gloss.SetDoubleSided(true); gloss.SetRoughness(.38f); gloss.SetReflectance(.03f);
+        Circuit::finish(gloss,.38f,true); gloss.SetReflectance(.03f);
         Mesh hull;
-        excursion(Frame{hull,{},1,0});
-        launch=Lakeshore::drawable(s,hull,paint);
+        Scenery::Batches fine;
+        excursion(Frame{hull,{},1,0,&fine});
+        launch=Scenery::solid(s,hull,paint,fine,"Excursion");
         std::ifstream in("Serein/Piers.bin",std::ios::binary);
         if(!in) throw std::runtime_error("Missing piers");
         struct {float x,z,y,c,s;} pier;
         while(in.read((char*)&pier,sizeof pier)) for(float side:{-1.f,1.f}) {
             Mesh m;
-            yacht(Frame{m,{},1,0},side<0?red:navy,side>0);
+            Scenery::Batches fine;
+            yacht(Frame{m,{},1,0,&fine},side<0?red:navy,side>0);
             Frame dock{m,{pier.x,0,pier.z},pier.c,pier.s};
-            auto id=Lakeshore::drawable(s,m,paint);
+            auto id=Scenery::solid(s,m,paint,fine,"Yacht");
             s.objects.GetComponent(id)->draw_distance=1500;
             berths.push_back({id,dock.pt(26.1f,0,side*2.55f),{pier.c,0,pier.s},atan2f(-pier.s,pier.c)});
         }

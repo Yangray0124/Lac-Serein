@@ -1,6 +1,7 @@
 """Topographic circuit diagram from the compiled heightfield, without a GPU."""
 from pathlib import Path
 import numpy as np
+import transit
 from PIL import Image, ImageDraw, ImageFont
 
 
@@ -50,10 +51,25 @@ def diagram(folder: Path) -> None:
         (6130,332,398,'西北觀景台'),(7735,244,560,'湖畔咖啡座'),
         (8970,300,770,'商店街'),(0,512,799,'跨湖橋 309 m')]:
         marker(*path[np.searchsorted(arc,dist)],tx,ty,msg)
-    draw.line((101,553,120,609),'#fc8167',4)
-    marker(111,582,99,655,'鐵路拱橋')
-    draw.line((829,573,951,573),'#fac067',3)
-    marker(891,573,902,624,'登山纜車')
+    def place(q: np.ndarray) -> list[tuple[int,int]]:
+        return [(int(u),int(v)) for u,v in ((q*[1,-1]+2500)*1023/5000).round()]
+    rail=transit.railway()
+    track=place(rail[:,::2])
+    under=transit.tunnels(rail)
+    # Dashed below ground.
+    for i in range(0,len(track)-6,6):
+        if not under[i]:
+            draw.line(track[i:i+7],'#fc8167',4)
+        elif i//6%2:
+            draw.line(track[i:i+7],'#fc8167',2)
+    gates=[i for i,_ in transit.mouths(rail)]
+    marker(*track[(gates[0]+gates[1])//2],99,655,'鐵路拱橋')
+    marker(*track[(gates[1]+gates[2])//2],150,470,'山洞')
+    start,ahead,size=transit.axis()
+    ends=place(np.array([start,start+ahead*size]))
+    draw.line(ends,'#fac067',3)
+    marker(*ends[0],792,630,'纜車山腳站')
+    marker(*ends[1],960,624,'纜車山頂站')
     for a in range(0,360,15):
         draw.arc((440,515,583,585),a,a+8,'#78d0d9',2)
     label(512,550,'遊船',17)

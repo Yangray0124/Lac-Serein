@@ -1,4 +1,4 @@
-"""Paint leafy sprays for four modelled shrubs, and one fern frond. Each grows from the bottom centre of its tile."""
+"""Paint leafy sprays for four modelled shrubs, one fern frond and the geraniums of the window boxes. Each grows from the bottom centre of its tile."""
 from pathlib import Path
 import math
 import random
@@ -80,6 +80,41 @@ def broadleaf(rng: random.Random, colour: Colour, size: float, slim: float, shoo
     return tile
 
 
+def geranium(rng: random.Random) -> Image.Image:
+    """Loose round leaves below full heads of red flowers."""
+    tile=Image.new('RGBA',(SIZE,SIZE))
+    draw=ImageDraw.Draw(tile)
+    heads: list[tuple[float,float]]=[]
+    for k in range(13):
+        turn=(k-6)*.155+rng.uniform(-.06,.06)
+        reach=SIZE*rng.uniform(.55,.84)*(1-.16*abs(turn))
+        x,y=SIZE/2+math.sin(turn)*reach*.80,SIZE*.99-math.cos(turn)*reach
+        draw.line((SIZE/2+rng.uniform(-40,40),SIZE*.99,x,y),fill=(74,104,46),width=11)
+        heads.append((x,y))
+    for _ in range(86):
+        turn,reach=rng.uniform(-1.05,1.05),SIZE*rng.uniform(.10,.66)
+        x,y,r=SIZE/2+math.sin(turn)*reach*.86,SIZE*.99-math.cos(turn)*reach,rng.uniform(38,62)
+        light=rng.uniform(.62,1.12)*(.72+.45*reach/(SIZE*.66))
+        lobes,spin=7,rng.uniform(0,6.28)
+        edge=[(min(max(x+r*(1+.10*math.cos(lobes*a))*math.cos(a+spin),6),SIZE-6),min(y+r*.80*(1+.10*math.cos(lobes*a))*math.sin(a+spin),SIZE-2)) for a in (math.tau*j/42 for j in range(42))]
+        draw.polygon(edge,fill=tint((78,122,48),light))
+        # A darker ring and pale veins, as on a real leaf.
+        draw.ellipse((x-r*.62,y-r*.50,x+r*.62,y+r*.50),outline=tint((58,84,38),light),width=max(3,int(r*.15)))
+        for j in range(5):
+            a=spin+math.tau*j/5
+            draw.line((x,y,x+r*.8*math.cos(a),y+r*.64*math.sin(a)),fill=tint((112,152,74),light),width=2)
+    for x,y in heads:
+        size=rng.uniform(56,82)
+        for j in range(30):
+            a,q=rng.uniform(0,math.tau),size*math.sqrt(j/30)
+            u,v,r=x+q*math.cos(a),y+q*.78*math.sin(a),rng.uniform(13,20)
+            u,v=min(max(u,r+6),SIZE-r-6),max(v,r+6)
+            light=(1.12-.42*(v-y+size)/(2*size))*rng.uniform(.80,1.12)
+            draw.ellipse((u-r,v-r*.85,u+r,v+r*.85),fill=tint((214,30,28),light))
+            draw.ellipse((u-r*.25,v-r*.2,u+r*.25,v+r*.2),fill=tint((150,10,20),light))
+    return tile
+
+
 def frond(rng: random.Random) -> Image.Image:
     """A single lady fern leaf, widest a third of the way up."""
     tile=Image.new('RGBA',(SIZE,SIZE))
@@ -109,7 +144,8 @@ def main(folder: Path) -> None:
            broadleaf(rng,(66,96,42),40,.40,30,(188,52,92)),
            broadleaf(rng,(82,108,60),46,.34,27,None),
            broadleaf(rng,(80,108,44),36,.55,30,None),
-           frond(rng)]
+           frond(rng),
+           geranium(rng)]
     atlas=Image.new('RGBA',(512*len(tiles),512))
     for k,tile in enumerate(tiles):
         small=tile.resize((500,500),Image.Resampling.LANCZOS)

@@ -5,6 +5,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.ndimage import gaussian_filter, map_coordinates, uniform_filter
 from scipy.spatial import cKDTree
+import transit
 from meadow import CELLS, FLOOR, SPAN, STEP, smooth
 
 Floats=NDArray[np.float64]
@@ -84,6 +85,8 @@ def plant(folder: Path) -> None:
     grid=(flat.T[::-1]+SPAN/2)/STEP-.5
     out[:,1]=map_coordinates(height,grid,order=1,mode='nearest')
     fits&=(out[:,1]>.6)&(cover[cell(flat)]>0)
+    lane=np.fromfile(folder/'Circuit.bin','<f4').reshape(-1,3)
+    fits&=~transit.blocked(flat.astype(float),lane,1)
     out=out[fits]
     if not 4000<len(out)<40000 or not np.isfinite(out).all():
         raise ValueError(f'Unexpected shrub count {len(out)}')

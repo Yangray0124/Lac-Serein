@@ -5,6 +5,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 from scipy.ndimage import map_coordinates
 from meadow import FLOOR, SPAN, STEP, rasterize
+import transit
 
 
 def bake(folder: Path) -> None:
@@ -113,6 +114,7 @@ def bake(folder: Path) -> None:
         if kind!=1:
             patches.append(rows)
     out=np.vstack(patches)
+    out=out[~transit.blocked(out[:,[0,2]].astype(float),road,1)]
     assert np.isfinite(out).all()
     print('Reeds, none, deadwood, scree, driftwood',np.bincount(out[:,3].astype(int)))
     out.astype('<f4').tofile(folder/'Habitat.bin')

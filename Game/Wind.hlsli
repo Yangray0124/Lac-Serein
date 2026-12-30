@@ -116,6 +116,10 @@ float3 rtPlantWind(ShaderGeometry mesh,ShaderMaterial material,uint index,float4
         // code holds the rank and the height within the tile.
         float d=distance(pos,GetCamera().position), shown=rtPresence(material.userdata.z,code.x,d);
         float3 move=-float3(0,length(mul(place,float4(0,code.y,0,0)).xyz)+.12,0)*(1-shown);
+        // Bend the tile over domes and hollows. plant() in Game/Meadow.h packs the curvatures.
+        float2 off=pos.xz-place._m03_m23;
+        float pack=place._m21*16384;
+        move.y+=place._m01*off.x*off.x+(floor(pack)+.5)/16384*off.y*off.y+(frac(pack)/7.9-.0625)*off.x*off.y;
         [branch] if(kind==4) {
             float2 edge=lerp(mesh.uv_range_min,mesh.uv_range_max,bindless_buffers_float4[descriptor_index(mesh.vb_uvs)][index].xy);
             // Never thinner than about a pixel: nine tenths of one, so fewer blades cover the same ground farther out.
