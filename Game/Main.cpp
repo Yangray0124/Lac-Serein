@@ -19,7 +19,8 @@ struct Viewer final : runtime::View
     runtime::SurfaceLayers layers;
     runtime::FlyCamera fly;
     bool hud = true, wire = false, height = false, preview = false, verify = false;
-    bool review=false, roadside=false, forestCheck=false, harbour=false;
+    bool review=false, roadside=false, forestCheck=false, harbour=false, specimens=false;
+    std::vector<XMFLOAT3> row;
     bool survey=false,bench=false,continuous=false,profile=false;
     bool pipelineReady=false;
     std::ofstream timings;
@@ -148,9 +149,10 @@ struct Viewer final : runtime::View
         forestCheck=wi::arguments::HasArgument("forestcheck");
         roadside=!forestCheck && wi::arguments::HasArgument("roadside");
         harbour=wi::arguments::HasArgument("boats");
+        specimens=wi::arguments::HasArgument("specimens");
         review=!forestCheck && !roadside && wi::arguments::HasArgument("review");
-        if(review || roadside || forestCheck || look || harbour) hud=false;
-        if(look) setMotionBlurEnabled(false);
+        if(review || roadside || forestCheck || look || harbour || specimens) hud=false;
+        if(look || specimens) setMotionBlurEnabled(false);
         preview = wi::arguments::HasArgument("preview");
         verify = wi::arguments::HasArgument("verify");
     }
@@ -233,7 +235,7 @@ struct Viewer final : runtime::View
                 mode=readyFrames<90 || (readyFrames>360 && readyFrames<=480) ? alpine::Vegetation::TreeView::Detailed : alpine::Vegetation::TreeView::Distant;
             plants.streamTrees(*scene,fly.pos,mode);
         }
-        if (foliage && grass) plants.meadow.stream(*scene,fly.pos);
+        if (foliage && grass) plants.meadow.stream(*scene,{fly.pos,fly.yaw,fly.pitch,camera->width/std::max(1.f,camera->height)});
         camera->zNearP = 0.3f;
         camera->zFarP = 10000;
         camera->fov = XMConvertToRadians(57.f);
@@ -492,6 +494,31 @@ struct Viewer final : runtime::View
             case 180: runtime::capture("turn-left.jpg"); approach(2641); break;
             case 270: runtime::capture("turn-right.jpg"); PostMessage(h,WM_CLOSE,0,0); break;
             }
+        }
+        if(specimens) {
+            // One tree of each kind, close and from afar, then a series in light and strong wind.
+            auto aim=[&](XMFLOAT3 at,float away,float up,float high) {
+                auto w=scene->weather.windDirection;
+                float l=hypotf(w.x,w.z);
+                fly.pos={at.x-w.z/l*away,at.y+up,at.z+w.x/l*away};
+                fly.yaw=atan2f(at.x-fly.pos.x,at.z-fly.pos.z);
+                fly.pitch=atan2f(at.y+high-fly.pos.y,away);
+            };
+            unsigned f=readyFrames;
+            if(f==1) row=plants.parade(*scene,{-398,0,-1150},8.6f);
+            if(f>=60 && f<300 && f%30==0) aim(row[f/30-2],9,1.8f,4.5f);
+            if(f>=60 && f<300 && f%30==29) runtime::capture(("specimen-"+std::to_string(f/30-2)+".jpg").c_str());
+            if(f==300 || f==700) {
+                aim({(row[3].x+row[4].x)/2,row[3].y,(row[3].z+row[4].z)/2},40,3,9);
+                if(f==700) for(size_t i=0;i<moods.list.size();i++) if(moods.list[i].name=="storm") moods.apply(*scene,*this,i);
+            }
+            unsigned g=f>=700?f-700:f-300;
+            if(f>=300 && g>=60 && g<360 && g%10==0) {
+                std::string file=std::string(f<700?"wind-day-":"wind-storm-")+std::to_string(g/10-6)+".jpg";
+                runtime::capture(file.c_str());
+                log<<file<<" at "<<scene->time<<" s, wind "<<scene->weather.windSpeed<<" m/s"<<std::endl;
+            }
+            if(f==1080) PostMessage(h,WM_CLOSE,0,0);
         }
         if(harbour) {
             // Stills of one place moments apart show whether boats, foam and waves move.

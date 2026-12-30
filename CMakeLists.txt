@@ -115,6 +115,10 @@ set_property(TARGET LakeViewer APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOU
 add_custom_command(TARGET LakeViewer POST_BUILD COMMAND ${CMAKE_COMMAND}
     "-Dpath=$<TARGET_FILE_DIR:LakeViewer>/shaders/oceanSurfacePS.hlsl"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/water.cmake" VERBATIM)
+set_property(TARGET LakeViewer APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Tools/wind.cmake" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Wind.hlsli")
+add_custom_command(TARGET LakeViewer POST_BUILD COMMAND ${CMAKE_COMMAND}
+    "-Ddir=$<TARGET_FILE_DIR:LakeViewer>/shaders" "-Dwind=${CMAKE_CURRENT_SOURCE_DIR}/Game/Wind.hlsli"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/wind.cmake" VERBATIM)
 
 # Keep the previous viewer executable usable during the transition.
 set_target_properties(LakeViewer PROPERTIES OUTPUT_NAME SereinViewer)
@@ -137,12 +141,22 @@ add_custom_target(FoliageMaps DEPENDS ${foliage_maps})
 add_dependencies(LakeViewer FoliageMaps)
 
 
-add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Vegetation/Conifers.png" "${CMAKE_BINARY_DIR}/Vegetation/Biome.png"
-    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/biome_atlas.py" "${CMAKE_BINARY_DIR}/Vegetation"
-    DEPENDS Tools/biome_atlas.py ${foliage_maps} VERBATIM)
+file(GLOB leaf_scans CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Leaves/*.jpg")
+set(bough_files)
+foreach(name Boughs BoughNormals Barks BarkNormals)
+    list(APPEND bough_files "${CMAKE_BINARY_DIR}/Vegetation/${name}.dds")
+endforeach()
+list(APPEND bough_files "${CMAKE_BINARY_DIR}/Vegetation/Boughs.npz")
+add_custom_command(OUTPUT ${bough_files}
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/boughs.py" "${CMAKE_BINARY_DIR}/Vegetation"
+    DEPENDS Tools/boughs.py Tools/cutout.py ${foliage_maps} ${leaf_scans} VERBATIM)
+set(tree_files "${CMAKE_BINARY_DIR}/Vegetation/Trees.bin" "${CMAKE_BINARY_DIR}/Vegetation/TreeViews.dds" "${CMAKE_BINARY_DIR}/Vegetation/TreeNormals.dds")
+add_custom_command(OUTPUT ${tree_files}
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/trees.py" "${CMAKE_BINARY_DIR}/Vegetation"
+    DEPENDS Tools/trees.py ${bough_files} VERBATIM)
 add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Vegetation/Shrubs.png"
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/shrub_atlas.py" "${CMAKE_BINARY_DIR}/Vegetation"
     DEPENDS Tools/shrub_atlas.py ${foliage_maps} VERBATIM)
-add_custom_target(BiomeMaps DEPENDS "${CMAKE_BINARY_DIR}/Vegetation/Conifers.png" "${CMAKE_BINARY_DIR}/Vegetation/Biome.png" "${CMAKE_BINARY_DIR}/Vegetation/Shrubs.png")
+add_custom_target(BiomeMaps DEPENDS ${tree_files} "${CMAKE_BINARY_DIR}/Vegetation/Shrubs.png")
 add_dependencies(BiomeMaps FoliageMaps)
 add_dependencies(LakeViewer BiomeMaps)

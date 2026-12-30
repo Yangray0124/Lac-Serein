@@ -1,7 +1,7 @@
 # One block per mood. Read by Game/Mood.h at start-up and by Tools/daylight.py when baking.
 # sun: compass bearing and height in degrees. disc: horizontal position of the sun in the photograph, 0 to 1.
 # fog: start in metres, density per metre, heights where it begins and has gone. haze: its colour, close to the sky just above the horizon.
-# shade: depth of baked mountain shadows. drift: strength of moving cloud shadows.
+# shade: depth of baked mountain shadows. drift: strength of moving cloud shadows. wind: mean speed in metres per second.
 mood day
 label Clear afternoon
 sky kloofendal_48d_partly_cloudy_puresky_4k.hdr
@@ -16,6 +16,7 @@ key .17
 grade .030 .012 -.038 .24
 shade .74
 drift .85
+wind 5
 
 mood mist
 label Morning mist
@@ -31,6 +32,7 @@ key .17
 grade .045 .020 -.030 .06
 shade .62
 drift .25
+wind 1.5
 shafts .32
 
 mood golden
@@ -47,6 +49,7 @@ key .14
 grade .110 .020 -.105 .26
 shade .80
 drift .55
+wind 3.5
 shafts .26
 
 mood storm
@@ -63,6 +66,7 @@ key .155
 grade -.035 .000 .045 .20
 shade .10
 drift .45
+wind 9
 wet 1
 
 mood dusk
@@ -79,4 +83,5 @@ key .098
 grade .020 -.012 .055 .18
 shade .20
 drift .1
+wind 2.5
 night 1

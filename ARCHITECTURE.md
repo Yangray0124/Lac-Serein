@@ -10,7 +10,7 @@ Phase 2 使用 Game/SurfacePolicy.hlsli 控制四層材質。Tools/bake.py 額�
 Phase 2.5 由 Tools/pack.py 打包兩張 RGBA 紋理。Game/SurfacePolicy.hlsli 控制世界座標細節尺度、湖岸濕度、色差和四層高度權重。
 Phase 2.5.4 Tools/refine.py 以 SciPy 產生 Land.tri 作為主網格，ALP1 保留為基準與遠景。密度 1/2/6，交界共用頂點。遊戲開啟 HBAO、螢幕空間接觸陰影及四段方向光陰影。
 Phase 2.5.5 Game/Terrain.h 設定天空、雲影、高度霧與光源。Game/Main.cpp 控制 ACES 與自動曝光，遠山共用主地形材質索引。SurfacePolicy 以世界座標、坡向與海拔模擬草地乾濕與岩層。
-Phase 2.6 Tools/scatter.py 依 Land.tri 三角形面積與坡度散布 Fir.bin。Game/Vegetation.h 分區建立頂點風權重網格並限制繪製距離。Tools/water.cmake 只修改 Build 內的湖面像素著色器。
+Phase 2.6 Tools/scatter.py 依 Land.tri 三角形面積與坡度散布 Fir.bin。Game/Vegetation.h 分區繪製並限制距離。樹的模型、貼圖與遠景圖來自 Tools/trees.py 和 Tools/boughs.py，風由 Game/Wind.hlsli 計算。Tools/water.cmake 只修改 Build 內的湖面像素著色器。
 Phase 2.6.1 由 Game/Vegetation.h 在場景更新前調度。草地改由 Game/Meadow.h 繪製。Meadow.bin 為 MDW3、每邊格數、格距與最低高度，接著 4000² 個 uint16 高度（1/64 m）和 8000² 個 uint8 覆蓋值，127 以下是草，128 以上是碎石。樹木近景最多 3 × 3 個 96 m 區，移出後換回原網格。每層每幀最多建立一區。
 2.6.2 近景樹改為 32 種固定局部網格實例，近景物件池按分區替換遠景樹群。遠山重用岩石與雪圖的顏色、高度通道。
 Phase 2.7 Tools/foliage.py 自 Assets/Vegetation 製作近景松枝、草葉和樹皮的顏色與法線貼圖。近樹兩個材質分區，遠樹維持簡化模型。run.cmd 指向 LakeViewer27.exe。開場與 F8 固定在 (96, 50, -67)，Home 保留全景。

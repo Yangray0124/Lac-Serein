@@ -6,11 +6,13 @@ namespace alpine {
 struct Scenery {
     using P=Circuit::P;
     using Mesh=Circuit::Mesh;
-    enum Surface { Plain, Boards, Render, Slate, Glass, Cladding, Timber };
+    enum Surface { Plain, Boards, Render, Slate, Glass, Cladding, Timber, Concrete };
+    // Width of the scanned wall in metres.
+    static constexpr float formwork=2.71f;
     // Lamps stay dark by day. Mood.h raises their intensity at night.
     static inline std::vector<Entity> lamps;
     static inline std::vector<Entity> shaded;
-    using Batches=std::array<std::vector<uint32_t>,4>;
+    using Batches=std::array<std::vector<uint32_t>,5>;
     struct Frame {
         Mesh &m;
         P base;
@@ -41,9 +43,10 @@ struct Scenery {
                 return;
             }
             bool boards=finish==Boards || finish==Cladding;
-            float tile=finish==Boards?2.f:finish==Cladding?1.35f:finish==Slate?3.f:1.f;
+            float tile=finish==Boards?2.f:finish==Cladding?1.35f:finish==Slate?3.f:finish==Concrete?formwork:1.f;
             float u=length(a,b)/tile,v=length(a,c)/tile;
             if(boards) color={1,.88f,.72f};
+            if(finish==Concrete) color={1,1,1};
             // One stable random number per pane decides which rooms are lit. Lamp heads pass white.
             if(finish==Glass && color.y<.9f) {
                 float seed=sinf(a.x*12.99f+a.y*78.23f+a.z*37.72f)*4375.85f;
@@ -61,7 +64,7 @@ struct Scenery {
                     m.vertex_uvset_0[n-1].x=u*.502f;
                 }
             }
-            auto &indices=parts->at(boards?0:finish-1);
+            auto &indices=parts->at(boards?0:finish==Concrete?4:finish-1);
             indices.insert(indices.end(),m.indices.end()-6,m.indices.end());
             m.indices.resize(m.indices.size()-6);
         }
@@ -333,8 +336,8 @@ struct Scenery {
         m.subsets[0].indexCount=uint32_t(m.indices.size());
         m.subsets[0].materialID=mat;
         using Mat=wi::scene::MaterialComponent;
-        const char *names[]={"weathered_planks","white_plaster_02","roof_slates_03","Window"};
-        for(int i=0;i<4;i++) {
+        const char *names[]={"weathered_planks","white_plaster_02","roof_slates_03","Window","concrete_wall_008"};
+        for(int i=0;i<5;i++) {
             if(batches[i].empty()) continue;
             auto &subset=m.subsets.emplace_back();
             subset.indexOffset=uint32_t(m.indices.size());
@@ -354,6 +357,12 @@ struct Scenery {
             surface.SetRoughness(.94f);
             surface.SetOcclusionEnabled_Primary(true);
             if(i==0) surface.SetBaseColor({stain,stain*.92f,stain*.80f,1});
+            if(i==4) {
+                // The scan is olive. This brings it to the grey of old cement. SurfacePolicy.hlsli adds rain streaks.
+                surface.SetBaseColor({1.18f,1.30f,1.80f,1});
+                surface.SetNormalMapStrength(1.25f);
+                surface.userdata.x=0x434f4e43u; // CONC
+            }
         }
     }
 };

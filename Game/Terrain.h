@@ -20,9 +20,8 @@ inline wi::ecs::Entity environment(wi::scene::Scene &scene)
     sky.SetHeightFog(true);
     sky.SetOceanEnabled();
     sky.windDirection = {.43f,0,.19f};
-    sky.windSpeed = 1.65f;
-    sky.windRandomness = .65f;
-    sky.windWaveSize = .055f;
+    // Game/Mood.h sets the speed. Game/Wind.hlsli moves the plants.
+    sky.windSpeed = 4.f;
     auto &lake = sky.oceanParameters;
     lake.waterHeight = 0;
     lake.wave_amplitude = 32;

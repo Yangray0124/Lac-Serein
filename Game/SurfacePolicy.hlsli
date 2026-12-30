@@ -19,26 +19,32 @@ bool charted=all(abs(surface.P.xz)<2495);
 [branch] if(material.userdata.x==0x4e454544u) {
     // A waxy needle shines on its own. A few metres away they point everywhere, and the crown has no glare.
     // A flat spray of them would otherwise flash like a mirror against the light.
+    // Every leaf keeps the outward normal of its crown. The engine turns back faces, which would darken half of them.
+#if !defined(PREPASS) && !defined(DEPTHONLY)
+    if(material.userdata.y==1 && !is_frontface) surface.N=-surface.N;
+#endif
     surfaceMap.a*=lerp(.6,.05,smoothstep(3,30,dist));
     surfaceMap.g=max(surfaceMap.g,lerp(.6,.95,smoothstep(3,30,dist)));
 }
 [branch] if(material.userdata.x==0x54524545u) {
     surfaceMap.a*=.15;
-    // Light the flat card as a round crown, with a sunny and a shaded side like the modelled trees.
-    // The normal of Vegetation.h holds the offset from the trunk, .33 at the card edge.
-    float2 facing=normalize(surface.V.xz+1e-4), across=float2(-facing.y,facing.x);
-    float rim=clamp(1.5*dot(surface.N.xz/max(.2,surface.N.y)*2.86,across),-.95,.95);
-    float2 outward=across*rim+facing*sqrt(1-rim*rim);
-    surface.N=normalize(lerp(float3(outward.x*.55,.75,outward.y*.55),surface.N,smoothstep(300,1000,dist)));
+    // Tools/trees.py baked the normals of the modelled tree into each view: along the card, up and towards the front.
+    [branch] if(material.textures[ANISOTROPYMAP].IsValid()) {
+        float3 bump=material.textures[ANISOTROPYMAP].Sample(sampler_objectshader,uvsets.xyxy).rgb*2-1;
+        float2 along=normalize(surface.T.xz+1e-5), front=float2(-along.y,along.x);
+        bump.z=abs(bump.z)*(dot(front,surface.V.xz)<0?-1:1);
+        surface.N=normalize(float3(along.x*bump.x+front.x*bump.z,bump.y+.15,along.y*bump.x+front.y*bump.z));
+    }
     // Far crowns merge into one canopy colour. Single trees two kilometres away are finer than the eye resolves.
-    float blend=smoothstep(200,1000,dist);
-    float light=dot(surface.baseColor.rgb,float3(.30,.52,.18))/.040;
-    // Flat crowns lack the shade between real boughs. Darken their gaps to match the modelled trees at the switch.
-    surface.baseColor.rgb*=lerp(.63*clamp(pow(max(light,.01),.65),.38,1.5),1,smoothstep(220,900,dist));
-    surface.baseColor.rgb=lerp(surface.baseColor.rgb,float3(.036,.054,.028)*lerp(1,clamp(light,.4,1.8),.45),blend*.85);
+    float blend=smoothstep(350,1400,dist);
+    float light=dot(surface.baseColor.rgb,float3(.30,.52,.18))/.030;
+    surface.baseColor.rgb=lerp(surface.baseColor.rgb,float3(.036,.054,.028)*lerp(1,clamp(light,.4,1.8),.45),blend*.75);
     surface.N=normalize(lerp(surface.N,float3(0,1,0),blend*.5));
 }
 [branch] if(material.userdata.x==0x47524153u) {
+#if !defined(PREPASS) && !defined(DEPTHONLY)
+    if(!is_frontface) surface.N=-surface.N;
+#endif
     // Blades follow the slow colour changes of the terrain below, so grass and ground meet without a border.
     float2 xy=surface.P.xz+float2(.31,-.46)*surface.P.y;
     float2 warp=rtWarp(xy/38);
@@ -52,8 +58,7 @@ bool charted=all(abs(surface.P.xz)<2495);
         surface.baseColor.rgb*=lerp(float3(1,1,1),float3(.62,.66,.70),litter);
     }
     // Wind shows as light bands that run across the field.
-    float gust=rtNoise(surface.P.xz/float2(18,6)+GetTime()*float2(.24,.095)+warp);
-    surface.baseColor.rgb*=1+.22*(gust-.5);
+    surface.baseColor.rgb*=1+.034*min(GetWeather().wind.speed,8)*rtBreeze(surface.P.xz+warp*4,GetTime());
     surface.N=normalize(lerp(surface.N,float3(0,1,0),smoothstep(12,90,dist)*.8));
     surfaceMap.a*=lerp(1,.1,smoothstep(3,30,dist));
     surface.baseColor.rgb*=1-.25*rtMood.x;
@@ -63,7 +68,10 @@ bool charted=all(abs(surface.P.xz)<2495);
     // Lay the grain flat on walls. One slanted projection smears it into stripes on some headings.
     float2 along=normalize(float2(-surface.N.z,surface.N.x)+1e-5);
     float2 mark=abs(surface.N.y)>.7?world.xz:float2(dot(world.xz,along),world.y);
-    float pit=rtNoise(mark*24);
+    // Grain in three sizes, each gone before it gets finer than a pixel. One size alone looks like a mosaic.
+    float3 seen=1-smoothstep(.25,.9,dist*.0011*float3(21,67,190));
+    float2 cross_=float2(.8*mark.x-.6*mark.y,.6*mark.x+.8*mark.y);
+    float pit=.5+dot(float3(rtNoise(mark*21),rtNoise(cross_*67),rtNoise(mark.yx*190))-.5,float3(.38,.55,.55)*seen);
     float grime=rtNoise(mark*.69);
     float paintMask=smoothstep(.56,.73,surface.baseColor.g);
     float wear=smoothstep(.36,.69,grime)*smoothstep(.52,.77,pit);
@@ -71,6 +79,22 @@ bool charted=all(abs(surface.P.xz)<2495);
     surfaceMap.g=lerp(.65,.98,abs(surface.N.y));
 }
 #ifdef OBJECTSHADER_USE_UVSETS
+[branch] if(material.userdata.x==0x434f4e43u) {
+    // Rain runs down the face, so streaks keep their place along the wall however far it leans.
+    float3 face=normalize(input.nor);
+    float level=dot(face.xz,face.xz), wall=smoothstep(.25,.6,level), up=uvsets.y*2.71;
+    float2 foot=surface.P.xz+face.xz*(face.y/max(level,.1))*up;
+    float drip=.60*rtNoise(foot*1.7+up*.05)+.40*rtNoise(foot*5.9+up*.13);
+    float cloud=.6*rtNoise(foot*.21+up*.27)+.4*rtNoise(foot*.83-up*.61);
+    surface.baseColor.rgb*=lerp(.76,1.12,cloud);
+    float rain=input.color.r/max(material.GetBaseColor().r,.01)>.98?.42:.12;
+    surface.baseColor.rgb*=1-rain*wall*smoothstep(.50,.78,drip)*lerp(.35,1,saturate(up/3.4));
+    // Splashed soil and algae above the ground.
+    float soil=wall*(1-smoothstep(.05,1.1,up+1.1*(cloud-.5)+.5*(drip-.5)));
+    surface.baseColor.rgb*=lerp(float3(1,1,1),float3(.50,.53,.40),soil);
+    surface.baseColor.rgb*=1-.35*rtMood.x;
+    surfaceMap.a*=.4;
+}
 [branch] if(material.userdata.x==0x474c4153u) {
     // Recessed curtain plane behind the glass, offset by the view direction.
     float3 eyeRay=surface.V;
@@ -296,7 +320,7 @@ bool charted=all(abs(surface.P.xz)<2495);
     float grit=rtNoise(xy/.64+warp*.72);
     float worn=smoothstep(.55,.85,.52*fine+.28*patchiness+.2*grit);
     // Little light reaches the soil between the blades of Game/Meadow.h.
-    float under=(1-smoothstep(100,160,dist))*smoothstep(.60,.77,N.y)*smoothstep(2,5,P.y);
+    float under=(1-smoothstep(150,350,dist))*smoothstep(.60,.77,N.y)*smoothstep(2,5,P.y);
     worn*=1-under;
     meadow*=1+turf*(.62*(grit-.5)+.42*(stone.height-.5));
     meadow=lerp(meadow,gravel.albedo*float3(.79,.69,.52),turf*worn*.54);

@@ -4,7 +4,7 @@ A fictional Swiss alpine circuit preview for Windows x64. Run build.cmd with the
 
 R starts or pauses the 32 m/s camera tour. B toggles motion blur. G toggles the grading LUT. Home shows the panorama, F4 visits the bridge, F8 restores (96,50,-67), F11 faces south from the north shore. The tour has no vehicle physics. F5 adds volumetric clouds over the photographic sky.
 
-T switches to the next mood behind a short fade: clear afternoon, morning mist, golden hour, after the rain, blue hour. Y changes the mood every 75 seconds. Alt+Enter toggles borderless full screen. Pass a mood name to start in it, for example `SereinViewer.exe dx12 golden`. Assets/Sky/moods.txt holds every mood setting. Rebuild after changing a sun, shade or grade line, because Tools/daylight.py bakes them.
+T switches to the next mood behind a short fade: clear afternoon, morning mist, golden hour, after the rain, blue hour. Y changes the mood every 75 seconds. Alt+Enter toggles borderless full screen. Pass a mood name to start in it, for example `SereinViewer.exe dx12 golden`. Assets/Sky/moods.txt holds every mood setting, including the wind speed in metres per second. Rebuild after changing a sun, shade or grade line, because Tools/daylight.py bakes them.
 
 Run python -B Tools/validate_serein.py for offline mesh, route and vegetation checks. Use python -B Tools/plot_serein.py to regenerate Build/Serein/Circuit.png.
 
@@ -24,6 +24,8 @@ Run these commands separately from Build after a successful Release build. Each 
 | `SereinViewer.exe dx12 alwaysactive look scan` | Both roadsides every 400 m as scan-120-left.jpg and so on, 48 images |
 | `SereinViewer.exe dx12 alwaysactive survey` | 17 roadside, transport and harbour JPGs |
 | `SereinViewer.exe dx12 alwaysactive boats` | Excursion boat, moored yachts and open water as boats-0 to boats-9.jpg, heading and wave height in viewer.log |
+| `SereinViewer.exe dx12 alwaysactive forestcheck` | Modelled against distant trees from one spot, sunlit and backlit, as six forest-*.jpg |
+| `SereinViewer.exe dx12 alwaysactive specimens` | The eight kinds of tree as specimen-0 to specimen-7.jpg, then 30 stills each in a light breeze and in a storm as wind-*.jpg, with scene times in viewer.log |
 | `SereinViewer.exe dx12 alwaysactive review` | 10 landscape and village JPGs |
 | `SereinViewer.exe dx12 alwaysactive verify` | Camera and debug view smoke test |
 
@@ -36,6 +38,8 @@ The project uses [Poly Haven scans](Assets/Serein/README.md) and the meshoptimiz
 CC0 sources from Poly Haven
 - Skies: [Kloofendal 48d Partly Cloudy](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky), [Kloofendal 28d Misty](https://polyhaven.com/a/kloofendal_28d_misty_puresky), [Table Mountain 2](https://polyhaven.com/a/table_mountain_2_puresky), [Mud Road](https://polyhaven.com/a/mud_road_puresky) and [Belfast Sunset](https://polyhaven.com/a/belfast_sunset_puresky), all Pure Sky HDRs.
 - [Asphalt 02](https://polyhaven.com/a/asphalt_02) 1K diffuse, normal GL and ARM.
+
+Maple, birch and beech leaves are cut from [ambientCG scans](Assets/Leaves/README.md), also CC0. Tree sway follows the frequencies measured by Moore and Maguire (2004), Natural sway frequencies and damping ratios of trees, Trees 18.
 
 ## Previous lake viewer
 
@@ -71,7 +75,7 @@ Tools/pack.py packs the corresponding Poly Haven 2K displacement and ARM maps fr
 Phase 2.5.4 uses Build/Land.tri. Run python -B Tools/validate_mesh.py after rebuilding to test winding, shared edges and peak. Hold either mouse button and move to look, F4 visits the shore, F2 toggles wireframe. Raw relative mouse input supports continuous yaw.
 Phase 2.5.5 starts with volumetric clouds and automatic exposure enabled. F5 toggles clouds and their shadows. F6 switches between automatic and fixed exposure. F1 toggles the status display.
 Phase 2.6 adds procedural conifers across the main terrain and a grass test patch within 155 m of the F4 shore. F7 toggles vegetation visibility. Compare FPS from a fixed camera after shader compilation. Trees cast shadows, grass only receives them.
-Phase 2.6.1 replaces the shoreline-only grass test. Meadows stream across eligible terrain on the 5 km map. Close fir branches load progressively after teleporting. Grass is now modelled blade by blade in three rings, to 30 m, 64 m and 165 m from the camera. Run python -B Tools/validate_plants.py after building. Keep the Build data files alongside the matching executable.
+Phase 2.6.1 replaces the shoreline-only grass test. Meadows stream across eligible terrain on the 5 km map. Close fir branches load progressively after teleporting. Grass is modelled blade by blade to 330 m from the camera. Each blade fades at a distance of its own, and so does each tree. Run python -B Tools/validate_plants.py after building. Keep the Build data files alongside the matching executable.
 
 Phase 2.7 starts at (96, 50, -67). F8 returns to this view, Home retains the panorama and F4 selects the shore. See Assets/Vegetation/README.md for the foliage sources.
 

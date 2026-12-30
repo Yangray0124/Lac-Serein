@@ -3,9 +3,9 @@
 #include "Circuit.h"
 #include "Meadow.h"
 #include "Shrubs.h"
+#include <array>
 #include <fstream>
 #include <map>
-#include <random>
 #include <vector>
 
 namespace alpine {
@@ -16,21 +16,26 @@ struct Vegetation {
     using ID = wi::ecs::Entity;
     using Cell = std::pair<int,int>;
     struct Slot { Cell cell; ID object; bool active; std::vector<ID> instances; ID mirror{}; };
-    ID barkMat{}, pineMat{}, firBark{}, firNeedles{};
+    // Kinds of trees in the order of Tools/boughs.py.
+    enum Kind : uint32_t { Spruce, Fir, Larch, Arolla, Pine, Birch, Maple, Beech, Kinds };
+    // One modelled tree from Tools/trees.py. half is its crown radius as a share of the height.
+    struct Model { uint32_t kind; float height,half,turn; ID mesh{}; };
+    struct Tree { Point at; float turn,scale; unsigned model; Point tint; float swap; };  // swap: modelled within this many metres.
+    std::vector<Model> models;
+    std::array<std::vector<unsigned>,Kinds> family;
+    uint32_t views=0,columns=0,rows=0;
+    float bottom=0,top=1;
+    ID bark{}, leaves{};
     std::vector<ID> shaded;
     static constexpr float groveSize=72.f;
-    ID prototypes[32]{};
     struct TileSet {
         std::vector<Slot> slots;
-        ID material{};
-    } branches;
+        } branches;
     Meadow meadow;
     Shrubs shrubs;
-    struct Grove { std::vector<Point> points; ID object{}, coarse{}, mass{}; };
+    struct Grove { std::vector<Tree> trees; ID object{}, coarse{}, mass{}, crowd{}; bool modelled=false; };
     std::map<Cell,Grove> forest;
     std::vector<ID> objects;
-    std::mt19937 rng;
-    float random() { return float(rng() >> 8) / 16777216.f; }
     static Cell cellOf(Point p,float span) {
         return {int(floorf(p.x/span)),int(floorf(p.z/span))};
     }
@@ -42,120 +47,104 @@ struct Vegetation {
         m.vertex_windweights.push_back(uint8_t(255*wind));
         return k;
     }
-    static unsigned variant(Point p) {
-        return (uint32_t((p.x+2600)*1031)^uint32_t((p.z+2600)*7919)) % 32;
+    static uint32_t scramble(uint32_t x,uint32_t z) {
+        uint32_t h=x*0x8da6b343u^z*0xd8163841u;
+        h^=h>>13; h*=0x5bd1e995u;
+        return h^h>>15;
     }
-    static float treeHeight(unsigned shape) {
-        if(shape%8==0) return 3.7f+.21f*shape;
-        if(shape%8==1) return 21.f+.25f*shape;
-        return 8.5f+float((shape*71+9)%101)*.105f;
+    // Smooth random patches, so kinds of trees stand in groups.
+    static float patch(Point p,float size,uint32_t salt) {
+        float u=p.x/size+100,v=p.z/size+100,x=floorf(u),z=floorf(v);
+        auto at=[&](int i,int j) {return float(scramble(uint32_t(x)+i+salt*977,uint32_t(z)+j+salt*131)>>8)/16777216.f;};
+        u-=x; v-=z;
+        u*=u*(3-2*u); v*=v*(3-2*v);
+        return (at(0,0)*(1-u)+at(1,0)*u)*(1-v)+(at(0,1)*(1-u)+at(1,1)*u)*v;
     }
-    void fir(Mesh &m,unsigned shape) {
-        rng.seed(3547+shape);
-        const bool silver=(shape%3)!=0;
-        const float h=treeHeight(shape), width=h*(.138f+.055f*random());
-        const float phase=random()*6.283f, hue=random();
-        const float lean=.012f*h*cosf(phase);
-        auto axis=[&](float t) { return Point{lean*t*t,h*t,.014f*h*t*t*sinf(phase)}; };
-        auto wood=[&](Point p,Point n,float u,float v,float sway) {
-            m.vertex_uvset_0.push_back({u,v});
-            m.vertex_tangents.push_back({-n.z,0,n.x,1});
-            vertex(m,p,n,{.94f,.87f,.76f},.94f,sway);
-        };
-        // Flared root, irregular trunk rings and taper. Bark repeats in metres.
-        constexpr int sides=10;
-        float trunkRadius=h*.014f;
-        for(float t:{-.055f,.025f,.21f,.52f,.8f,1.f}) {
-            auto k=uint32_t(m.vertex_positions.size());
-            Point center=axis(t);
-            for(int i=0;i<=sides;i++) {
-                float a=phase+6.283185f*i/sides,x=cosf(a),z=sinf(a);
-                float r=trunkRadius*(1-.96f*t)*(t<0?1.66f:1.f)*(1+.093f*sinf(5*a));
-                wood({center.x+r*x,center.y,center.z+r*z},{x,0,z},float(i)/sides,-t*h/1.2f,.4f*t*t);
-                if(k && i<sides) {
-                    auto j=k+i,l=j-sides-1;
-                    m.indices.insert(m.indices.end(),{l,j,l+1,l+1,j,j+1});
-                }
-            }
+    // Which tree grows here, judged by height above the lake and by stand. room is the space for its crown.
+    Tree plant(Point p,bool orchard,float room) const {
+        using M=Meadow;
+        const uint32_t h=scramble(uint32_t(int((p.x+2600)*16)),uint32_t(int((p.z+2600)*16)));
+        auto part=[&](int k) {return float(scramble(h,uint32_t(k))>>8)/16777216.f;};
+        const float y=p.y;
+        auto stand=[&](float size,uint32_t salt,float from) {return M::ease(from,from+.16f,patch(p,size,salt));};
+        std::array<float,Kinds> chance{};
+        if(orchard) chance={.06f,0,.10f,0,.05f,.30f,.32f,.24f};
+        else {
+            chance[Spruce]=.85f;
+            chance[Fir]=1.0f*stand(260,1,.46f)*(1-M::ease(260,400,y));
+            chance[Larch]=.07f+2.0f*stand(280,2,.48f)*(.25f+.75f*M::ease(80,330,y));
+            chance[Arolla]=1.8f*stand(210,3,.44f)*M::ease(200,400,y);
+            chance[Pine]=1.5f*stand(230,4,.60f)*(1-M::ease(240,400,y));
+            chance[Birch]=.80f*stand(150,5,.66f)*(1-M::ease(110,230,y));
+            chance[Maple]=.60f*stand(190,6,.66f)*(1-M::ease(90,200,y));
+            chance[Beech]=1.0f*stand(230,7,.62f)*(1-M::ease(110,220,y));
         }
-        // Buttress roots taper into the ground around mature trunks.
-        if(h>12) for(int j=0;j<5;j++) {
-            float a=phase+1.256637f*j, x=cosf(a),z=sinf(a);
-            auto k=uint32_t(m.vertex_positions.size());
-            float r=trunkRadius;
-            wood({r*x-.61f*r*z,-.08f,r*z+.61f*r*x},{x,.1f,z},0,0,0);
-            wood({r*x+.61f*r*z,-.08f,r*z-.61f*r*x},{x,.1f,z},.2f,0,0);
-            wood({.7f*r*x,3.6f*r,.7f*r*z},{x,.25f,z},.1f,1,0);
-            wood({4.7f*r*x,-.21f,4.7f*r*z},{x,.57f,z},.22f,1,0);
-            m.indices.insert(m.indices.end(),{k,k+2,k+3,k+3,k+2,k+1});
+        float total=0;
+        for(float c:chance) total+=c;
+        float pick=part(1)*total;
+        unsigned kind=0;
+        while(kind+1<Kinds && (pick-=chance[kind])>0) kind++;
+        const auto &group=family[kind];
+        unsigned index=group[std::min(size_t(part(2)*group.size()),group.size()-1)];
+        // Trees shrink towards the timber line.
+        float scale=(.86f+.28f*part(3))*(1-.28f*M::ease(380,640,y))*(orchard?.72f:1.f);
+        const auto &m=models[index];
+        if(m.half*m.height*scale>room) {
+            // Too wide for this gap. A slim spruce fits next to a road or a roof.
+            index=family[Spruce][std::min(size_t(part(4)*5),family[Spruce].size()-1)];
+            scale=std::min(scale,std::max(room,1.4f)/(models[index].half*models[index].height));
         }
-        struct Bough { float t,a,length,drop; };
-        std::vector<Bough> boughs;
-        // Physical branch tubes carry tapered sub-sprays instead of a single flat fan.
-        int branchCount=wi::arguments::HasArgument("upscale")?45:55;
-        for(int i=0;i<branchCount;i++) {
-            float f=float(i)/branchCount,t=.155f+.82f*f+random()*.011f;
-            float a=phase+2.39996f*i+.35f*random(),x=cosf(a),z=sinf(a);
-            float len=width*(1-.78f*f)*(.76f+.42f*random());
-            float drop=.32f-.52f*f+.09f*random();
-            boughs.push_back({t,a,len,drop});
-            auto base=axis(t);
-            uint32_t k=uint32_t(m.vertex_positions.size());
-            for(float u:{0.f,.77f}) for(int j=0;j<=3;j++) {
-                float b=j*2.0943951f, r=(1-u)*(.012f+.015f*len);
-                Point n{-z*cosf(b),sinf(b),x*cosf(b)};
-                Point p{base.x+x*u*len+n.x*r,base.y-drop*u*len+n.y*r,base.z+z*u*len+n.z*r};
-                m.vertex_uvset_0.push_back({u*len,.1f*j});
-                m.vertex_tangents.push_back({x,0,z,1});
-                vertex(m,p,n,{.67f,.56f,.42f},.87f,.4f*t*t+.11f*u);
-            }
-            for(unsigned j=k;j<k+3;j++) m.indices.insert(m.indices.end(),{j,j+1,j+4,j+4,j+1,j+5});
-        }
-        m.subsets.resize(2);
-        m.subsets[0].materialID=silver?firBark:barkMat;
-        m.subsets[0].indexCount=uint32_t(m.indices.size());
-        m.subsets[1].indexOffset=m.subsets[0].indexCount;
-        m.subsets[1].materialID=silver?firNeedles:pineMat;
-        for(auto [t,a,len,drop]:boughs) {
-            auto base=axis(t);
-            for(int j=-2;j<=2;j++) {
-                float start=j==0?.24f:abs(j)==1?.03f:.33f;
-                float tilt=(j<0?-1.f:1.f)*(j==0?0.f:.59f+random()*.31f);
-                float reach=len*(j==0?.89f:abs(j)==1?.76f:.57f);
-                float bank=(j==0?1.12f:random()*1.48f-.74f);
-                float dx=cosf(a+tilt),dz=sinf(a+tilt), shade=.6f+.25f*t+random()*.19f;
-                uint32_t k=uint32_t(m.vertex_positions.size());
-                for(float u:{0.f,.46f,1.f}) for(float side:{-1.f,1.f}) {
-                    float w=reach*(silver?.55f:.57f)*side;
-                    float rise=reach*u*(.4f*u-.36f-drop);
-                    Point pos{base.x+cosf(a)*start*len+dx*u*reach-dz*w*cosf(bank),
-                              base.y-drop*start*len+rise+w*sinf(bank),
-                              base.z+sinf(a)*start*len+dz*u*reach+dx*w*cosf(bank)};
-                    m.vertex_uvset_0.push_back({.5f+.494f*side,.99f-.98f*u});
-                    m.vertex_tangents.push_back({-dz*cosf(bank),sinf(bank),dx*cosf(bank),1});
-                    vertex(m,pos,{.8f*dx,.6f,.8f*dz},{.86f+.13f*hue,1,.91f},
-                           shade*(.66f+.34f*u),.4f*t*t+.11f*start+.17f*u);
-                }
-                m.indices.insert(m.indices.end(),{k,k+1,k+2,k+2,k+1,k+3,k+2,k+3,k+4,k+4,k+3,k+5});
-            }
-        }
+        float light=.84f+.16f*part(5), warm=part(6);
+        // Tall trees keep their model longer. Luck spreads neighbours apart, so a wood never changes all at once.
+        float swap=std::clamp(9.2f*models[index].height*scale,80.f,185.f)*(.86f+.28f*part(8));
+        return {p,6.283185f*part(7),scale,index,{light*(.88f+.12f*warm),light,light*(1.f-.14f*warm)},swap};
     }
-    static void maps(Scene &s,ID id,const std::string &stem,bool cutout) {
-        using Mat=wi::scene::MaterialComponent;
+    void load(Scene &s) {
+        std::ifstream in("Vegetation/Trees.bin",std::ios::binary);
+        in.exceptions(std::ios::failbit|std::ios::badbit);
+        char tag[4]; uint32_t n[4];
+        in.read(tag,4); in.read(reinterpret_cast<char*>(n),16);
+        in.read(reinterpret_cast<char*>(&bottom),4); in.read(reinterpret_cast<char*>(&top),4);
+        if(memcmp(tag,"TRE2",4) || n[0]>256 || !n[0] || n[1]>4) throw std::runtime_error("Invalid tree models");
+        views=n[1]; columns=n[2]; rows=n[3];
+        const bool light=wi::arguments::HasArgument("upscale");
+        for(uint32_t i=0;i<n[0];i++) {
+            Model tree;
+            uint32_t c[5];
+            in.read(reinterpret_cast<char*>(&tree),16); in.read(reinterpret_cast<char*>(c),20);
+            if(tree.kind>=Kinds || c[0]>40000 || c[1]>200000 || c[2]>200000 || c[3]>c[1] || c[4]>c[2]) throw std::runtime_error("Invalid tree model");
+            tree.mesh=s.Entity_CreateMesh("Tree");
+            auto &m=*s.meshes.GetComponent(tree.mesh);
+            auto read=[&](auto &list) {list.resize(c[0]); in.read(reinterpret_cast<char*>(list.data()),std::streamsize(sizeof(list[0]))*c[0]);};
+            read(m.vertex_positions); read(m.vertex_normals); read(m.vertex_tangents); read(m.vertex_uvset_0); read(m.vertex_uvset_1); read(m.vertex_colors);
+            std::vector<uint32_t> sway(c[0]);
+            read(sway);
+            for(auto v:sway) m.vertex_windweights.push_back(uint8_t(v));
+            std::vector<uint32_t> all(size_t(c[1])+c[2]);
+            in.read(reinterpret_cast<char*>(all.data()),std::streamsize(all.size()*4));
+            // Performance mode leaves out the last fifth of the boughs.
+            uint32_t wood=light?c[3]:c[1], leaf=light?c[4]:c[2];
+            m.indices.assign(all.begin(),all.begin()+wood);
+            m.indices.insert(m.indices.end(),all.begin()+c[1],all.begin()+c[1]+leaf);
+            m.subsets.resize(2);
+            m.subsets[0].materialID=bark; m.subsets[0].indexCount=wood;
+            m.subsets[1].materialID=leaves; m.subsets[1].indexOffset=wood;
+            upload(m,bark);
+            family[tree.kind].push_back(uint32_t(models.size()));
+            models.push_back(tree);
+        }
+        for(auto &group:family) if(group.empty()) throw std::runtime_error("Missing kind of tree");
+    }
+    static void map(Scene &s,ID id,wi::scene::MaterialComponent::TEXTURESLOT slot,const std::string &name) {
         auto &mat=*s.materials.GetComponent(id);
-        for(auto slot:{Mat::BASECOLORMAP,Mat::NORMALMAP}) {
-            auto &tex=mat.textures[slot];
-            tex.name="Vegetation/"+stem+(slot==Mat::NORMALMAP?"Normal.png":".png");
-            tex.resource=wi::resourcemanager::Load(tex.name);
-            if(!tex.resource.IsValid() || !tex.resource.GetTexture().IsValid())
-                throw std::runtime_error("Missing vegetation map: "+tex.name);
-        }
-        if(cutout) mat.SetAlphaRef(.72f);
-        mat.SetNormalMapStrength(cutout?.44f:.85f);
+        auto &tex=mat.textures[slot];
+        tex.name="Vegetation/"+name;
+        tex.resource=wi::resourcemanager::Load(tex.name);
+        if(!tex.resource.IsValid() || !tex.resource.GetTexture().IsValid()) throw std::runtime_error("Missing vegetation map: "+tex.name);
         mat.SetDirty();
     }
     static ID material(Scene &s,bool tree) {
-        ID id=s.Entity_CreateMaterial(tree?"Silver fir":"Meadow");
+        ID id=s.Entity_CreateMaterial(tree?"Tree":"Meadow");
         auto &mat=*s.materials.GetComponent(id);
         mat.SetUseVertexColors(true);
         mat.SetUseWind(true);
@@ -185,7 +174,7 @@ struct Vegetation {
         m.CreateRenderData();
     }
     ID object(Scene &s,ID id) {
-        ID e=s.Entity_CreateObject("Fir grove");
+        ID e=s.Entity_CreateObject("Grove");
         auto &obj=*s.objects.GetComponent(e);
         obj.meshID=id;
         obj.draw_distance=1650;
@@ -201,102 +190,55 @@ struct Vegetation {
         for(auto &[c,r]:sites) if(abs(p.x-c.x)<r && abs(p.z-c.z)<r) return true;
         return false;
     }
-    void biome(Scene &s,const char *name,int layer,float span,float range,ID mat) {
-        std::ifstream in(std::string("Serein/")+name+".bin",std::ios::binary|std::ios::ate);
+    static std::vector<Point> points(const std::string &name) {
+        std::ifstream in("Serein/"+name+".bin",std::ios::binary|std::ios::ate);
         in.exceptions(std::ios::failbit|std::ios::badbit);
         auto size=std::streamoff(in.tellg());
-        if(size<=0 || size%sizeof(Point) || size>12000000) throw std::runtime_error(name);
-        std::vector<Point> roots(size/sizeof(Point));
+        static_assert(sizeof(Point)==12);
+        if(size<=0 || size%sizeof(Point) || size>12000000) throw std::runtime_error("Invalid plants: "+name);
+        std::vector<Point> list(size/sizeof(Point));
         in.seekg(0);
-        in.read(reinterpret_cast<char*>(roots.data()),size);
-        std::map<Cell,std::vector<Point>> cells;
-        if(layer==2) {
-            for(auto p:roots) forest[cellOf(p,span)].points.push_back(p);
-            for(auto &[key,g]:forest) cells[key]=g.points;
-        } else for(auto p:roots) if(!occupied(p)) cells[cellOf(p,span)].push_back(p);
-        rng.seed(3425+layer);
-        for(auto &[cell,points]:cells) {
-            ID mesh=s.Entity_CreateMesh(name);
-            auto &m=*s.meshes.GetComponent(mesh);
-            for(auto p:points) {
-                float patch=.5f+.25f*sinf(p.x*.18f)+.25f*cosf(p.z*.23f);
-                float h=layer==2?treeHeight(variant(p)):4.f+random()*6;
-                float width=layer==2?h*(.47f+.105f*patch):h*.91f;
-                float angle=random()*6.283f;
-                int band=layer==2?4+int(variant(p)%3!=0):7;
-                float shade=.76f+random()*.23f;
-                Point color{shade,shade*(.88f+.12f*patch),shade*(.72f+.27f*patch)};
-                // Match shaded needles rather than applying the warm meadow tint.
-                if(layer==2) color={shade*.70f,shade*.83f,shade*.80f};
-                if(layer==3) {
-                    // Hexagonal trunk under an asymmetric crown. Sample the fir atlas trunk.
-                    uint32_t start=uint32_t(m.vertex_positions.size());
-                    for(unsigned j=0;j<7;j++) {
-                        float a=angle+j*1.047198f, x=cosf(a), z=sinf(a);
-                        for(int t:{0,1}) {
-                            float r=h*(t?.009f:.021f);
-                            vertex(m,{p.x+r*x,p.y+(t?h*.6f:-.52f),p.z+r*z},{x,0,z},color,1,0);
-                            m.vertex_tangents.push_back({-z,0,x,1});
-                            m.vertex_uvset_0.push_back({.125f,.983f});
-                        }
-                        auto k=start+2*j;
-                        if(j<6) m.indices.insert(m.indices.end(),{k,k+1,k+2,k+2,k+1,k+3});
-                    }
-                }
-                int planes=layer==3?7:2;
-                for(int j=0;j<planes;j++) {
-                    if(layer==2) band=(variant(p)%3!=0?4:0)+2*int(variant(p)%2)+j;
-                    float a=angle+j*(layer==3?2.4f:3.141593f/planes);
-                    float dx=cosf(a),dz=sinf(a);
-                    uint32_t k=uint32_t(m.vertex_positions.size());
-                    for(int t=0;t<=1;t++) for(float side:{-1.f,1.f}) {
-                        float r=side*width*.5f*(layer==3?.66f:1.f);
-                        float depth=.54f;
-                        float y=p.y+t*h-depth;
-                        float offset=0;
-                        if(layer==3) {
-                            offset=h*(j==0?0.f:.147f);
-                            y=p.y+h*((j==0?.51f:.32f+.066f*sinf(a))+.58f*t+.048f*side);
-                            offset+=h*(t-.5f)*.19f;
-                        }
-                        vertex(m,{p.x+r*dx-offset*dz,y,p.z+r*dz+offset*dx},{side*dx*.33f,.944f,side*dz*.33f},color,
-                               t?1.f:.67f,t?.52f:0);
-                        m.vertex_tangents.push_back({-dz,0,dx,1});
-                        m.vertex_uvset_0.push_back({(band%4+.5f+side*.496f)*.25f,(band/4+.996f-.992f*t)*.5f});
-                    }
-                    // Cull by winding so both views keep the upward canopy normal.
-                    m.indices.insert(m.indices.end(),{k,k+1,k+2,k+2,k+1,k+3,k+2,k+1,k,k+3,k+1,k+2});
-                }
+        in.read(reinterpret_cast<char*>(list.data()),size);
+        return list;
+    }
+    // One baked view on an upright card, seen from both sides.
+    void card(Mesh &m,const Tree &tree,uint32_t view,float wide,float tall,float turn,float sink,bool sways) const {
+        const uint32_t tile=tree.model*views+view;
+        const float a=models[tree.model].turn+turn+view*XM_PI/views, dx=cosf(a), dz=sinf(a);
+        auto k=uint32_t(m.vertex_positions.size());
+        for(int t=0;t<=1;t++) for(float side:{-1.f,1.f}) {
+            vertex(m,{tree.at.x+side*wide*dx,tree.at.y+tall*(t?top:bottom)-sink,tree.at.z+side*wide*dz},{0,1,0},tree.tint,1,sways?float(t):0.f);
+            // Vertex opacity carries the swap distance to rtTreeFade in Game/Wind.hlsli. Merged crowns keep 255.
+            if(sways) m.vertex_colors.back()=(m.vertex_colors.back()&0xffffffu)|uint32_t(std::clamp(tree.swap,1.f,250.f))<<24;
+            m.vertex_tangents.push_back({dx,0,dz,1});
+            m.vertex_uvset_0.push_back({(tile%columns+.5f+.5f*side)/columns,float(tile/columns+1-t)/rows});
+            // The way back to the trunk and the height, for Game/Wind.hlsli.
+            m.vertex_uvset_1.push_back({.5f+side*wide/32,tall/64});
+        }
+        m.indices.insert(m.indices.end(),{k,k+1,k+2,k+2,k+1,k+3,k+2,k+1,k,k+3,k+1,k+2});
+    }
+    void groves(Scene &s,ID mat) {
+        for(auto &[cell,g]:forest) {
+            g.coarse=s.Entity_CreateMesh("Forest");
+            auto &m=*s.meshes.GetComponent(g.coarse);
+            for(auto &tree:g.trees) {
+                const auto &model=models[tree.model];
+                float tall=model.height*tree.scale;
+                for(uint32_t v=0;v<views;v++) card(m,tree,v,model.half*tall,tall,-tree.turn,0,true);
             }
             upload(m,mat,true);
-            ID e=object(s,mesh);
-            s.objects.GetComponent(e)->draw_distance=range;
-            if(layer==2) {
-                forest.at(cell).object=e; forest.at(cell).coarse=mesh;
-                // Far groves use fewer, broader and lower crowns that overlap into one mass.
-                ID far_=s.Entity_CreateMesh("Canopy");
-                auto &mass=*s.meshes.GetComponent(far_);
-                for(size_t i=0;i<points.size();i+=points.size()>5?2:1) {
-                    auto p=points[i];
-                    float h=treeHeight(variant(p))*.40f+7.2f, width=h*.92f, angle=random()*3.14f, shade=.70f+.12f*random();
-                    int view=(variant(p)%3!=0?4:0)+2*int(variant(p)%2);
-                    for(int j=0;j<2;j++) {
-                        float a=angle+j*1.570796f,dx=cosf(a),dz=sinf(a);
-                        uint32_t k=uint32_t(mass.vertex_positions.size());
-                        int tile=view+j;
-                        for(int t=0;t<=1;t++) for(float side:{-1.f,1.f}) {
-                            float r=side*width*.5f;
-                            vertex(mass,{p.x+r*dx,p.y+t*h-1.6f,p.z+r*dz},{side*dx*.2f,.97f,side*dz*.2f},
-                                   {shade*.70f,shade*.83f,shade*.80f},t?1.f:.80f,0);
-                            mass.vertex_tangents.push_back({-dz,0,dx,1});
-                            mass.vertex_uvset_0.push_back({(tile%4+.5f+side*.496f)*.25f,(tile/4+.996f-.992f*t)*.5f});
-                        }
-                        mass.indices.insert(mass.indices.end(),{k,k+1,k+2,k+2,k+1,k+3,k+2,k+1,k,k+3,k+1,k+2});
-                    }
-                }
-                upload(mass,mat,true);
-                forest.at(cell).mass=far_;
+            g.object=object(s,g.coarse);
+            s.objects.GetComponent(g.object)->draw_distance=4200;
+            // Far groves use fewer, broader and lower crowns that overlap into one mass.
+            g.mass=s.Entity_CreateMesh("Canopy");
+            auto &mass=*s.meshes.GetComponent(g.mass);
+            for(size_t i=0;i<g.trees.size();i+=g.trees.size()>5?2:1) {
+                const auto &tree=g.trees[i];
+                const auto &model=models[tree.model];
+                float tall=model.height*tree.scale*.42f+7.2f, wide=std::max(model.half*1.35f,.34f)*tall;
+                for(uint32_t v=0;v<2;v++) card(mass,tree,v,wide,tall,v?XM_PI/6-tree.turn:-tree.turn,1.2f,false);
             }
+            upload(mass,mat,true);
         }
     }
     void create(Scene &s,const Circuit &road) {
@@ -313,85 +255,78 @@ struct Vegetation {
         }
         for(size_t i=0;i<road.line.size();i+=4) if(road.arc[i]>3835 && road.arc[i]<4075)
             sites.push_back({road.at(i,0,0),10.f}), plots.push_back({road.at(i,0,0),road.right[i],5,8.6f});
-        static_assert(sizeof(Point)==12);
         meadow.create(s,plots);
         shrubs.create(s,[&](Point p) {return occupied(p);});
-        std::ifstream input("Serein/Fir.bin",std::ios::binary|std::ios::ate);
-        input.exceptions(std::ios::badbit|std::ios::failbit);
-        auto size=std::streamoff(input.tellg());
-        if(size<=0 || size%sizeof(Point) || size>46000*sizeof(Point)) throw std::runtime_error("Invalid forest");
-        input.seekg(0);
-        for(std::streamoff i=0;i<size;i+=sizeof(Point)) {
-            Point p;
-            input.read(reinterpret_cast<char*>(&p),sizeof p);
-            if(!occupied(p)) forest[cellOf(p,groveSize)].points.push_back(p);
-        }
-        ID atlas=material(s,false);
-        auto &fol=*s.materials.GetComponent(atlas);
-        auto &tex=fol.textures[wi::scene::MaterialComponent::BASECOLORMAP];
-        tex.name="Vegetation/Biome.png";
-        tex.resource=wi::resourcemanager::Load(tex.name);
-        if(!tex.resource.IsValid()) throw std::runtime_error("Missing plant atlas");
-        fol.SetAlphaRef(.61f);
-        fol.SetDoubleSided(false);
-        // Don't let the meadow's transmission light up entire trees.
         ID canopy=material(s,true);
-        shaded={atlas,canopy,meadow.material,meadow.stone,shrubs.material};
+        bark=material(s,true);
+        leaves=material(s,true);
+        using Mat=wi::scene::MaterialComponent;
+        map(s,bark,Mat::BASECOLORMAP,"Barks.dds"); map(s,bark,Mat::NORMALMAP,"BarkNormals.dds");
+        map(s,leaves,Mat::BASECOLORMAP,"Boughs.dds"); map(s,leaves,Mat::NORMALMAP,"BoughNormals.dds");
+        // The engine's own use of this slot is off for plain materials. SurfacePolicy.hlsli reads the baked normals from it.
+        map(s,canopy,Mat::BASECOLORMAP,"TreeViews.dds"); map(s,canopy,Mat::ANISOTROPYMAP,"TreeNormals.dds");
+        shaded={canopy,shrubs.material};
+        shaded.insert(shaded.end(),meadow.materials.begin(),meadow.materials.end());
         auto &crowns=*s.materials.GetComponent(canopy);
-        auto &treeAtlas=crowns.textures[wi::scene::MaterialComponent::BASECOLORMAP];
-        treeAtlas.name="Vegetation/Conifers.png";
-        treeAtlas.resource=wi::resourcemanager::Load(treeAtlas.name);
-        if(!treeAtlas.resource.IsValid()) throw std::runtime_error("Missing conifer views");
         crowns.SetCastShadow(false);
         crowns.SetDoubleSided(false);
-        crowns.SetAlphaRef(.61f);
+        crowns.SetAlphaRef(.55f);
         crowns.SetReflectance(.008f);
         crowns.userdata.x=0x54524545;
-        biome(s,"Forest",2,groveSize,4200,canopy);
-        biome(s,"Orchard",3,175,1500,atlas);
-        branches.material=material(s,true);
-        barkMat=material(s,true);
-        pineMat=material(s,true);
-        firBark=material(s,true);
-        firNeedles=material(s,true);
-        maps(s,firNeedles,"Fir",true);
-        using Mat=wi::scene::MaterialComponent;
-        auto &bark=*s.materials.GetComponent(firBark);
-        Circuit::map(bark,Mat::BASECOLORMAP,"fir_tree_01_bark_diff.jpg");
-        Circuit::map(bark,Mat::NORMALMAP,"fir_tree_01_bark_nor_gl.jpg");
-        Circuit::map(bark,Mat::SURFACEMAP,"fir_tree_01_bark_arm.jpg");
-        bark.SetOcclusionEnabled_Primary(true);
-        auto &needles=*s.materials.GetComponent(firNeedles);
-        needles.SetAlphaRef(.82f);
-        auto &arm=needles.textures[Mat::SURFACEMAP];
-        arm.name="Vegetation/FirARM.png";
-        arm.resource=wi::resourcemanager::Load(arm.name);
-        if(!arm.resource.IsValid()) throw std::runtime_error("Missing fir ARM");
-        needles.SetOcclusionEnabled_Primary(true);
-        maps(s,barkMat,"Bark",false);
-        maps(s,pineMat,"Pine",true);
-        s.materials.GetComponent(pineMat)->SetAlphaRef(.86f);
+        auto &foliage=*s.materials.GetComponent(leaves);
+        foliage.SetAlphaRef(.60f);
+        foliage.SetNormalMapStrength(.8f);
+        s.materials.GetComponent(bark)->SetNormalMapStrength(.85f);
         // NEED in SurfacePolicy.hlsli keeps foliage from glinting at a distance.
-        for(ID id:{pineMat,firNeedles,atlas,shrubs.material}) s.materials.GetComponent(id)->userdata.x=0x4e454544;
-        for(unsigned i=0;i<32;i++) {
-            prototypes[i]=s.Entity_CreateMesh("Local fir");
-            auto &m=*s.meshes.GetComponent(prototypes[i]);
-            fir(m,i);
-            upload(m,branches.material);
-        }
+        for(ID id:{leaves,shrubs.material}) s.materials.GetComponent(id)->userdata.x=0x4e454544;
+        // How Game/Wind.hlsli moves them: 1 leaves, 2 flat views, 3 wood.
+        foliage.userdata.y=1; crowns.userdata.y=2; s.materials.GetComponent(bark)->userdata.y=3;
+        load(s);
+        auto grow=[&](const char *name,bool orchard,bool check) {
+            for(auto p:points(name)) {
+                if(check && occupied(p)) continue;
+                float room=orchard?4.8f:30.f;
+                // Crowns stay clear of the 6.85 m wide half of the road.
+                if(check) for(size_t i=0;i<road.line.size();i+=6) {
+                    float x=road.line[i].x-p.x, z=road.line[i].z-p.z;
+                    if(x*x+z*z<1100) room=std::min(room,sqrtf(x*x+z*z)-8.4f);
+                }
+                forest[cellOf(p,groveSize)].trees.push_back(plant(p,orchard,room));
+            }
+        };
+        grow("Forest",false,false);
+        grow("Orchard",true,true);
+        grow("Fir",false,true);
+        groves(s,canopy);
     }
     enum class TreeView { Auto, Detailed, Distant };
     Point lastSurvey{0,-10000,0};
+    // Height counts only beyond 55 m, as in rtReach of Game/Wind.hlsli.
+    static float reach(Point at,Point eye) {
+        float x=at.x-eye.x, z=at.z-eye.z, y=std::max(0.f,fabsf(at.y-eye.y)-55.f);
+        return sqrtf(x*x+y*y+z*z);
+    }
+    // Single trees and merged crowns overlap between 611 and 870 m, where the shader fades every tree on its own.
+    // Only the groves there need a second object.
+    std::vector<ID> spare;
     void thin(Scene &s,Point eye) {
-        if(hypotf(eye.x-lastSurvey.x,eye.z-lastSurvey.z)<12) return;
+        if(fabsf(eye.x-lastSurvey.x)+fabsf(eye.y-lastSurvey.y)+fabsf(eye.z-lastSurvey.z)<8) return;
         lastSurvey=eye;
         for(auto &[cell,g]:forest) {
             if(!g.mass) continue;
-            float d=hypotf((cell.first+.5f)*groveSize-eye.x,(cell.second+.5f)*groveSize-eye.z);
-            auto &obj=*s.objects.GetComponent(g.object);
-            // The gap between both limits stops groves from flickering at the border.
-            if(d>780) obj.meshID=g.mass;
-            else if(d<740) obj.meshID=g.coarse;
+            float d=reach({(cell.first+.5f)*groveSize,g.trees.front().at.y,(cell.second+.5f)*groveSize},eye);
+            const bool both=d>520 && d<960;
+            if(!g.modelled) s.objects.GetComponent(g.object)->meshID=d<960?g.coarse:g.mass;
+            if(both==bool(g.crowd)) continue;
+            if(both) {
+                if(spare.empty()) spare.push_back(object(s,g.mass));
+                g.crowd=spare.back(); spare.pop_back();
+                auto &crowd=*s.objects.GetComponent(g.crowd);
+                crowd.meshID=g.mass;
+                crowd.draw_distance=4200;
+            } else spare.push_back(g.crowd);
+            s.objects.GetComponent(g.crowd)->SetRenderable(both);
+            if(!both) g.crowd={};
         }
     }
     void streamTrees(Scene &s,Point eye,TreeView view) {
@@ -399,33 +334,35 @@ struct Vegetation {
         auto &set=branches;
         float span=groveSize;
         auto [cx,cz]=cellOf(eye,span);
-        constexpr int radius=3;
-        // Different entry and exit radii prevent toggling near a boundary.
+        constexpr int radius=4;
+        constexpr float load=268, unload=282;  // The largest swap distance, its fade and half a grove.
         auto tileDistance=[&](Cell cell) {
-            auto [x,z]=cell;
-            float dx=(x+.5f)*span-eye.x,dz=(z+.5f)*span-eye.z;
-            float dy=std::max(0.f,abs(eye.y-forest.at(cell).points.front().y)-55.f);
-            return dx*dx+dz*dz+dy*dy;
+            return reach({(cell.first+.5f)*span,forest.at(cell).trees.front().at.y,(cell.second+.5f)*span},eye);
         };
-        // Wicked uses object opacity for dithered coverage in opaque passes.
+        // Wicked uses object opacity for dithered coverage in opaque passes. The model is complete before its card
+        // starts to fade, so the background never shows through.
         auto blend=[&](Slot &slot) {
-            float t=std::clamp((174.f-sqrtf(tileDistance(slot.cell)))/43.f,0.f,1.f);
-            t=t*t*(3-2*t);
-            if(view!=TreeView::Auto) t=view==TreeView::Detailed ? 1.f : 0.f;
-            auto &farTree=*s.objects.GetComponent(slot.object);
-            farTree.color.w=1.f-t;
-            farTree.SetRenderable(t<1.f);
-            size_t count=forest.at(slot.cell).points.size();
-            for(size_t i=0;i<count;++i) {
+            const auto &trees=forest.at(slot.cell).trees;
+            bool cards=false;
+            for(size_t i=0;i<trees.size();++i) {
+                float d=reach(trees[i].at,eye), t=std::clamp((1.08f*trees[i].swap-d)/(.08f*trees[i].swap),0.f,1.f);
+                if(view!=TreeView::Auto) t=view==TreeView::Detailed ? 1.f : 0.f;
+                cards|=d>.86f*trees[i].swap;
                 auto &nearTree=*s.objects.GetComponent(slot.instances[i]);
                 nearTree.color.w=t;
                 nearTree.SetRenderable(t>0.f);
             }
+            auto &farTree=*s.objects.GetComponent(slot.object);
+            // Any opacity below one turns on the fade per tree.
+            farTree.color.w=view==TreeView::Distant ? 1.f : .9f;
+            farTree.SetRenderable(view==TreeView::Auto ? cards : view==TreeView::Distant);
         };
         Slot *freeSlot=nullptr;
         for(auto &slot:set.slots) {
-            if(slot.active && tileDistance(slot.cell)>185.f*185.f) {
+            if(slot.active && tileDistance(slot.cell)>unload) {
                 {
+                    forest.at(slot.cell).modelled=false;
+                    lastSurvey.y=-10000;  // After a jump it may already belong to the merged crowns.
                     s.objects.GetComponent(slot.object)->color.w=1.f;
                     s.objects.GetComponent(slot.object)->SetRenderable(true);
                     s.objects.GetComponent(slot.object)->SetNotVisibleInReflections(false);
@@ -445,7 +382,7 @@ struct Vegetation {
             Cell c{x,z};
             if(forest.find(c)==forest.end()) continue;
             float d=tileDistance(c);
-            if(d>175.f*175.f) continue;
+            if(d>load) continue;
             if(d>=best || std::any_of(set.slots.begin(),set.slots.end(),
                 [&](const Slot &v){ return v.active && v.cell==c; })) continue;
             best=d;
@@ -459,7 +396,8 @@ struct Vegetation {
         }
         auto &slot=*freeSlot;
         {
-            const auto &g=forest.at(next);
+            auto &g=forest.at(next);
+            g.modelled=true;
             slot.object=g.object;
             s.objects.GetComponent(g.object)->SetRenderable(false);
             // The main view swaps this grove for modelled trees, so keep its cards for the lake.
@@ -472,9 +410,9 @@ struct Vegetation {
             s.objects.GetComponent(slot.mirror)->meshID=g.coarse;
             s.objects.GetComponent(slot.mirror)->SetRenderable(true);
             s.objects.GetComponent(g.object)->SetNotVisibleInReflections(true);
-            for(size_t i=0;i<g.points.size();++i) {
-                Point p=g.points[i];
-                ID mesh=prototypes[variant(p)];
+            for(size_t i=0;i<g.trees.size();++i) {
+                const auto &tree=g.trees[i];
+                ID mesh=models[tree.model].mesh;
                 if(i==slot.instances.size()) {
                     slot.instances.push_back(object(s,mesh));
                     s.objects.GetComponent(slot.instances.back())->SetNotVisibleInReflections(true);
@@ -482,8 +420,11 @@ struct Vegetation {
                 ID id=slot.instances[i];
                 auto &transform=*s.transforms.GetComponent(id);
                 transform.ClearTransform();
-                transform.Translate(p);
+                transform.Scale(Point{tree.scale,tree.scale,tree.scale});
+                transform.RotateRollPitchYaw(Point{0,tree.turn,0});
+                transform.Translate(tree.at);
                 auto &instance=*s.objects.GetComponent(id);
+                instance.color={tree.tint.x,tree.tint.y,tree.tint.z,1};
                 instance.meshID=mesh;
                 instance.SetRenderable(true);
             }
@@ -493,13 +434,32 @@ struct Vegetation {
             return;
         }
     }
+    // One tree of every kind in a row along the wind, for the specimens check.
+    std::vector<Point> parade(Scene &s,Point middle,float gap) {
+        std::vector<Point> feet;
+        auto wind=s.weather.windDirection;
+        float l=hypotf(wind.x,wind.z);
+        for(unsigned kind=0;kind<Kinds;kind++) {
+            const auto &group=family[kind];
+            const auto &m=models[group[group.size()/2]];
+            float along=(kind-3.5f)*gap;
+            Point p{middle.x+wind.x/l*along,0,middle.z+wind.z/l*along};
+            p.y=meadow.ground(int((p.x+2500)/meadow.step),int((p.z+2500)/meadow.step));
+            auto id=object(s,m.mesh);
+            auto &t=*s.transforms.GetComponent(id);
+            t.ClearTransform(); t.Translate(p); t.UpdateTransform();
+            feet.push_back(p);
+        }
+        return feet;
+    }
     void visible(Scene &s,bool enabled,bool grassEnabled) {
         shrubs.show(s,grassEnabled);
         if(!grassEnabled) meadow.hide(s);
         for(auto id:objects) s.objects.GetComponent(id)->SetRenderable(enabled);
+        for(auto id:spare) s.objects.GetComponent(id)->SetRenderable(false);
         if(!enabled) return;
         for(auto &slot:branches.slots) {
-            size_t count=slot.active ? forest.at(slot.cell).points.size() : 0;
+            size_t count=slot.active ? forest.at(slot.cell).trees.size() : 0;
             if(slot.active) s.objects.GetComponent(slot.object)->SetRenderable(false);
             if(slot.mirror) s.objects.GetComponent(slot.mirror)->SetRenderable(slot.active);
             for(size_t i=0;i<slot.instances.size();++i)

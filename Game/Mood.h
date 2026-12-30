@@ -10,7 +10,7 @@ namespace alpine {
 struct Mood {
     using F3=DirectX::XMFLOAT3;
     std::string name,label,sky;
-    float disc=0,bearing=0,elevation=45,intensity=5,skylight=1,key=.19f,shade=.7f,drift=.5f,wet=0,night=0,shafts=0;
+    float disc=0,bearing=0,elevation=45,intensity=5,skylight=1,key=.19f,shade=.7f,drift=.5f,wet=0,night=0,shafts=0,wind=4;
     float fogStart=150,fogDensity=.0001f,fogLow=60,fogHigh=1400;
     F3 light{1,1,1},ambient{.15f,.18f,.23f},haze{-1,-1,-1};
 };
@@ -54,6 +54,7 @@ struct Moods {
             else if(key=="wet") row>>m.wet;
             else if(key=="night") row>>m.night;
             else if(key=="shafts") row>>m.shafts;
+            else if(key=="wind") row>>m.wind;
             else if(key=="grade") {float skip;for(int i=0;i<4;i++) row>>skip;}
             else throw std::runtime_error("Unknown mood setting "+key);
             if(row.fail()) throw std::runtime_error("Bad mood setting: "+line);
@@ -119,6 +120,7 @@ struct Moods {
         if(m.haze.x>=0) sky.horizon=m.haze;
         // The photographic sky never reads zenith. SurfacePolicy.hlsli gets wetness, cloud drift and night from it.
         sky.zenith={m.wet,m.drift,m.night};
+        sky.windSpeed=m.wind;
         auto &tr=*s.transforms.GetComponent(sun);
         tr.ClearTransform();
         tr.RotateRollPitchYaw(Mood::F3{XM_PIDIV2-height,azimuth,0});

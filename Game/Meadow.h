@@ -15,39 +15,49 @@ struct Meadow {
     using Scene=wi::scene::Scene;
     using ID=wi::ecs::Entity;
     static constexpr int variants=7, plain=4;  // The later ones carry more and more flowers.
+    // Every blade has a rank from 0 to 1 and with it its own distances to rise and to sink, so no ring shows on the
+    // ground. Game/Wind.hlsli moves the blades. Tiles that need only part of them draw one of these shares.
+    static constexpr std::array<float,8> shares{1,.80f,.62f,.47f,.34f,.22f,.13f,.06f};
+    static constexpr float unit=1.5f;          // Metres per step in the packed distances.
     struct Slot {
         int x=INT_MIN,z=INT_MIN;
         ID object{};
         bool planted=false;
         int kind=0;
-        float tall=0,shown=0;
+        float tall=0;
+        int part=-1;
         DirectX::XMFLOAT4X4 lay{};
     };
     struct Level {
         int cells;              // Tile width in ground samples.
-        float nearFrom,nearTo;  // Blades rise between these distances. Zero means from the start.
-        float farFrom,farTo;    // Blades sink between these distances.
+        float inFrom,inTo;      // Blades rise one by one between these distances. Zero means from the start.
+        float outFrom,outTo;    // And they sink one by one between these.
         int tufts,blades,segments;
         float width,root;       // Half width of a blade in metres, brightness at its foot.
         float small=0,big=0;    // Stone radii. Zero for grass.
         int reach=0;
-        std::array<ID,variants> mesh{};
+        ID material{};
+        std::array<std::array<ID,shares.size()>,variants> mesh{};
         std::vector<Slot> slots;
     };
-    // Fine blades close by, on top of coarser ones that carry on where they end.
+    // Each level takes over from the one before across the same distances. Blades also widen with distance to stay
+    // about a pixel wide, so two levels look alike where they mix. Distances are multiples of unit.
     std::vector<Level> levels{
-        {1, 0, 0, 14,30, 54,9,2,.0080f,.34f},
-        {2, 4,14, 44,64, 40,6,2,.0190f,.46f},
-        {4, 38,56, 115,165, 50,4,1,.092f,.58f},
-        {2, 0, 0, 55,85, 30,0,0,0,0, .05f,.24f},
-        {4, 0, 0, 170,230, 11,0,0,0,0, .22f,.80f}};
+        {1, 0,0, 7.5f,18, 54,9,2,.0080f,.34f},
+        {2, 7.5f,18, 18,54, 150,9,2,.0095f,.38f},
+        {4, 18,54, 54,150, 170,8,1,.020f,.50f},
+        {8, 54,150, 150,330, 200,4,1,.060f,.58f},
+        {2, 0,0, 30,99, 30,0,0,0,0, .05f,.24f},
+        {4, 0,0, 90,249, 11,0,0,0,0, .22f,.80f}};
     uint32_t across=0;
     float step=0,low=0;
     std::vector<uint16_t> heights;
     std::vector<uint8_t> cover;    // Two samples per height sample in each direction.
     std::vector<ID> spare;
-    ID material{},stone{};
-    Point last{0,-10000,0};
+    std::vector<ID> materials;  // Everything that takes mountain and cloud shadows.
+    // What the camera sees. Tiles behind it stay away, because the engine uploads every object each frame.
+    struct View {Point eye; float yaw,pitch,aspect;};
+    View last{{0,-10000,0},0,0,1};
     size_t drawn=0;
 
     static uint32_t scramble(int x,int z) {
@@ -63,30 +73,36 @@ struct Meadow {
         x=std::clamp(x,0,int(across)-1); z=std::clamp(z,0,int(across)-1);
         return low+heights[size_t(z)*across+x]/64.f;
     }
-    void grow(Mesh &m,const Level &level,uint32_t seed,int flowers) const {
+    void grow(Mesh &m,const Level &level,uint32_t seed,int flowers,float share) const {
         std::mt19937 rng(seed);
         auto random=[&] {return float(rng()>>8)/16777216.f;};
         const float size=level.cells*step;
         const int side=int(ceilf(sqrtf(float(level.tufts))));
-        auto vertex=[&](Point p,Point n,Point color,float shade,float sway) {
+        // The way from the middle of the blade, its rank and the height let Game/Wind.hlsli widen and sink it.
+        struct Part {float rank; size_t vertices,indices;};
+        std::vector<Part> parts;
+        Mesh all;
+        auto begin=[&](float rank) {parts.push_back({rank,all.vertex_positions.size(),all.indices.size()});};
+        auto vertex=[&](Point p,Point n,Point color,float shade,float sway,float ox=0,float oz=0) {
             float l=sqrtf(n.x*n.x+n.y*n.y+n.z*n.z);
-            m.vertex_positions.push_back(p);
-            m.vertex_normals.push_back({n.x/l,n.y/l,n.z/l});
-            m.vertex_colors.push_back(wi::Color::fromFloat3({color.x*shade,color.y*shade,color.z*shade}).rgba);
-            m.vertex_windweights.push_back(uint8_t(std::min(255.f,255*sway)));
+            all.vertex_positions.push_back(p);
+            all.vertex_normals.push_back({n.x/l,n.y/l,n.z/l});
+            all.vertex_colors.push_back(wi::Color::fromFloat3({color.x*shade,color.y*shade,color.z*shade}).rgba);
+            all.vertex_windweights.push_back(uint8_t(std::min(255.f,255*sway)));
+            all.vertex_uvset_0.push_back({ox,oz});
+            all.vertex_uvset_1.push_back({parts.back().rank,p.y});
         };
-        // Both windings, because the engine turns the normal of a back face down and loses the sun on it.
-        auto face=[&](uint32_t p,uint32_t q,uint32_t r) {m.indices.insert(m.indices.end(),{p,q,r,r,q,p});};
+        auto face=[&](uint32_t p,uint32_t q,uint32_t r) {all.indices.insert(all.indices.end(),{p,q,r});};
         // One curved strip. Returns its tip.
         auto blade=[&](Point base,float a,float length,float lean,float wide,Point color,float root) {
             float dx=cosf(a),dz=sinf(a),spin=a+1.5708f+.9f*(random()-.5f),cx=cosf(spin),cz=sinf(spin);
-            auto k=uint32_t(m.vertex_positions.size());
+            auto k=uint32_t(all.vertex_positions.size());
             auto at=[&](float t,float edge) {
                 return Point{base.x+dx*lean*t*t+cx*wide*edge,base.y+length*t*(1-.16f*t)-(t?0.f:.05f),base.z+dz*lean*t*t+cz*wide*edge};
             };
             // Normals mostly point up, so grass takes the same light as the ground around it.
             auto add=[&](float t,float edge,float shade) {
-                vertex(at(t,edge),{.30f*dx+.30f*edge*cx,.90f,.30f*dz+.30f*edge*cz},color,shade,t*t*length*.34f);
+                vertex(at(t,edge),{.30f*dx+.30f*edge*cx,.90f,.30f*dz+.30f*edge*cz},color,shade,t*t*length*.34f,cx*wide*edge,cz*wide*edge);
             };
             add(0,-1,root); add(0,1,root);
             if(level.segments>1) {
@@ -105,36 +121,56 @@ struct Meadow {
                 float shade=.90f+.10f*random();
                 Point leaf{(.255f+.095f*hue)*shade,.455f*shade,(.080f+.035f*random())*shade};
                 if(random()<.07f) leaf={.43f,.38f,.18f};  // Last year's growth.
+                begin((j+random())/level.blades);  // Every tuft keeps its first blades longest.
                 blade({base.x+cosf(a)*root,0,base.z+sinf(a)*root},a,length,length*(.18f+.62f*random()),level.width*(.75f+.5f*random()),leaf,level.root);
             }
             if(level.segments<2 || random()>.30f) continue;
             // Seed heads stand above the leaves.
             float a=6.283f*random(), length=height*(1.35f+.55f*random());
+            begin(random());
             Point straw{.42f,.37f,.19f}, tip=blade(base,a,length,length*(.10f+.25f*random()),level.width*.45f,straw,.35f);
-            auto k=uint32_t(m.vertex_positions.size());
+            auto k=uint32_t(all.vertex_positions.size());
             float w=level.width*1.15f, sway=length*.34f, cx=-sinf(a)*w, cz=cosf(a)*w;
             Point up{0,1,0};
-            vertex({tip.x,tip.y-.03f,tip.z},up,straw,.8f,sway); vertex({tip.x-cx,tip.y+.012f,tip.z-cz},up,straw,.95f,sway);
-            vertex({tip.x+cx,tip.y+.012f,tip.z+cz},up,straw,.95f,sway); vertex({tip.x,tip.y+.075f,tip.z},up,straw,1.1f,sway);
+            vertex({tip.x,tip.y-.03f,tip.z},up,straw,.8f,sway); vertex({tip.x-cx,tip.y+.012f,tip.z-cz},up,straw,.95f,sway,-cx,-cz);
+            vertex({tip.x+cx,tip.y+.012f,tip.z+cz},up,straw,.95f,sway,cx,cz); vertex({tip.x,tip.y+.075f,tip.z},up,straw,1.1f,sway);
             face(k,k+1,k+2); face(k+2,k+1,k+3);
         }
         for(int i=0;i<flowers;i++) {
             static constexpr Point petals[]={{.92f,.90f,.84f},{.95f,.66f,.03f},{.95f,.66f,.03f},{.46f,.29f,.80f}};
             Point base{(random()-.5f)*size,0,(random()-.5f)*size}, color=petals[int(random()*4)&3];
             float a=6.283f*random(), length=.26f+.20f*random();
+            begin(.55f*random());
             Point top=blade(base,a,length,length*.2f*random(),level.width*.4f,{.226f,.415f,.09f},.35f);
-            float r=level.cells==1?.017f:level.cells==2?.026f:.055f, tx=.7f*(random()-.5f), tz=.7f*(random()-.5f), sway=length*.34f;
-            auto k=uint32_t(m.vertex_positions.size());
-            const int corners=level.cells==1?7:4;
+            float r=level.cells<=2?.017f:level.cells==4?.028f:.060f, tx=.7f*(random()-.5f), tz=.7f*(random()-.5f), sway=length*.34f;
+            auto k=uint32_t(all.vertex_positions.size());
+            const int corners=level.cells<=2?7:4;
             for(int j=0;j<corners;j++) {
                 float b=a+6.283f*j/corners, x=cosf(b)*r, z=sinf(b)*r;
-                vertex({top.x+x,top.y+tx*x+tz*z,top.z+z},{-tx,1,-tz},color,j%2?.82f:1,sway);
+                vertex({top.x+x,top.y+tx*x+tz*z,top.z+z},{-tx,1,-tz},color,j%2?.82f:1,sway,x,z);
             }
             for(int j=2;j<corners;j++) face(k,k+j-1,k+j);
         }
+        collect(m,all,parts,share);
+    }
+    // Copies the parts whose rank lies below the share.
+    template<class Parts> static void collect(Mesh &m,const Mesh &all,const Parts &parts,float share) {
+        for(size_t i=0;i<parts.size();i++) {
+            if(parts[i].rank>=share) continue;
+            const size_t from=parts[i].vertices, to=i+1<parts.size()?parts[i+1].vertices:all.vertex_positions.size();
+            const size_t first=parts[i].indices, last=i+1<parts.size()?parts[i+1].indices:all.indices.size();
+            const auto shift=uint32_t(m.vertex_positions.size()-from);
+            auto copy=[&](auto &out,const auto &in) {if(!in.empty()) out.insert(out.end(),in.begin()+from,in.begin()+to);};
+            copy(m.vertex_positions,all.vertex_positions); copy(m.vertex_normals,all.vertex_normals); copy(m.vertex_colors,all.vertex_colors);
+            copy(m.vertex_windweights,all.vertex_windweights); copy(m.vertex_uvset_0,all.vertex_uvset_0); copy(m.vertex_uvset_1,all.vertex_uvset_1);
+            for(size_t k=first;k<last;k++) m.indices.push_back(all.indices[k]+shift);
+        }
     }
     // Angular stones, a few large ones among many small ones.
-    void strew(Mesh &m,const Level &level,uint32_t seed) const {
+    void strew(Mesh &m,const Level &level,uint32_t seed,float share) const {
+        struct Part {float rank; size_t vertices,indices;};
+        std::vector<Part> parts;
+        Mesh all;
         std::mt19937 rng(seed);
         auto random=[&] {return float(rng()>>8)/16777216.f;};
         const float size=level.cells*step, g=1.618034f;
@@ -142,9 +178,11 @@ struct Meadow {
             {3,9,4},{3,4,2},{3,2,6},{3,6,8},{3,8,9},{4,9,5},{2,4,11},{6,2,10},{8,6,7},{9,8,1}};
         const Point corners[12]={{-1,g,0},{1,g,0},{-1,-g,0},{1,-g,0},{0,-1,g},{0,1,g},{0,-1,-g},{0,1,-g},{g,0,-1},{g,0,1},{-g,0,-1},{-g,0,1}};
         for(int i=0;i<level.tufts;i++) {
-            float r=level.small+(level.big-level.small)*powf(random(),3.2f), a=6.283f*random(), c=cosf(a), s=sinf(a);
+            // Large stones have the lowest rank and stay in sight the longest.
+            float size01=1-(i+random())/level.tufts, r=level.small+(level.big-level.small)*powf(size01,3.2f), a=6.283f*random(), c=cosf(a), s=sinf(a);
             float x=(random()-.5f)*size, z=(random()-.5f)*size, flat=.50f+.35f*random(), deep=.62f+.38f*random(), lean=.7f*(random()-.5f);
             float tone=.70f+.30f*random(), u=9*random(), v=9*random();
+            parts.push_back({std::min(.999f,1-size01),all.vertex_positions.size(),all.indices.size()});
             Point shape[12];
             for(int k=0;k<12;k++) {
                 float bump=r*.5257f*(.72f+.56f*random());
@@ -163,15 +201,17 @@ struct Meadow {
                 n={n.x/l,n.y/l,n.z/l};
                 if(n.y<-.55f) continue;  // Lies on the ground.
                 for(auto &o:{p,q,w}) {
-                    m.indices.push_back(uint32_t(m.vertex_positions.size()));
-                    m.vertex_positions.push_back({x+o.x,o.y,z+o.z});
-                    m.vertex_normals.push_back(n);
-                    m.vertex_uvset_0.push_back({u+(o.x+.6f*o.y)/1.3f,v+(o.z+.6f*o.y)/1.3f});
+                    all.indices.push_back(uint32_t(all.vertex_positions.size()));
+                    all.vertex_positions.push_back({x+o.x,o.y,z+o.z});
+                    all.vertex_normals.push_back(n);
+                    all.vertex_uvset_1.push_back({parts.back().rank,o.y});
+                    all.vertex_uvset_0.push_back({u+(o.x+.6f*o.y)/1.3f,v+(o.z+.6f*o.y)/1.3f});
                     float shade=tone*(.55f+.45f*std::clamp(o.y/(r*flat*.8f),0.f,1.f));
-                    m.vertex_colors.push_back(wi::Color::fromFloat3({shade,shade,shade}).rgba);
+                    all.vertex_colors.push_back(wi::Color::fromFloat3({shade,shade,shade}).rgba);
                 }
             }
         }
+        collect(m,all,parts,share);
     }
     // A built rectangle: centre, direction across the road, half length along the road and half depth.
     struct Plot {Point at,right; float along,deep;};
@@ -196,49 +236,73 @@ struct Meadow {
                 if(fabsf(dx*n.x+dz*n.z)<deep && fabsf(dx*n.z-dz*n.x)<along) cover[size_t(z)*across*2+x]=0;
             }
         }
-        material=s.Entity_CreateMaterial("Meadow grass");
-        auto &mat=*s.materials.GetComponent(material);
-        mat.SetBaseColor({.62f,.62f,.62f,1});
-        mat.SetUseVertexColors(true);
-        mat.SetUseWind(true);
-        mat.SetCastShadow(false);
-        mat.SetRoughness(.82f);
-        mat.SetReflectance(.018f);
-        mat.SetSubsurfaceScatteringColor({.46f,.69f,.23f});
-        mat.SetSubsurfaceScatteringAmount(.13f);
-        mat.userdata.x=0x47524153u; // GRAS, tinted like the ground in SurfacePolicy.hlsli
-        stone=s.Entity_CreateMaterial("Loose stone");
-        auto &rock=*s.materials.GetComponent(stone);
-        auto &tex=rock.textures[wi::scene::MaterialComponent::BASECOLORMAP];
-        tex.name="Surfaces/rock_face_03-ColorHeight.png";
-        tex.resource=wi::resourcemanager::Load(tex.name);
-        if(!tex.resource.IsValid()) throw std::runtime_error("Missing stone texture");
-        rock.SetUseVertexColors(true);
-        rock.SetRoughness(.93f);
-        rock.SetReflectance(.02f);
-        rock.userdata.x=0x5255424cu; // RUBL, limestone grade in SurfacePolicy.hlsli
         // Performance mode renders fewer pixels, so fewer and wider blades give the same picture.
-        if(wi::arguments::HasArgument("upscale")) for(size_t k=0;k<3;k++) {
-            const float fewer=k==0?.82f:k==1?.66f:.60f;
+        if(wi::arguments::HasArgument("upscale")) for(size_t k=0;k<4;k++) {
+            const float fewer=k==0?.82f:.66f;
             levels[k].tufts=int(levels[k].tufts*fewer);
             levels[k].width/=fewer;
         }
         for(size_t k=0;k<levels.size();k++) {
             auto &level=levels[k];
-            level.reach=int(ceilf(level.farTo/(level.cells*step)))+1;
+            level.material=level.big>0?stones(s):turf(s);
+            materials.push_back(level.material);
+            auto &data=s.materials.GetComponent(level.material)->userdata;
+            // For Game/Wind.hlsli: 4 blades, 5 stones, the four distances and half the width of a blade.
+            data.y=level.big>0?5:4;
+            auto pack=[](float d) {return uint32_t(std::min(255.f,roundf(d/unit)));};
+            data.z=pack(level.inFrom)|pack(level.inTo)<<8|pack(level.outFrom)<<16|pack(level.outTo)<<24;
+            memcpy(&data.w,&level.width,4);
+            level.reach=int(ceilf(level.outTo/(level.cells*step)))+1;
             level.slots.resize(size_t(2*level.reach+1)*(2*level.reach+1));
-            for(int i=0;i<variants;i++) {
-                level.mesh[i]=s.Entity_CreateMesh("Grass tile");
-                auto &m=*s.meshes.GetComponent(level.mesh[i]);
-                if(level.big>0) strew(m,level,uint32_t(9100+k*50+i));
-                else grow(m,level,uint32_t(9100+k*50+i),i<plain?0:(3+4*(i-plain))*level.cells*(level.cells==4?3:level.cells));
+            for(int i=0;i<variants;i++) for(size_t part=0;part<shares.size();part++) {
+                level.mesh[i][part]=s.Entity_CreateMesh("Grass tile");
+                auto &m=*s.meshes.GetComponent(level.mesh[i][part]);
+                const auto seed=uint32_t(9100+k*50+i);
+                static constexpr int bunches[]={0,1,4,0,12,0,0,0,40};
+                if(level.big>0) strew(m,level,seed,shares[part]);
+                else grow(m,level,seed,i<plain?0:(3+4*(i-plain))*bunches[level.cells],shares[part]);
+                if(m.indices.empty()) {
+                    // Too few stones for a share this small.
+                    s.Entity_Remove(level.mesh[i][part]);
+                    level.mesh[i][part]=level.mesh[i][part-1];
+                    continue;
+                }
                 m.SetQuantizedPositionsDisabled(true);
                 m.subsets.resize(1);
-                m.subsets[0].materialID=level.big>0?stone:material;
+                m.subsets[0].materialID=level.material;
                 m.subsets[0].indexCount=uint32_t(m.indices.size());
                 m.CreateRenderData();
             }
         }
+    }
+    static ID turf(Scene &s) {
+        ID id=s.Entity_CreateMaterial("Meadow grass");
+        auto &mat=*s.materials.GetComponent(id);
+        mat.SetBaseColor({.62f,.62f,.62f,1});
+        mat.SetUseVertexColors(true);
+        mat.SetUseWind(true);
+        mat.SetCastShadow(false);
+        mat.SetDoubleSided(true);  // The engine turns normals of back faces down. GRAS in SurfacePolicy.hlsli turns them up again.
+        mat.SetRoughness(.82f);
+        mat.SetReflectance(.018f);
+        mat.SetSubsurfaceScatteringColor({.46f,.69f,.23f});
+        mat.SetSubsurfaceScatteringAmount(.13f);
+        mat.userdata.x=0x47524153u; // GRAS, tinted like the ground in SurfacePolicy.hlsli
+        return id;
+    }
+    static ID stones(Scene &s) {
+        ID id=s.Entity_CreateMaterial("Loose stone");
+        auto &rock=*s.materials.GetComponent(id);
+        auto &tex=rock.textures[wi::scene::MaterialComponent::BASECOLORMAP];
+        tex.name="Surfaces/rock_face_03-ColorHeight.png";
+        tex.resource=wi::resourcemanager::Load(tex.name);
+        if(!tex.resource.IsValid()) throw std::runtime_error("Missing stone texture");
+        rock.SetUseVertexColors(true);
+        rock.SetUseWind(true);  // Only to sink the stones out of sight.
+        rock.SetRoughness(.93f);
+        rock.SetReflectance(.02f);
+        rock.userdata.x=0x5255424cu; // RUBL, limestone grade in SurfacePolicy.hlsli
+        return id;
     }
     // Fits one tile to the ground and shrinks it to the part that may carry grass.
     void plant(Slot &slot,const Level &level) const {
@@ -256,6 +320,8 @@ struct Meadow {
         if(!free) return;
         mx/=free; mz/=free; thick/=free;
         float sx=sqrtf(12*std::max(0.f,xx/free-mx*mx)+1)/(2*n), sz=sqrtf(12*std::max(0.f,zz/free-mz*mz)+1)/(2*n);
+        // A wide tile that the ground covers only in part would hang over a road or a wood.
+        if(n>=8 && free<4*n*n*.72f*sx*sz) return;
         // Tile centre in height samples from here on.
         mx=mx*.5f-.25f; mz=mz*.5f-.25f;
         // Least squares plane through the samples, or central differences for a single one.
@@ -288,9 +354,20 @@ struct Meadow {
                   x,mean+gx*step*(mx-centre)+gz*step*(mz-centre)-.7f*sink,z,1};
         slot.planted=true;
     }
-    void stream(Scene &s,Point eye) {
-        if(fabsf(eye.x-last.x)+fabsf(eye.y-last.y)+fabsf(eye.z-last.z)<.2f) return;
-        last=eye;
+    void stream(Scene &s,const View &view) {
+        const Point eye=view.eye;
+        if(fabsf(eye.x-last.eye.x)+fabsf(eye.y-last.eye.y)+fabsf(eye.z-last.eye.z)<.2f && fabsf(view.yaw-last.yaw)<.02f
+           && fabsf(view.pitch-last.pitch)<.02f && view.aspect==last.aspect) return;
+        last=view;
+        // Half the angle the view covers on the ground, from the corners of a 57 degree picture, plus 9 degrees to spare.
+        // Looking steeply up or down it covers every direction.
+        float half=0;
+        for(float side:{-1.f,1.f}) half=std::max(half,atan2f(.543f*view.aspect,cosf(view.pitch)-side*.543f*sinf(view.pitch))+.16f);
+        const float ahead_x=sinf(view.yaw), ahead_z=cosf(view.yaw), open=cosf(half), shut=sinf(half);
+        auto seen=[&](float dx,float dz,float around) {
+            if(half>1.5f || dx*dx+dz*dz<900) return true;
+            return fabsf(dx*ahead_z-dz*ahead_x)*open-(dx*ahead_x+dz*ahead_z)*shut<around;
+        };
         for(auto &level:levels) {
             const float size=level.cells*step;
             const int span=2*level.reach+1, cx=int(floorf(eye.x/size)), cz=int(floorf(eye.z/size));
@@ -300,21 +377,20 @@ struct Meadow {
                 auto &slot=level.slots[size_t(wrap(z))*span+wrap(x)];
                 bool fresh=slot.x!=x || slot.z!=z;
                 if(fresh) {slot.x=x; slot.z=z; plant(slot,level);}
-                float shown=0;
+                int part=-1;
                 if(slot.planted) {
                     float dx=slot.lay._41-eye.x,dy=slot.lay._42-eye.y,dz=slot.lay._43-eye.z;
-                    float d=sqrtf(dx*dx+dy*dy+dz*dz);
-                    shown=1-ease(level.farFrom,level.farTo,d);
-                    if(level.nearTo>0) shown*=ease(level.nearFrom,level.nearTo,d);
+                    float d=sqrtf(dx*dx+dy*dy+dz*dz), around=.75f*size+.3f, needed=seen(dx,dz,around)?share(level,d-around,d+around):0;
+                    if(needed>0) for(part=int(shares.size())-1;part>0 && shares[part]<needed;) part--;
                 }
-                if(shown<.03f) {
+                if(part<0) {
                     if(!slot.object) continue;
                     s.objects.GetComponent(slot.object)->SetRenderable(false);
                     spare.push_back(slot.object);
-                    slot.object={}; slot.shown=0; drawn--;
+                    slot.object={}; slot.part=-1; drawn--;
                     continue;
                 }
-                if(!fresh && slot.object && fabsf(shown-slot.shown)<.02f && (shown<1 || slot.shown==1)) continue;
+                if(!fresh && slot.object && part==slot.part) continue;
                 if(!slot.object) {
                     if(spare.empty()) {
                         slot.object=s.Entity_CreateObject("Grass tile");
@@ -324,15 +400,14 @@ struct Meadow {
                     } else {slot.object=spare.back(); spare.pop_back();}
                     drawn++; fresh=true;
                 }
-                if(fresh) {
-                    auto &object=*s.objects.GetComponent(slot.object);
-                    object.meshID=level.mesh[slot.kind];
-                    object.draw_distance=level.farTo+20;
-                    object.SetRenderable(true);
-                }
-                slot.shown=shown;
+                slot.part=part;
+                auto &object=*s.objects.GetComponent(slot.object);
+                object.meshID=level.mesh[slot.kind][part];
+                if(!fresh) continue;
+                object.draw_distance=level.outTo+20;
+                object.SetRenderable(true);
                 auto lay=slot.lay;
-                lay._22=slot.tall*shown;
+                lay._22=slot.tall;
                 // Shear has no place in translation, rotation and scale, so write the matrix itself.
                 auto &transform=*s.transforms.GetComponent(slot.object);
                 transform.world=lay;
@@ -340,13 +415,20 @@ struct Meadow {
             }
         }
     }
+    // Largest share of blades that may stand between two distances. Mirrors rtPresence in Game/Wind.hlsli.
+    static float share(const Level &level,float from,float to) {
+        auto square=[](float v) {v=std::clamp(v,0.f,1.f); return v*v;};
+        float part=square((level.outTo-from)/(level.outTo-level.outFrom));
+        if(level.inTo>0) part=std::min(part,1-square((level.inTo-to)/(level.inTo-level.inFrom)));
+        return part;
+    }
     void hide(Scene &s) {
         for(auto &level:levels) for(auto &slot:level.slots) {
             if(slot.object) {s.objects.GetComponent(slot.object)->SetRenderable(false); spare.push_back(slot.object);}
             slot=Slot{};
         }
         drawn=0;
-        last={0,-10000,0};
+        last.eye.y=-10000;
     }
 };
 }
