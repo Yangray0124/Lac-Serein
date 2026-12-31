@@ -122,6 +122,11 @@ set_property(TARGET LakeViewer APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOU
 add_custom_command(TARGET LakeViewer POST_BUILD COMMAND ${CMAKE_COMMAND}
     "-Ddir=$<TARGET_FILE_DIR:LakeViewer>/shaders" "-Dwind=${CMAKE_CURRENT_SOURCE_DIR}/Game/Wind.hlsli"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/wind.cmake" VERBATIM)
+set_property(TARGET LakeViewer APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Tools/bodywork.cmake"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Game/Surround.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Bodywork.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Blur.hlsli")
+add_custom_command(TARGET LakeViewer POST_BUILD COMMAND ${CMAKE_COMMAND}
+    "-Ddir=$<TARGET_FILE_DIR:LakeViewer>/shaders" "-Dgame=${CMAKE_CURRENT_SOURCE_DIR}/Game"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/bodywork.cmake" VERBATIM)
 
 # The car model stays as it is. Its parts, finishes and the racing line are generated.
 set(race_files "${CMAKE_BINARY_DIR}/Serein/Race.bin" "${CMAKE_BINARY_DIR}/Serein/Minimap.png" "${CMAKE_BINARY_DIR}/Serein/Boards.png")
@@ -132,14 +137,22 @@ set(car_files "${CMAKE_BINARY_DIR}/Serein/Car.bin")
 foreach(finish paint carbon metal matt rubber)
     list(APPEND car_files "${CMAKE_BINARY_DIR}/Serein/Car_${finish}.png" "${CMAKE_BINARY_DIR}/Serein/Car_${finish}_n.png" "${CMAKE_BINARY_DIR}/Serein/Car_${finish}_s.png")
 endforeach()
+list(APPEND car_files "${CMAKE_BINARY_DIR}/Serein/Car_print.png")
+set(typeface "${CMAKE_BINARY_DIR}/Serein/Serein.ttf" "${CMAKE_BINARY_DIR}/Serein/SereinSlant.ttf")
 add_custom_command(OUTPUT ${car_files}
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/car.py" "${CMAKE_CURRENT_SOURCE_DIR}/V27-Twin.glb" "${CMAKE_BINARY_DIR}/Serein"
-    DEPENDS Tools/car.py V27-Twin.glb VERBATIM)
+    DEPENDS Tools/car.py V27-Twin.glb ${typeface} VERBATIM)
+# The land around the circuit, for the reflections in the cars.
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Serein/Skyline.png"
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/skyline.py" "${CMAKE_BINARY_DIR}/Serein"
+    DEPENDS Tools/skyline.py ${lake_files} "${CMAKE_BINARY_DIR}/Serein/Relief.png" VERBATIM)
+add_custom_target(Skyline DEPENDS "${CMAKE_BINARY_DIR}/Serein/Skyline.png")
+add_dependencies(Skyline Daylight)
+add_dependencies(LakeViewer Skyline)
 set(effect_files "${CMAKE_BINARY_DIR}/Serein/Skid.dds" "${CMAKE_BINARY_DIR}/Serein/Flame.png" "${CMAKE_BINARY_DIR}/Serein/Smoke.png")
 add_custom_command(OUTPUT ${effect_files}
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/effects.py" "${CMAKE_BINARY_DIR}/Serein"
     DEPENDS Tools/effects.py Tools/cutout.py VERBATIM)
-set(typeface "${CMAKE_BINARY_DIR}/Serein/Serein.ttf" "${CMAKE_BINARY_DIR}/Serein/SereinSlant.ttf")
 add_custom_command(OUTPUT ${typeface}
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/typeface.py" "${CMAKE_BINARY_DIR}/Serein"
     DEPENDS Tools/typeface.py VERBATIM)

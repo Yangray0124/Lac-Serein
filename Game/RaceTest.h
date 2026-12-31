@@ -9,6 +9,7 @@ namespace alpine {
 //   racetest          one race of a lap, seen from every camera
 //   racetest trial    time trial: two laps, ghost, reset, pause, saved record and every mood
 //   racetest drift    keys only: drifts through three bends, flames, sparks, a night start, and the numbers of every drift
+//   racetest car      the parked car from close by, in the sun, at dusk and in the rain
 //   racetest land     keys only: a touch of the wheel, across the meadow and back, into the wood, a shortcut and the lake
 // "quick" ends the race after the first bends. Stretches between two pictures run faster than real time.
 struct RaceTest {
@@ -29,6 +30,7 @@ struct RaceTest {
         race.laps=0;
         if(wi::arguments::HasArgument("land")) {tape="land-sound.wav"; land(race,s,input,log); return;}
         if(wi::arguments::HasArgument("drift")) {tape="drift-sound.wav"; drift(race,s,input,log,moods,mood); return;}
+        if(wi::arguments::HasArgument("car")) {tape="car-sound.wav"; portrait(race,s,moods,mood); return;}
         if(!wi::arguments::HasArgument("trial")) {
             race.mode=Race::Duel;
             race.begin(s);
@@ -126,6 +128,26 @@ struct RaceTest {
         steps.push_back({"drift-fast",[mood] {mood(0);},36.4f,14});
         steps.push_back({"drift-sparks",[&race,burn] {race.fx.scratch=.5f; burn(.8f);},37.4f,8});
         steps.push_back({"drift-marks",[&race,&input] {input.keys['V']=false; race.view=Race::Far_;},38.3f,14});
+    }
+    void portrait(Race &race,wi::scene::Scene &s,Moods &moods,std::function<void(size_t)> mood) {
+        race.automatic=false; race.shown=2;
+        race.mode=Race::Free; race.view=Race::Chase;
+        race.begin(s);
+        drive=[&race,placed=false](float) mutable {
+            if(!placed) {placed=true; race.me().car.put(race.track,88,-2,0);}
+        };
+        // Across, up and along from the middle of the car, then the point to look at.
+        struct View { const char *name; Race::Still at; };
+        static constexpr View views[]={
+            {"front",{{2.5f,1.05f,4.1f},{.1f,.42f,.7f},40}}, {"side",{{4.3f,.95f,.2f},{0,.45f,.1f},52}}, {"rear",{{-2.3f,1.15f,-4.1f},{-.1f,.45f,-.8f},42}},
+            {"nose",{{1.1f,.85f,3.3f},{.15f,.30f,2.2f},42}}, {"cockpit",{{.95f,1.30f,1.0f},{0,.62f,.1f},42}}, {"pod",{{1.9f,.80f,.5f},{.45f,.42f,-.35f},42}},
+            {"tyre",{{-1.75f,.55f,2.1f},{-.72f,.36f,1.68f},42}}, {"wheel",{{1.95f,.62f,-2.4f},{.72f,.36f,-1.68f},42}}, {"wing",{{.8f,1.15f,-3.5f},{0,.68f,-2.2f},42}},
+            {"pipe",{{.42f,.72f,-2.95f},{0,.50f,-2.0f},42}}, {"top",{{.5f,3.6f,-.9f},{0,.2f,.15f},50}}};
+        float t=3;
+        for(auto &v:views) steps.push_back({std::string("car-")+v.name,[&race,at=v.at] {race.still=at;},t+=.2f,40});
+        // Brakes after a long stop.
+        steps.push_back({"car-hot",[&race] {race.still={{-1.5f,.50f,2.6f},{-.76f,.36f,1.68f},30}; race.me().car.heat=1;},t+=.2f,40});
+        for(size_t k=1;k<moods.list.size();k++) steps.push_back({"car-"+moods.list[k].name,[&race,mood,k] {race.still=views[k%2?0:2].at; mood(k);},t+=.2f,110});
     }
     void land(Race &race,wi::scene::Scene &s,runtime::Input &input,std::ostream &log) {
         race.automatic=false; race.help=false;

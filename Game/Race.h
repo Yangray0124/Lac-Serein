@@ -73,6 +73,8 @@ struct Race {
     float soaked=0,left_=0;
     float yaw=0,pitch=0,fov=57,tilt=0,behind=0,orbit=0,closeUp=.3f,pull=0,cut=0;
     int seen=-1;
+    // A fixed place beside the car for close pictures, in the axes of the car. No field of view means that it is off.
+    struct Still { P eye{},at{}; float fov=0; } still;
     // Red lamps over the grid, switched on one pair after the other.
     std::vector<Entity> lamps;
     Effects fx;
@@ -581,6 +583,12 @@ struct Race {
             pitch=atan2f(at.y-eye.y,hypotf(at.x-eye.x,at.z-eye.z));
         };
         closeUp=.3f; tilt=0;
+        if(still.fov>0) {
+            eye=local(still.eye.x,still.eye.y,still.eye.z,c.yaw);
+            look(local(still.at.x,still.at.y,still.at.z,c.yaw));
+            fov=still.fov; closeUp=.04f;
+            return;
+        }
         // For a moment after a jump the camera still settles.
         cut=std::max(0.f,cut-dt);
         if(const int now=int(view)*2+back;now!=seen) {seen=now; cut=.18f; fov=view==Roll?70.f:view==Helmet?76.f:68.f;}
@@ -684,6 +692,12 @@ struct Race {
     }
     void draw(Scene &s) {
         for(size_t k=0;k<field.size();k++) garage.place(s,int(k),Garage::pose(field[k].car));
+        if(!field.empty()) {
+            const auto &c=me().car;
+            // Game/Blur.hlsli keeps the car and the ground around it sharp. Rain is not in use, so its colour carries the place.
+            s.weathers[0].rain_color={float(c.x),c.y,float(c.z),c.yaw};
+            garage.around(s,track.lap(c.at.s)/track.length()*96);
+        }
         // The helmet fills the view from inside.
         const bool shadow=mode==Trial && phase==Run && !ghost.empty() && me().laps>=0;
         bool visible=false;
@@ -819,7 +833,7 @@ struct Race {
         orbitGuard();
         if(phase!=Done || paused) tempo=1;
         wi::renderer::SetGameSpeed(tempo);
-        if(phase==Off) {sound.volume=0; return;}
+        if(phase==Off) {sound.volume=0; s.weathers[0].rain_color={0,-9999,0,0}; return;}
         if(paused) {
             // The picture stands still below the page of Pages.h.
             if(phase==Menu) camera(dt);

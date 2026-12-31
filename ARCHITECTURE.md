@@ -21,7 +21,7 @@ Phase 2.7 Tools/foliage.py 自 Assets/Vegetation 製作近景松枝、草葉和�
 ## 比賽資料
 
 Tools/race.py 讀 Circuit.bin 產生 Race.bin：uint32 中心點數與彎道數，float32 起跑里程、兩個分段里程、小地圖西緣、南緣與邊長，接著每個中心點的走線偏移、建議速度、曲率，最後是每個彎的起點、頂點、終點、方向、半徑、角度。同一支程式畫 Minimap.png 與 Boards.png，圖樣在 Boards.png 的位置要和 Game/Raceway.h 的座標一致。
-Tools/car.py 產生 Car.bin 與 Car_*.png。Game/Car.h 在載入時簡化成六級網格，六台車與幽靈車共用。
+Tools/car.py 產生 Car.bin（檔頭 CAR2，頂點色的不透明度是該點照得到的天光）與 Car_*.png，Car_print.png 是胎壁小字。Game/Car.h 在載入時簡化成八級網格，六台車與幽靈車共用。Game/Bodywork.hlsli 畫車身表面，Tools/skyline.py 把賽道 96 處的四周景物存成 Skyline.png 供車身倒影，Game/Surround.hlsli 把倒影交給光照。Game/Blur.hlsli 是保護車子的動態模糊。三者由 Tools/bodywork.cmake 放進 Build 內的著色器副本。
 Game/Race.h 每幀以至少 240 Hz 的小步計算車輛，流程為選單、發車、比賽、結束。Build/records.bin 存計時賽最佳成績、分段、每 10 公尺的時間與幽靈車軌跡。
 Tools/rails.py 讀 Circuit.bin 與 Meadow.bin 產生 Rails.bin，每個中心點兩個位元組，是左右護欄的高度（0 為沒有護欄，255 為全高）。
 Game/Drive.h 的 Solids 是 0.25 公尺的俯視距離格，另存樹幹的圓。Track::rails 是高度從路面算起的障礙，Track::rest 從地面算起，兩者在橋上與隧道上方不同。Race::obstacles 在載入時把建築、岩石與樹填進去。Track::floors 是 0.5 公尺格的地板高度（觀景台、廣場、停車場），Track::stand 取地形與可開上去的地板中較高的一個。Machine::wild 表示車在地形上而不在路面上。

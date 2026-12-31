@@ -1,6 +1,8 @@
 """Splits the local racing car model into moving groups with a few textured finishes. The model itself stays untouched.
 
-Usage: car.py V27-Twin.glb folder. Writes Car.bin and the finish maps. Local axes: +x right, +y up, +z nose, metres."""
+Usage: car.py V27-Twin.glb folder. Writes Car.bin, the finish maps and the print on the tyres. Local axes: +x right, +y up, +z nose, metres.
+The opacity of the vertex colours holds how much daylight reaches the point."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
 import re
@@ -8,14 +10,15 @@ import struct
 import sys
 import numpy as np
 from numpy.typing import NDArray
-from PIL import Image
+from scipy.spatial import cKDTree
+from PIL import Image, ImageDraw, ImageFont
 from scipy.ndimage import gaussian_filter, gaussian_filter1d
 
 Field = NDArray[np.float64]
 RADIUS, AXLE = .36, 1.68
 # Finish: name, metres per repeat of its maps.
-FINISHES = (('paint', .5), ('accent', .5), ('decal', .5), ('carbon', .032), ('metal', .25), ('matt', .25), ('rubber', .5655), ('glow', 1.0), ('lamp', 1.0))
-PAINT, ACCENT, DECAL, CARBON, METAL, MATT, RUBBER, GLOW, LAMP = range(9)
+FINISHES = (('paint', .5), ('accent', .5), ('decal', .5), ('carbon', .032), ('metal', .25), ('matt', .25), ('rubber', .5655), ('glow', 1.0), ('lamp', 1.0), ('disc', .25))
+PAINT, ACCENT, DECAL, CARBON, METAL, MATT, RUBBER, GLOW, LAMP, DISC = range(10)
 # Finish and linear colour of every material in the model. Paint and accent take the colour of the team.
 TABLE: dict[str, tuple[int, tuple[float, float, float]]] = {
     'Midnight Cobalt': (PAINT, (1, 1, 1)), 'Pacific': (PAINT, (1, 1, 1)),
@@ -24,7 +27,10 @@ TABLE: dict[str, tuple[int, tuple[float, float, float]]] = {
     'Carbon': (CARBON, (1, 1, 1)), 'Composite': (CARBON, (.85, .95, 1.0)), 'Display': (GLOW, (.01, .05, .09)), 'Shift': (GLOW, (.06, 1, .6)), 'Brake': (LAMP, (.55, .012, .01)),
     'Slick': (RUBBER, (1, 1, 1)), 'Void': (MATT, (.006, .006, .006)), 'Harness': (MATT, (.40, .008, .006)), 'Anthracite': (MATT, (.035, .037, .043)),
 }
-GROUPS = ('body', 'helm', 'wheel FL', 'wheel FR', 'wheel RL', 'wheel RR', 'hub FL', 'hub FR')
+GROUPS = ('body', 'helm', 'wheel FL', 'wheel FR', 'wheel RL', 'wheel RR', 'hub FL', 'hub FR', 'driver')
+Part = tuple[str, str, Field, Field, NDArray[np.int64]]
+# The visor and the bands lie one millimetre above the helmet. This lifts them clear of it, in metres.
+LIFT: dict[str, float] = {'Driver Visor': .0035, 'Driver Band': .0022, 'Driver Band.001': .0022, 'Driver Band.002': .0022}
 
 
 def matrix(node: dict) -> Field:
@@ -94,9 +100,153 @@ def group(name: str, low: Field, high: Field, still: bool) -> int:
     reach = np.hypot(np.maximum(abs(low[0]-AXLE), abs(high[0]-AXLE)), np.maximum(abs(low[1]-RADIUS), abs(high[1]-RADIUS)))
     if reach < .55 and .56 < abs(middle[2]) < 1.02 and not still and np.hypot(middle[0]-AXLE, middle[1]-RADIUS)+(high-low)[:2].max()/2 < .37:
         return 4 if middle[2] > 0 else 5
+    if name.rsplit('/', 1)[1].startswith('Driver '):
+        return 8
     if low[0] > -.30 and high[0] < -.13 and low[1] > .41 and high[1] < .63 and max(abs(low[2]), abs(high[2])) < .17 and 'Harness' not in name:
         return 1
     return 0
+
+
+def tailpipe(old: Field) -> tuple[Field, Field, NDArray[np.int64]]:
+    """A round pipe with an open end in place of the closed twelve-sided drum of the model. old holds its vertices."""
+    a, b = (old[np.argsort(old[:, 0])[k]] for k in (slice(None, len(old)//4), slice(-(len(old)//4), None)))
+    start, end = (a.min(0)+a.max(0))/2, (b.min(0)+b.max(0))/2
+    axis = (end-start)/np.linalg.norm(end-start)
+    long, wide = float(np.linalg.norm(end-start)), float(np.hypot(*(a-start)[:, 1:].T).max())
+    # Distance along the pipe and radius: outside with three weld seams, a rolled lip, then back along the inside.
+    line: list[tuple[float, float]] = [(0, wide*1.02)]
+    for at in (.10, .27, .66):
+        line += [(long*at-.005, wide), (long*at-.002, wide+.0022), (long*at+.002, wide+.0022), (long*at+.005, wide)]
+    line += [(long-.022, wide*.985), (long-.012, wide*.99), (long-.007, wide+.0035), (long-.002, wide+.0045), (long, wide+.002), (long-.001, wide-.004), (long-.012, wide-.007), (long-.10, wide-.009), (long-.24, wide-.012), (long-.24, .001)]
+    ring, turn = np.array(line), np.linspace(0, 2*np.pi, 73)
+    # Edges stay crisp because every stretch has vertices of its own.
+    p, n, t = [], [], []
+    side = np.cross(axis, [0, 1, 0])
+    side /= np.linalg.norm(side)
+    up = np.cross(side, axis)
+    out = np.cos(turn)[:, None]*side+np.sin(turn)[:, None]*up
+    for (s0, r0), (s1, r1) in zip(ring[:-1], ring[1:]):
+        first = sum(len(q) for q in p)
+        slope = np.array([s1-s0, r1-r0])/np.hypot(s1-s0, r1-r0)
+        for s, r in ((s0, r0), (s1, r1)):
+            p.append(start+axis*s+out*r)
+            n.append(out*slope[0]-axis*slope[1])
+        k = first+np.arange(72)
+        t.append(np.concatenate((np.stack((k, k+73, k+1), 1), np.stack((k+1, k+73, k+74), 1))))
+    q, m, faces = np.concatenate(p), np.concatenate(n), np.concatenate(t)
+    # Outer faces of the model turn counterclockwise.
+    c = np.cross(q[faces[:, 1]]-q[faces[:, 0]], q[faces[:, 2]]-q[faces[:, 0]])
+    if (c*m[faces[:, 0]]).sum() < 0:
+        faces = faces[:, ::-1]
+    return q, m, faces
+
+
+def split(p: Field, n: Field, t: NDArray[np.int64], limit: float) -> tuple[Field, Field, NDArray[np.int64]]:
+    """Halves every edge longer than the limit until none is left, so that large flat faces can hold shade."""
+    for _ in range(8):
+        edge = np.sort(np.stack((t, np.roll(t, -1, 1)), 2).reshape(-1, 2), 1)
+        pair, back = np.unique(edge, axis=0, return_inverse=True)
+        cut = np.linalg.norm(p[pair[:, 0]]-p[pair[:, 1]], axis=1) > limit
+        if not cut.any():
+            break
+        fresh = np.full(len(pair), -1)
+        fresh[cut] = len(p)+np.arange(cut.sum())
+        p = np.concatenate((p, p[pair[cut]].mean(1)))
+        middle = n[pair[cut]].sum(1)
+        n = np.concatenate((n, middle/np.maximum(np.linalg.norm(middle, axis=1), 1e-9)[:, None]))
+        mid = fresh[back].reshape(-1, 3)
+        count = (mid >= 0).sum(1)
+        # Turn the corners so that a single cut edge comes first and a single whole edge comes last.
+        turn = np.where(count == 1, (mid >= 0).argmax(1), np.where(count == 2, ((mid < 0).argmax(1)+1) % 3, 0))
+        order = (np.arange(3)[None]+turn[:, None]) % 3
+        t, mid = np.take_along_axis(t, order, 1), np.take_along_axis(mid, order, 1)
+        (a, b, c), (x, y, z) = t.T, mid.T
+        k1, k2, k3 = count == 1, count == 2, count == 3
+        t = np.concatenate((t[count == 0],
+            np.stack((a, x, c), 1)[k1], np.stack((x, b, c), 1)[k1],
+            np.stack((x, b, y), 1)[k2], np.stack((a, x, y), 1)[k2], np.stack((a, y, c), 1)[k2],
+            np.stack((a, x, z), 1)[k3], np.stack((x, b, y), 1)[k3], np.stack((z, y, c), 1)[k3], np.stack((x, y, z), 1)[k3]))
+    return p, n, t
+
+
+def dots(p: Field, t: NDArray[np.int64], gap: float) -> NDArray[np.float32]:
+    """Points on all triangles, no further apart than the gap."""
+    v = p[t].astype(np.float32)
+    count = np.ceil(np.max([np.linalg.norm(v[:, k]-v[:, k-1], axis=1) for k in range(3)], axis=0)/gap).astype(int).clip(1)
+    out = []
+    for k in np.unique(count):
+        i, j = np.mgrid[0:k, 0:k]
+        inside = i+j < k
+        w = np.stack(((i[inside]+1/3)/k, (j[inside]+1/3)/k), 1).astype(np.float32)
+        out.append(np.einsum('ij,njk->nik', np.column_stack((1-w.sum(1), w)), v[count == k]).reshape(-1, 3))
+    return thin(np.concatenate(out))
+
+
+def thin(p: NDArray[np.float32]) -> NDArray[np.float32]:
+    """One point in every cube of 5 mm."""
+    i = np.floor(p/.005).astype(np.int64)+4096
+    return p[np.unique((i[:, 0] << 26)+(i[:, 1] << 13)+i[:, 2], return_index=True)[1]]
+
+
+def daylight(p: Field, n: Field, blockers: NDArray[np.float32], road: bool) -> Field:
+    """Share of the light from all around that reaches each vertex past the car. The road sends back a part of it."""
+    count, cell = 96, .008
+    k = np.arange(count)+.5
+    y, a = 1-2*k/count, k*np.pi*(1+5**.5)
+    way = np.column_stack((np.sqrt(1-y*y)*np.cos(a), y, np.sqrt(1-y*y)*np.sin(a)))
+    from_ = (p+n*.004).astype(np.float32)
+
+    def ray(d: Field) -> tuple[Field, Field]:
+        side = np.cross(d, [0, 0, 1] if abs(d[2]) < .9 else [1, 0, 0])
+        side /= np.linalg.norm(side)
+        frame = np.stack((side, np.cross(d, side), d)).astype(np.float32)
+        # The matrix product of numpy starts threads of its own and crashes inside this pool.
+        b, q = np.einsum('ij,kj->ik', blockers, frame), np.einsum('ij,kj->ik', from_, frame)
+        low = np.minimum(b[:, :2].min(0), q[:, :2].min(0))-2*cell
+        size = np.ceil((np.maximum(b[:, :2].max(0), q[:, :2].max(0))-low)/cell).astype(int)+3
+        top = np.full(size[0]*size[1], -np.inf, np.float32)
+        at = ((b[:, :2]-low)/cell).astype(np.int64)
+        np.maximum.at(top, at[:, 0]*size[1]+at[:, 1], b[:, 2])
+        g = (q[:, :2]-low)/cell-.5
+        i = np.floor(g).astype(np.int64)
+        f = g-i
+        free = np.zeros(len(q), np.float32)
+        for du in (0, 1):
+            for dv in (0, 1):
+                w = (f[:, 0] if du else 1-f[:, 0])*(f[:, 1] if dv else 1-f[:, 1])
+                free += w*(q[:, 2] >= top[(i[:, 0]+du)*size[1]+i[:, 1]+dv]-.010)
+        weight = np.maximum(np.einsum('ij,j->i', n, d), 0)
+        if road and d[1] < 0:
+            # Asphalt is dark, and darker still in the shadow below the car.
+            reach = np.maximum(p[:, 1], 0)/-d[1]
+            x, z = p[:, 0]+d[0]*reach, p[:, 2]+d[2]*reach
+            free = free*np.where((abs(x) < .95) & (abs(z) < 2.5), .06, .32)
+        return weight*free, weight
+    with ThreadPoolExecutor(6) as pool:
+        rays = list(pool.map(ray, way))
+    return np.clip(sum(r[0] for r in rays)/np.maximum(sum(r[1] for r in rays), 1e-6), 0, 1)
+
+
+def print_(folder: Path) -> None:
+    """Raised print on the wall of a tyre: once round from left to right, outwards from bottom to top."""
+    # Letters are drawn wider than they are, because the map is squeezed along the tyre.
+    wide, high = 7200, 96
+    image = Image.new('L', (wide, high))
+    draw, face = ImageDraw.Draw(image), ImageFont.truetype(str(folder/'Serein.ttf'), 52)
+    # The name of the maker is on top of the wheel, at a quarter of the way round.
+    for at, text in ((.055, 'SERIES S 7'), (.455, '305 / 720 R 18'), (.565, 'FOR COMPETITION USE ONLY'), (.715, 'TUBELESS   RADIAL'), (.845, 'LAC SEREIN'), (.945, 'ROTATION')):
+        box = draw.textbbox((0, 0), text, font=face)
+        draw.text((wide*at-(box[2]-box[0])/2, high/2-(box[1]+box[3])/2), text, font=face, fill=255)
+    for k in range(5):
+        x = wide*(.972+.0032*k)
+        draw.polygon([(x, 30), (x+9, 48), (x, 66)], fill=255)
+    rng = np.random.default_rng(5)
+    x = wide*.635
+    while x < wide*.665:
+        bar = float(rng.integers(2, 7))
+        draw.rectangle([x, 22, x+bar, 74], fill=255)
+        x += bar+float(rng.integers(3, 7))
+    image.resize((4096, high), Image.Resampling.LANCZOS).save(folder/'Car_print.png')
 
 
 def save(path: Path, image: NDArray[np.float64]) -> None:
@@ -171,7 +321,15 @@ def main(source: Path, folder: Path) -> None:
     piles: dict[tuple[int, int], list[tuple[Field, Field, Field, Field, NDArray[np.int64]]]] = {}
     low, high = np.full(3, 1e9), np.full(3, -1e9)
     kept = dropped = quiet = 0
+    piped = False
+    # Points that block daylight: the whole car, and every wheel on its own because it turns.
+    walls: list[tuple[int, NDArray[np.float32]]] = []
     for name, material, p, n, t in model.parts():
+        if name == '/Void.626':
+            continue
+        if name == '/Alloy.174':
+            p, n, t = tailpipe(p)
+            piped = True
         a, b = p.min(0), p.max(0)
         title = name.rsplit('/', 1)[1]
         # The six unnamed parts after a rear caliper belong to it. They stay still while the wheel turns.
@@ -180,16 +338,22 @@ def main(source: Path, folder: Path) -> None:
         where = group(name, a, b, still)
         # Screw heads, drilled holes and the rolling elements inside the bearings are smaller than a pixel on screen.
         size = b-a
+        p = p+n*LIFT.get(title, 0)
         if size.max() < .022 or '04 | Cage' in name or 'Hex lock' in title or (material == 'Void' and size.max() < .05):
             dropped += len(t)
             continue
         finish, tint = TABLE.get(material, (METAL, tuple(base[material])))
+        if title.endswith('Rotor'):
+            finish = DISC
+        if finish not in (RUBBER, DECAL) and size.max() > .09:
+            p, n, t = split(p, n, t, .065)
         # Bold rings on the tyre walls carry the colour of the compound.
         if where in (2, 3, 4, 5) and finish == ACCENT:
             finish, tint = DECAL, (.80, .42, .02)
         # To the axes of the game, which also turns the mirrored winding the right way round.
         q, m = np.column_stack((-p[:, 2], p[:, 1], -p[:, 0])), np.column_stack((-n[:, 2], n[:, 1], -n[:, 0]))
         low, high = np.minimum(low, q.min(0)), np.maximum(high, q.max(0))
+        walls.append((where, dots(q, t, .005)))
         if finish == RUBBER and where in (2, 3, 4, 5):
             # Unrolled round the axle. Triangles across the seam take the angle beyond the full turn.
             z = q[:, 2]-(AXLE if where < 4 else -AXLE)
@@ -211,9 +375,26 @@ def main(source: Path, folder: Path) -> None:
         color = np.repeat(np.array([tint], float), len(flat), 0)
         piles.setdefault((where, finish), []).append((flat[:, :3], flat[:, 3:6], flat[:, 6:], color, back.reshape(-1, 3)))
         kept += len(t)
+    if not piped:
+        raise ValueError('The exhaust pipe is missing')
+    everything = thin(np.concatenate([w for _, w in walls]))
     counts = np.zeros(len(GROUPS), int)
+    shade: dict[int, Field] = {}
+    for where in range(len(GROUPS)):
+        rows = [r for (g, _), pile in sorted(piles.items()) if g == where for r in pile]
+        turning = where in (2, 3, 4, 5)
+        near = np.concatenate([w for g, w in walls if g == where or g == where+4 and where < 4]) if turning else everything
+        shade[where] = daylight(np.concatenate([r[0] for r in rows]), np.concatenate([r[1] for r in rows]), near, not turning)
+        # Lettering lies on the paint and sinks below it here and there. It takes the light of the surface around it.
+        ink = np.concatenate([np.full(len(r[0]), f == DECAL) for (g, f), pile in sorted(piles.items()) if g == where for r in pile])
+        p, n = np.concatenate([r[0] for r in rows]), np.concatenate([r[1] for r in rows])
+        if ink.any() and not ink.all():
+            gap, k = cKDTree(p[~ink]).query(p[ink], 16)
+            weight = np.maximum(np.einsum('ij,ikj->ik', n[ink], n[~ink][k]), .02)**4/(gap+.006)
+            shade[where][ink] = (weight*shade[where][~ink][k]).sum(1)/weight.sum(1)
+    used = np.zeros(len(GROUPS), int)
     with (folder/'Car.bin').open('wb') as out:
-        out.write(b'CAR1')
+        out.write(b'CAR2')
         np.array([len(piles)], '<u4').tofile(out)
         for (where, finish), rows in sorted(piles.items()):
             start = np.cumsum([0]+[len(r[0]) for r in rows])
@@ -224,16 +405,20 @@ def main(source: Path, folder: Path) -> None:
             index = np.concatenate([r[4]+s for r, s in zip(rows, start)])
             counts[where] += len(index)
             np.array([where, finish, len(p), index.size], '<u4').tofile(out)
+            light = shade[where][used[where]:used[where]+len(p)]
+            used[where] += len(p)
             p.astype('<f4').tofile(out)
             n.astype('<f4').tofile(out)
             uv.astype('<f4').tofile(out)
-            np.column_stack((np.round(np.clip(color, 0, 1)*255), np.full(len(color), 255))).astype(np.uint8).tofile(out)
+            np.round(np.clip(np.column_stack((color, light)), 0, 1)*255).astype(np.uint8).tofile(out)
             index.astype('<u4').tofile(out)
     if not (4.4 < high[2]-low[2] < 5.2 and 1.8 < high[0]-low[0] < 2.2) or min(counts) < 100:
         raise ValueError(f'Unexpected car: {low} to {high}, triangles {counts}')
     surfaces(folder)
+    print_(folder)
     print('Car %.2f x %.2f x %.2f m, %d triangles kept, %d dropped' % (*(high-low), kept, dropped))
     print('  '+', '.join('%s %d' % pair for pair in zip(GROUPS, counts)))
+    print('  daylight '+', '.join('%s %.2f' % (g, shade[k].mean()) for k, g in enumerate(GROUPS))+', %d points' % len(everything))
 
 
 if __name__ == '__main__':

@@ -247,6 +247,8 @@ struct Machine {
     // hand is the handbrake that sets the tail loose, coast means that nobody touches the steering.
     float steer=0,throttle=0,brake=0,hand=0;
     bool held=false,coast=false;
+    // Brake discs, from cold to about a thousand degrees.
+    float heat=0;
     // How far the tail is loose, and whether the car still slides from a drift.
     float drift=0;
     bool sliding=false;
@@ -270,7 +272,7 @@ struct Machine {
         const auto p=track.place(s,side);
         x=p.x; z=p.z; yaw=track.heading(s);
         speed=velocity; slide=turn=angle=pitch=roll=ax=ay=0;
-        steer=throttle=brake=hand=drift=0;
+        steer=throttle=brake=hand=drift=heat=0;
         wild=sliding=coast=false; rise=gap=wet=skipped=strayed=0; home=track.lap(s);
         gear=1;
         while(gear<8 && speed>reach[gear-1]*.93f) gear++;
@@ -367,6 +369,7 @@ struct Machine {
         const float engine=power*(1-.35f*powf(std::max(0.f,rpm/limit-.93f)/.07f,2));
         float push=throttle*(shift?0:engine/std::max(v,11.f));
         float stop=brake*mass*15.5f*(1+.9f*speed*speed/6400),haul=0;
+        heat=std::clamp(heat+(brake*v*.013f*(1.1f-heat)-heat*(.16f+v*.0035f))*dt,0.f,1.f);
         if(brake>.05f && speed<.6f && !held) {
             // Reverse gear. On the land it always finds enough hold to climb backwards out of a hollow or away from a tree.
             push=speed>-9?-brake*(3600+2400*grass):0;

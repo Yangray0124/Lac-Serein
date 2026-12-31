@@ -10,15 +10,15 @@ struct Garage {
     using P=DirectX::XMFLOAT3;
     using Mat=wi::scene::MaterialComponent;
     using Scene=wi::scene::Scene;
-    enum Group { Body, Helm, WheelFL, WheelFR, WheelRL, WheelRR, HubFL, HubFR, Groups };
-    enum Finish { Paint, Accent, Decal, Carbon, Metal, Matt, Rubber, Glow, Lamp, Finishes };
+    enum Group { Body, Helm, WheelFL, WheelFR, WheelRL, WheelRR, HubFL, HubFR, Driver, Groups };
+    enum Finish { Paint, Accent, Decal, Carbon, Metal, Matt, Rubber, Glow, Lamp, Disc, Finishes };
     struct Livery { const char *name; P paint,accent; };
     static constexpr Livery liveries[]={
         {"COBALT",{.006f,.060f,.40f},{1,.60f,.03f}}, {"ROSSO",{.46f,.008f,.007f},{.80f,.76f,.66f}},
         {"ALPINE",{.70f,.70f,.67f},{.60f,.012f,.01f}}, {"FOREST",{.008f,.085f,.032f},{.75f,.46f,.10f}},
         {"SUNSET",{.80f,.17f,.008f},{.010f,.035f,.12f}}, {"GRAPHITE",{.022f,.024f,.028f},{.02f,.55f,.42f}}};
     static constexpr int teams=int(std::size(liveries));
-    struct Part { Entity mesh; int group,tint; float extent; };
+    struct Part { Entity mesh; int group,tint; float extent; std::vector<uint8_t> light; };
     struct Car { std::vector<Entity> objects; };
     std::vector<Part> parts;
     std::vector<Car> cars;
@@ -29,6 +29,7 @@ struct Garage {
         constexpr float side=.72f,axle=1.68f,level=.36f;
         switch(group) {
         case Helm: return {0,.54f,.215f};
+        case Driver: return {0,.55f,0};
         case WheelFL: case HubFL: return {-side,level,axle};
         case WheelFR: case HubFR: return {side,level,axle};
         case WheelRL: return {-side,level,-axle};
@@ -36,25 +37,30 @@ struct Garage {
         default: return {0,0,0};
         }
     }
-    struct Pile { std::vector<P> at,normal; std::vector<DirectX::XMFLOAT2> uv; std::vector<uint32_t> color,index; };
+    struct Pile { std::vector<P> at,normal; std::vector<DirectX::XMFLOAT2> uv; std::vector<uint32_t> color,index; std::vector<uint8_t> light; bool flat=false; };
 
-    // Six levels of detail. Every level doubles the allowed error, which stays below a pixel at the size where it is used.
-    static void reduce(SceneMesh &m,std::vector<Pile> &piles,const std::vector<Entity> &skins,float extent) {
-        constexpr int levels=6;
+    // Eight levels of detail. Every level doubles the allowed error, which stays below a pixel at the size where it is used.
+    // The first two are for a camera within arm's reach.
+    static void reduce(SceneMesh &m,std::vector<uint8_t> &light,std::vector<Pile> &piles,const std::vector<Entity> &skins,float extent) {
+        constexpr int levels=8;
         struct Slice { std::vector<uint32_t> index[levels]; };
         std::vector<Slice> slices(piles.size());
         std::vector<uint32_t> base(piles.size());
         for(size_t k=0;k<piles.size();k++) {
             auto &p=piles[k];
             std::vector<uint32_t> cut=p.index;
+            // The normals keep bevels and creases from smearing, and the light keeps the shade on flat faces.
+            struct Look { P normal; float light; };
+            std::vector<Look> looks(p.at.size());
+            for(size_t i=0;i<looks.size();i++) looks[i]={p.normal[i],p.light[i]/255.f};
             for(int level=0;level<levels;level++) {
-                const float error=std::max(extent*.00030f,.0004f)*float(1<<level);
+                const float error=std::max(extent*.00030f,.0004f)*.25f*float(1<<level);
                 std::vector<uint32_t> out(cut.size());
-                const unsigned options=meshopt_SimplifyErrorAbsolute|(level>1?meshopt_SimplifyPrune:0u);
-                // The normals keep bevels and creases from smearing.
-                constexpr float weights[3]={.012f,.012f,.012f};
+                const unsigned options=meshopt_SimplifyErrorAbsolute|(level>3?meshopt_SimplifyPrune:0u);
+                // Stripes and letters are thin and flat with a rounded edge. Without a stricter limit they wrinkle like cloth.
+                const float bend=p.flat?.08f:.012f,weights[4]={bend,bend,bend,.016f};
                 const size_t size=meshopt_simplifyWithAttributes(out.data(),cut.data(),cut.size(),&p.at[0].x,p.at.size(),sizeof(P),
-                    &p.normal[0].x,sizeof(P),weights,3,nullptr,0,error,options,nullptr);
+                    &looks[0].normal.x,sizeof(Look),weights,4,nullptr,0,error,options,nullptr);
                 out.resize(size);
                 // Something of every finish must remain, because all levels need the same number of subsets.
                 if(out.empty()) out.assign(cut.begin(),cut.begin()+3);
@@ -68,11 +74,11 @@ struct Garage {
             const size_t used=meshopt_optimizeVertexFetchRemap(remap.data(),fine.data(),fine.size(),p.at.size());
             base[k]=uint32_t(m.vertex_positions.size());
             m.vertex_positions.resize(base[k]+used); m.vertex_normals.resize(base[k]+used);
-            m.vertex_uvset_0.resize(base[k]+used); m.vertex_colors.resize(base[k]+used);
+            m.vertex_uvset_0.resize(base[k]+used); m.vertex_colors.resize(base[k]+used); light.resize(base[k]+used);
             for(size_t i=0;i<remap.size();i++) if(remap[i]!=~0u) {
                 const size_t to=base[k]+remap[i];
                 m.vertex_positions[to]=p.at[i]; m.vertex_normals[to]=p.normal[i];
-                m.vertex_uvset_0[to]=p.uv[i]; m.vertex_colors[to]=p.color[i];
+                m.vertex_uvset_0[to]=p.uv[i]; m.vertex_colors[to]=p.color[i]; light[to]=p.light[i];
             }
             for(auto &list:slices[k].index) for(auto &i:list) i=remap[i];
         }
@@ -86,9 +92,9 @@ struct Garage {
         }
     }
     void load(Scene &s) {
-        const char *names[Finishes]={"paint","paint","paint","carbon","metal","matt","rubber","matt","matt"};
+        const char *names[Finishes]={"paint","paint","paint","carbon","metal","matt","rubber","matt","matt","matt"};
         for(int k=0;k<Finishes;k++) {
-            auto id=s.Entity_CreateMaterial(std::string("Car ")+(k==Glow?"glow":k==Lamp?"lamp":k==Decal?"decal":k==Accent?"accent":names[k]));
+            auto id=s.Entity_CreateMaterial(std::string("Car ")+(k==Glow?"glow":k==Lamp?"lamp":k==Disc?"disc":k==Decal?"decal":k==Accent?"accent":names[k]));
             auto &mat=*s.materials.GetComponent(id);
             Circuit::map(mat,Mat::BASECOLORMAP,std::string("Car_")+names[k]+".png");
             Circuit::map(mat,Mat::NORMALMAP,std::string("Car_")+names[k]+"_n.png");
@@ -100,8 +106,13 @@ struct Garage {
             if(k==Paint || k==Accent || k==Decal || k==Carbon) {
                 mat.shaderType=Mat::SHADERTYPE_PBR_CLEARCOAT;
                 mat.SetClearcoatFactor(k==Carbon?.65f:1);
-                mat.SetClearcoatRoughness(k==Carbon?.10f:.045f);
+                mat.SetClearcoatRoughness(k==Carbon?.10f:.035f);
             }
+            // Game/Bodywork.hlsli draws the surfaces. It finds the land around the circuit and the print of the tyres in slots that these materials do not use.
+            mat.userdata.x=0x43415200u|uint32_t(k);
+            Circuit::map(mat,Mat::SHEENCOLORMAP,"Skyline.png");
+            if(k==Rubber) Circuit::map(mat,Mat::SHEENROUGHNESSMAP,"Car_print.png");
+            if(k==Disc) mat.SetEmissiveColor({1,.10f,.008f,1.7f});
             if(k==Glow) mat.SetEmissiveColor({.05f,.75f,.45f,1.6f});
             if(k==Lamp) mat.SetEmissiveColor({1,.012f,.004f,2.2f});
             materials.push_back(id);
@@ -110,9 +121,9 @@ struct Garage {
         in.exceptions(std::ios::failbit|std::ios::badbit);
         char magic[4]; uint32_t count=0;
         in.read(magic,4); in.read((char*)&count,4);
-        if(std::string(magic,4)!="CAR1" || !count || count>Groups*Finishes) throw std::runtime_error("Invalid car model");
+        if(std::string(magic,4)!="CAR2" || !count || count>Groups*Finishes) throw std::runtime_error("Invalid car model");
         // Team colours come from the object, so painted panels need meshes of their own. The rest of a group shares one.
-        struct Lot { int group,tint; std::vector<Pile> piles; std::vector<Entity> skins; float extent=0; std::unique_ptr<SceneMesh> mesh; };
+        struct Lot { int group,tint; std::vector<Pile> piles; std::vector<Entity> skins; float extent=0; std::unique_ptr<SceneMesh> mesh; std::vector<uint8_t> light; };
         std::map<std::pair<int,int>,Lot> lots;
         while(count--) {
             uint32_t head[4];
@@ -123,6 +134,10 @@ struct Garage {
             in.read((char*)p.at.data(),head[2]*12ull); in.read((char*)p.normal.data(),head[2]*12ull);
             in.read((char*)p.uv.data(),head[2]*8ull); in.read((char*)p.color.data(),head[2]*4ull);
             in.read((char*)p.index.data(),head[3]*4ull);
+            p.flat=head[1]==Decal;
+            // Tools/car.py keeps the daylight in the opacity.
+            p.light.resize(head[2]);
+            for(size_t i=0;i<p.color.size();i++) {p.light[i]=uint8_t(p.color[i]>>24); p.color[i]|=0xff000000u;}
             file+=head[3]/3;
             const int group=int(head[0]),finish=int(head[1]),tint=finish==Paint?1:finish==Accent?2:finish==Lamp?3:0;
             auto &lot=lots[{group,tint}];
@@ -141,7 +156,7 @@ struct Garage {
         std::vector<std::thread> crew;
         std::atomic<bool> failed=false;
         for(auto &[key,lot]:lots) crew.emplace_back([&failed,&lot=lot] {
-            try {lot.mesh=std::make_unique<SceneMesh>(); reduce(*lot.mesh,lot.piles,lot.skins,lot.extent);}
+            try {lot.mesh=std::make_unique<SceneMesh>(); reduce(*lot.mesh,lot.light,lot.piles,lot.skins,lot.extent);}
             catch(...) {failed=true;}
         });
         for(auto &t:crew) t.join();
@@ -154,7 +169,7 @@ struct Garage {
             m.SetDoubleSided(true);
             m.CreateRenderData();
             for(uint32_t k=0;k<m.subsets_per_lod;k++) triangles+=m.subsets[k].indexCount/3;
-            parts.push_back({id,lot.group,lot.tint,lot.extent});
+            parts.push_back({id,lot.group,lot.tint,lot.extent,std::move(lot.light)});
         }
     }
     int add(Scene &s,int team,bool ghost=false) {
@@ -163,9 +178,11 @@ struct Garage {
             auto id=s.Entity_CreateObject("Car");
             auto &o=*s.objects.GetComponent(id);
             o.meshID=p.mesh;
-            o.lod_bias=-1;
+            o.lod_bias=1;
             o.draw_distance=p.group==Body?1800.f:700.f;
             if(ghost) o.SetCastShadow(false);
+            o.vertex_ao.assign(p.light.begin(),p.light.end());
+            o.CreateRenderData();
             car.objects.push_back(id);
         }
         cars.push_back(car);
@@ -179,15 +196,26 @@ struct Garage {
             s.objects.GetComponent(cars[index].objects[k])->color={c.x,c.y,c.z,solid};
         }
     }
+    // Where on the circuit the reflections are taken from, in panoramas of Tools/skyline.py.
+    void around(Scene &s,float place) const {
+        for(auto id:materials) {
+            auto &mat=*s.materials.GetComponent(id);
+            memcpy(&mat.userdata.y,&place,4);
+            mat.SetDirty();
+        }
+    }
     void show(Scene &s,int index,bool visible) const {
         for(auto id:cars[index].objects) s.objects.GetComponent(id)->SetRenderable(visible);
     }
     // Placement on the road plus the lean of the body on its springs.
-    struct Pose { double x=0,z=0; float y=0,yaw=0,roadPitch=0,roadRoll=0,pitch=0,roll=0,angle=0,spin[4]{}; bool braking=false; };
+    struct Pose { double x=0,z=0; float y=0,yaw=0,roadPitch=0,roadRoll=0,pitch=0,roll=0,angle=0,spin[4]{}; bool braking=false; float heat=0,nod=0,lean=0; };
     static Pose pose(const Machine &m) {
         Pose p{m.x,m.z,m.y,m.yaw,m.roadPitch,m.roadRoll,m.pitch,m.roll,m.angle};
         for(int k=0;k<4;k++) p.spin[k]=m.spin[k];
         p.braking=m.brake>.05f || m.held;
+        // Discs glow above six hundred degrees. The head of the driver follows the forces.
+        p.heat=powf(std::clamp((m.heat-.30f)/.60f,0.f,1.f),1.6f);
+        p.nod=std::clamp(m.ax*.0022f,-.07f,.03f); p.lean=std::clamp(m.ay*.0040f,-.11f,.11f);
         return p;
     }
     // A point of the body in the world.
@@ -204,12 +232,13 @@ struct Garage {
         for(size_t k=0;k<parts.size();k++) {
             const int g=parts[k].group;
             const P c=pivot(g);
-            const bool sprung=g==Body || g==Helm;
+            const bool sprung=g==Body || g==Helm || g==Driver;
             const XMVECTOR frame=sprung?body:road;
             // The body leans around a point near the road.
             const XMVECTOR where=at+XMVector3Rotate(XMLoadFloat3(&c),frame);
             XMVECTOR own=XMQuaternionIdentity();
             if(g==Helm) own=XMQuaternionRotationRollPitchYaw(0,0,-p.angle*7);
+            if(g==Driver) own=XMQuaternionRotationRollPitchYaw(-p.nod,p.angle*.45f,p.lean);
             if(g==WheelFL || g==WheelFR || g==WheelRL || g==WheelRR) own=XMQuaternionRotationRollPitchYaw(p.spin[g-WheelFL],0,0);
             if(g==WheelFL || g==WheelFR || g==HubFL || g==HubFR) own=XMQuaternionMultiply(own,XMQuaternionRotationRollPitchYaw(0,p.angle,0));
             const auto id=cars[index].objects[k];
@@ -217,6 +246,7 @@ struct Garage {
             XMStoreFloat4(&tr.rotation_local,XMQuaternionMultiply(own,frame));
             XMStoreFloat3(&tr.translation_local,where);
             tr.SetDirty();
+            if(g>=WheelFL && g<=WheelRR && parts[k].tint==0) s.objects.GetComponent(id)->emissiveColor={p.heat,p.heat,p.heat,1};
             if(parts[k].tint==3) {const float on=p.braking?1.f:.06f; s.objects.GetComponent(id)->emissiveColor={on,on,on,1};}
         }
     }
