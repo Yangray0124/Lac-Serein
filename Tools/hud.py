@@ -20,9 +20,9 @@ UNIT, GAP = 54*SCALE, 5*SCALE
 INK = (10, 24, 32)
 
 
-def face(size: float, bold: bool = False) -> ImageFont.FreeTypeFont:
-    # Arial has the widths of the font in the game.
-    return ImageFont.truetype(f'C:/Windows/Fonts/{"arialbd" if bold else "arial"}.ttf', round(size))
+def face(size: float) -> ImageFont.FreeTypeFont:
+    # The typeface of the game, written by typeface.py into the same folder.
+    return ImageFont.truetype(str(Path(sys.argv[1])/'Serein.ttf'), round(size))
 
 
 def white(alpha: Field) -> Image.Image:
@@ -78,7 +78,7 @@ ROWS: list[Row] = [
      (None, '', .25), ('left', 'LEFT', 1), ('down', 'DOWN', 1), ('right', 'RIGHT', 1)]]
 
 
-def sign(size: tuple[int, int], text: str, high: float, bold: bool, share: float = .66) -> Field:
+def sign(size: tuple[int, int], text: str, high: float, share: float = .66) -> Field:
     """Opacity of a key label in the middle of a face of the given size."""
     w, h = size[0]*FINE, size[1]*FINE
     mask = Image.new('L', (w, h))
@@ -86,7 +86,7 @@ def sign(size: tuple[int, int], text: str, high: float, bold: bool, share: float
     turn = {'left': pi, 'right': 0., 'up': -pi/2, 'down': pi/2, 'back': pi}.get(text)
     if turn is None:
         one = len(text) == 1
-        draw.text((w/2, h/2), text, 255, font=face(high*FINE*(1 if one else share), bold), anchor='mm')
+        draw.text((w/2, h/2), text, 255, font=face(high*FINE*(1 if one else share)), anchor='mm')
     else:
         # An arrow with a shaft.
         r = high*.40*FINE
@@ -110,7 +110,7 @@ def lit(text: str, width: float, mini: bool = False) -> Image.Image:
     A mini key goes into a line of text: its label is as large as it can be and the key only as wide as the label."""
     w, h = round(width*UNIT)-GAP, UNIT-GAP
     if mini:
-        wide = 0 if len(text) == 1 or text in ('left', 'right', 'up', 'down', 'back') else face(56, True).getlength(text)
+        wide = 0 if len(text) == 1 or text in ('left', 'right', 'up', 'down', 'back') else face(56).getlength(text)
         w = max(h, round(wide)+44)
     x, y = grid(w+2*EDGE, h+2*EDGE)
     cx, lip = EDGE+w/2, 13
@@ -121,7 +121,7 @@ def lit(text: str, width: float, mini: bool = False) -> Image.Image:
     out = over(out, layer(.58, cover(side)))
     out = over(out, layer(1-.15*np.clip((y-EDGE)/h, 0, 1), cover(top)))
     label = np.zeros_like(x)
-    label[EDGE:EDGE+h-lip, EDGE:EDGE+w] = sign((w, h-lip), text, *((62, True, 56/62) if mini else (46, True)))
+    label[EDGE:EDGE+h-lip, EDGE:EDGE+w] = sign((w, h-lip), text, *((62, 56/62) if mini else (46,)))
     ink = np.concatenate((np.broadcast_to(np.array(INK)/255, (*x.shape, 3)), label[..., None]), -1)
     return picture(over(out, ink))
 
@@ -144,7 +144,7 @@ def keyboard(folder: Path, notes: list[str]) -> dict[str, tuple[str, float]]:
                 fall = np.clip((y[part]-ky)/kh, 0, 1)
                 glass = cover(d)*(.13-.05*fall)
                 rim = np.clip(1-np.abs(d+1.6)/1.5, 0, 1)*(.44-.16*fall)
-                alpha[part] = np.maximum(np.maximum(glass, rim), .62*sign((kw, kh), text, 40, False))
+                alpha[part] = np.maximum(np.maximum(glass, rim), .62*sign((kw, kh), text, 40))
                 notes.append(f'at.{name} keyboard {kx-EDGE} {ky-EDGE} {kw+2*EDGE} {kh+2*EDGE}')
                 keys[name] = (text, wide)
             left += wide
@@ -210,7 +210,7 @@ def button(text: str, wide: int = 36) -> Image.Image:
     out = layer(0, np.clip(1-(d+3)/13, 0, 1)**2*.40)
     out = over(out, layer(1-.16*np.clip((y-EDGE)/h, 0, 1), cover(d)))
     label = np.zeros_like(x)
-    label[EDGE:EDGE+h, EDGE:EDGE+w] = sign((w, h), text, 42 if len(text) == 1 else 46, True)
+    label[EDGE:EDGE+h, EDGE:EDGE+w] = sign((w, h), text, 42 if len(text) == 1 else 46)
     return picture(over(out, np.concatenate((np.broadcast_to(np.array(INK)/255, (*x.shape, 3)), label[..., None]), -1)))
 
 

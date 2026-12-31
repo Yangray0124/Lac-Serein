@@ -25,11 +25,13 @@ Press Enter in the viewer, or start with `SereinViewer.exe dx12 race`. The menu 
 | M | | Sound |
 | T | | Next mood |
 
-With STEERING on ASSISTED the car follows the bends by itself and the keys choose the line. FREE hands over the whole wheel. The gamepad always steers directly. The best time trial lap is kept in Build/records.bin. A lap with a reset does not count.
+With STEERING on ASSISTED the car follows the bends by itself and the keys choose the line. FREE hands over the whole wheel. In both, a key moves the car to its side only while it is down. When it is let go the nose lines up with the road again. The gamepad always steers directly. The best time trial lap is kept in Build/records.bin. A lap with a reset does not count.
+
+The guard rail stands only along the lake, above steep ground, on bridges and in the shelters. Everywhere else the car can leave the road and drive over the land until a trunk, a rock, a building or a steep bank stops it. A time trial lap does not count once the car is more than 9.3 m from the middle of the road. A shortcut of over 120 m puts the car back where it left the road, except in free driving, and so does the lake after a moment.
 
 Escape opens the same page everywhere, during the tour, in the race menu and in a race. CONTROLS shows all keys on a keyboard and a gamepad, SETTINGS holds steering, racing line, camera, sound, display, weather, motion blur, picture and window, and QUIT GAME asks once before it closes the program. Arrow keys, mouse and gamepad all work. Settings are kept in Build/settings.txt, except weather, picture and window. PICTURE on SMOOTH renders two thirds of the size like run-performance.cmd, but keeps the density of grass the program was started with.
 
-Engines, wind, tyres, gravel and crowd are [recordings](Assets/Audio/README.md) under CC0.
+Engine, wind, tyres, gravel and crowd are [recordings](Assets/Audio/README.md). The engine is by EvanBoyerman under CC BY 4.0, everything else is CC0. The typeface is drawn by Tools/typeface.py.
 
 ## Circuit detail and performance
 
@@ -49,7 +51,7 @@ Run these commands separately from Build after a successful Release build. Each 
 | `SereinViewer.exe dx12 alwaysactive boats` | Excursion boat, moored yachts and open water as boats-0 to boats-9.jpg, heading and wave height in viewer.log |
 | `SereinViewer.exe dx12 alwaysactive forestcheck` | Modelled against distant trees from one spot, sunlit and backlit, as six forest-*.jpg |
 | `SereinViewer.exe dx12 alwaysactive specimens` | The eight kinds of tree as specimen-0 to specimen-7.jpg, then 30 stills each in a light breeze and in a storm as wind-*.jpg, with scene times in viewer.log |
-| `SereinViewer.exe dx12 alwaysactive racetest` | A computer-driven race of one lap as race-*.jpg with places and times in viewer.log. Add `quick` for the first bends only, or `trial` for the time trial, ghost and all moods as trial-*.jpg. What would be heard goes to race-sound.wav or trial-sound.wav |
+| `SereinViewer.exe dx12 alwaysactive racetest` | A computer-driven race of one lap as race-*.jpg with places and times in viewer.log. Add `quick` for the first bends only, `trial` for the time trial, ghost and all moods as trial-*.jpg, or `land` to leave the road by key, meet trees, a shortcut and the lake as land-*.jpg. What would be heard goes to race-sound.wav, trial-sound.wav or land-sound.wav |
 | `SereinViewer.exe dx12 alwaysactive pages` | Works through the Escape page, the race menu and the settings with made-up keys and clicks, as page-*.jpg with results in viewer.log, and leaves through QUIT GAME |
 | `SereinViewer.exe dx12 alwaysactive shots` | One shot-*.jpg for each line of Build/shots.txt: name, eye x y z, target x y z. Add `faces` to write faces.bin for Tools/overlaps.py |
 | `SereinViewer.exe dx12 alwaysactive review` | 10 landscape and village JPGs |
@@ -71,7 +73,7 @@ Maple, birch and beech leaves are cut from [ambientCG scans](Assets/Leaves/READM
 
 # Lake Viewer
 
-Windows x64 scene application. Keep the Runtime checkout in ../Engine and run its build.cmd once to fetch Wicked Engine. Install Python 3 with NumPy, Pillow and SciPy. Run build.cmd here to compile LakeViewer and bake terrain, then run run.cmd. For another SDK location pass -DENGINE_DIR=<absolute-path> to CMake.
+Windows x64 scene application. Keep the Runtime checkout in ../Engine and run its build.cmd once to fetch Wicked Engine. Install Python 3 with NumPy, Pillow, SciPy and Shapely. Run build.cmd here to compile LakeViewer and bake terrain, then run run.cmd. For another SDK location pass -DENGINE_DIR=<absolute-path> to CMake.
 
 The game owns all source images, model files, environment presets and UI. The original map.glb is flat and unused. The original vehicle models are reserved for a later stage.
 

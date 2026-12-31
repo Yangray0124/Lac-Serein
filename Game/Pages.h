@@ -294,6 +294,8 @@ struct Pages {
         }
         const auto &s=settings[row];
         if(inside) q.text(x,y+18,19,s.about,dim);
+        // The licence of the engine recording asks for its author. All other sounds are in the public domain.
+        q.text(x,Brush::H-66,15,"Engine sound recorded by EvanBoyerman, freesound.org/s/754775, CC BY 4.0, cut and evened out",dim);
     }
     void leaving(const Brush &q,float x) const {
         q.icon("quit",x,330,96,mint);

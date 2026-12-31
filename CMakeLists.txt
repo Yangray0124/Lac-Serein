@@ -90,7 +90,10 @@ add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Serein/Meadow.bin"
 add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Serein/Shrubs.bin"
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/shrubs.py" "${CMAKE_BINARY_DIR}/Serein"
     DEPENDS Tools/shrubs.py Tools/meadow.py "${CMAKE_BINARY_DIR}/Serein/Meadow.bin" VERBATIM)
-add_custom_target(Plants DEPENDS "${CMAKE_BINARY_DIR}/Serein/Fir.bin" "${CMAKE_BINARY_DIR}/Serein/Shrubs.bin")
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Serein/Rails.bin"
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/rails.py" "${CMAKE_BINARY_DIR}/Serein"
+    DEPENDS Tools/rails.py "${CMAKE_BINARY_DIR}/Serein/Meadow.bin" VERBATIM)
+add_custom_target(Plants DEPENDS "${CMAKE_BINARY_DIR}/Serein/Fir.bin" "${CMAKE_BINARY_DIR}/Serein/Shrubs.bin" "${CMAKE_BINARY_DIR}/Serein/Rails.bin")
 add_dependencies(Plants Biome Habitat)
 add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Serein/Rock.png" "${CMAKE_BINARY_DIR}/Serein/Blocks.png" "${CMAKE_BINARY_DIR}/Serein/Detail.bin"
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/rockface.py" "${CMAKE_BINARY_DIR}/Serein"
@@ -132,18 +135,22 @@ endforeach()
 add_custom_command(OUTPUT ${car_files}
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/car.py" "${CMAKE_CURRENT_SOURCE_DIR}/V27-Twin.glb" "${CMAKE_BINARY_DIR}/Serein"
     DEPENDS Tools/car.py V27-Twin.glb VERBATIM)
+set(typeface "${CMAKE_BINARY_DIR}/Serein/Serein.ttf" "${CMAKE_BINARY_DIR}/Serein/SereinSlant.ttf")
+add_custom_command(OUTPUT ${typeface}
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/typeface.py" "${CMAKE_BINARY_DIR}/Serein"
+    DEPENDS Tools/typeface.py VERBATIM)
 set(display_files)
 foreach(file Hud.png Hud.txt Keyboard.png Gamepad.png)
     list(APPEND display_files "${CMAKE_BINARY_DIR}/Serein/${file}")
 endforeach()
 add_custom_command(OUTPUT ${display_files}
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/hud.py" "${CMAKE_BINARY_DIR}/Serein"
-    DEPENDS Tools/hud.py VERBATIM)
+    DEPENDS Tools/hud.py ${typeface} VERBATIM)
 file(GLOB recordings CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Audio/*.wav")
 add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Serein/Sound.bin"
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/sound.py" "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Audio" "${CMAKE_BINARY_DIR}/Serein"
     DEPENDS Tools/sound.py ${recordings} VERBATIM)
-add_custom_target(RaceData DEPENDS ${race_files} ${car_files} ${display_files} "${CMAKE_BINARY_DIR}/Serein/Sound.bin")
+add_custom_target(RaceData DEPENDS ${race_files} ${car_files} ${typeface} ${display_files} "${CMAKE_BINARY_DIR}/Serein/Sound.bin")
 add_dependencies(RaceData LakeData)
 add_dependencies(LakeViewer RaceData)
 

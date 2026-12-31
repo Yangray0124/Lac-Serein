@@ -15,8 +15,8 @@ namespace alpine {
 // Plays the recordings of Sound.bin. Needs neither the engine nor a sound card, so it can be tested on its own.
 struct Mixer {
     static constexpr int rate=44100;
-    // Pitch of the engine recordings at the rev limit: two beats a turn of a V8 at 16,800 a minute.
-    static constexpr float top=560;
+    // Pitch of the engine recordings at the rev limit: one bank of a V6 fires three times in two turns, at 11,800 a minute.
+    static constexpr float top=295;
     struct Clip { std::vector<float> data; float base=0; int cycles=0,channels=1,frames=0; };
     // revs 0-1 of the limit, load 0-1, side -1 left to 1 right, dull 0 near to 1 far away or behind something.
     struct Tone { std::atomic<float> revs=0,load=0,gain=0,pan=0,dull=0; };
@@ -67,16 +67,16 @@ private:
         const float a=at(i-1),b=at(i),d=at(i+1),e=at(i+2);
         return b+.5f*t*(d-a+t*(2*a-5*b+4*d-e+t*(3*(b-d)+e-a)));
     }
-    // A piece of each recording, a few beats long. Two overlap; a new one starts at another beat, so nothing repeats.
-    struct Grain { int start[most]{}; double run=0; float age=0,life=1; };
+    // Every recording plays on for seconds. Now and then, never at the same time, it moves to another place six or a
+    // multiple of six beats away, where the engine is at the same point of its cycle, and one runs into the other.
+    struct Strand { double at=0,old=0; float fade=1,wait=0; bool on=false; };
+    static constexpr float melt=.16f,wash=.5f;
     struct Motor {
-        Grain grain[2];
-        int lead=0;
+        Strand strand[most];
         float revs=.27f,load=0,gain=0,pan=0,dull=0,sway=0,goal=0,low=0,low2=0,cut=0;
-        bool awake=false;
     } state[voices];
-    struct Loop { double at=0; float gain=0,low[2]{}; };
-    struct Shot { double at=-1; float gain=0; };
+    struct Loop { double at=0,old=0; float fade=1,wait=0,gain=0,low[2]{}; bool on=false; };
+    struct Shot { double at=-1; float gain=0,pace=1; };
     Loop windLoop,tyreLoop,dirtLoop,crowdLoop;
     Shot cheerShot,crashShot,hitShot;
     float airGain=0,airSpeed=0,tyreGain=0,dirtGain=0,crowdGain=0,main=0,quiet=1;
@@ -85,16 +85,28 @@ private:
     int turn=0;
     float echoLow[2]{};
 
-    void begin(Grain &g,float pitch) {
-        g.run=0; g.age=0; g.life=.10f+.08f*chance();
-        const double need=pitch*(g.life+.05)*1.2+3;
-        for(size_t k=0;k<motor.size();k++) {
-            const int room=std::max(0,int(motor[k].cycles-need));
-            int s=int(chance()*(room+1));
-            // Not the same beats again.
-            if(room>16 && std::abs(s-g.start[k])<8) s=(s+room/2)%(room+1);
-            g.start[k]=s;
+    // The next beat to read. at and old count beats of the recording.
+    float follow(Strand &g,const Clip &c,float pitch) {
+        const double step=pitch/rate,last=c.cycles-2-pitch*melt*1.2;
+        if(!g.on || g.wait<=0 || g.at>last) {
+            const double phase=g.on?std::fmod(g.at,6.):6*chance();
+            // Room for at least half of the recording after the jump.
+            const int places=std::max(1,int((c.cycles*.5-8)/6));
+            double to=phase+6*int(chance()*places);
+            if(g.on && std::abs(to-g.at)<c.cycles*.12) to=phase+6*(int(to/6+places/2)%places);
+            if(g.on) {g.old=g.at; g.fade=0;}
+            g.at=to; g.on=true;
+            g.wait=float((c.cycles*(.55+.45*chance())-to)/pitch);
         }
+        const float w=g.fade;
+        float out=sample(c,g.at*rate/c.base,0);
+        if(w<1) {
+            const float u=w*w*(3-2*w);
+            out=out*std::pow(u,.8f)+sample(c,std::min(g.old,double(c.cycles-1))*rate/c.base,0)*std::pow(1-u,.8f);
+            g.old+=step; g.fade=std::min(1.f,w+1/(melt*rate));
+        }
+        g.at+=step; g.wait-=1.f/rate;
+        return out;
     }
     float play(Motor &m,const Tone &t) {
         m.revs+=(t.revs-m.revs)*.0028f;
@@ -102,57 +114,52 @@ private:
         m.gain+=(t.gain-m.gain)*.0012f;
         m.pan+=(t.pan-m.pan)*.0012f;
         m.dull+=(t.dull-m.dull)*.0008f;
-        if(m.gain<.0004f) {m.awake=false; return 0;}
+        if(m.gain<.0004f) {for(auto &g:m.strand) g.on=false; return 0;}
         // No engine turns perfectly evenly.
         if(chance()<.0006f) m.goal=chance()-.5f;
         m.sway+=(m.goal-m.sway)*.0012f;
         const float pitch=std::clamp(m.revs*(1+.007f*m.sway),.12f,1.35f)*top;
-        if(!m.awake) {begin(m.grain[0],pitch); begin(m.grain[1],pitch); m.lead=0; m.grain[1].age=9; m.awake=true;}
         // The two recordings on either side of this pitch.
         size_t k=0;
         while(k+2<motor.size() && motor[k+1].base<pitch) k++;
         float f=std::clamp((std::log(pitch)-std::log(motor[k].base))/(std::log(motor[k+1].base)-std::log(motor[k].base)),0.f,1.f);
         f=f*f*(3-2*f);
-        const float wa=std::pow(1-f,.7f),wb=std::pow(f,.7f);
-        constexpr float blend=.035f;
-        if(m.grain[m.lead].age>m.grain[m.lead].life) {m.lead^=1; begin(m.grain[m.lead],pitch);}
         float sum=0;
-        for(int h=0;h<2;h++) {
-            auto &g=m.grain[h];
-            float w;
-            if(h==m.lead) w=std::min(1.f,g.age/blend);
-            else w=1-std::min(1.f,m.grain[m.lead].age/blend);
-            if(w>0) {
-                w=std::pow(w,.75f);
-                for(int side=0;side<2;side++) {
-                    const float share=side?wb:wa;
-                    if(share<.001f) continue;
-                    const auto &c=motor[k+side];
-                    double beat=g.start[k+side]+g.run;
-                    if(beat>=c.cycles-1) beat=std::fmod(beat,double(c.cycles-1));
-                    sum+=w*share*sample(c,beat*rate/c.base,0);
-                }
-            }
-            g.run+=pitch/rate; g.age+=1.f/rate;
-        }
+        // The upper one also plays a little below its turn and the lower one above, so even at a constant pitch there are two.
+        const float wa=std::pow(std::max(.12f,1-f),.7f),wb=std::pow(std::max(.12f,f),.7f);
+        for(size_t q=0;q<motor.size();q++) if(q!=k && q!=k+1) m.strand[q].on=false;
+        sum=wa*follow(m.strand[k],motor[k],pitch)+wb*follow(m.strand[k+1],motor[k+1],pitch);
         // Without load an engine is quieter and duller. Distance takes the high notes away as well.
         const float open=(1700+8900*m.load*(.45f+.55f*std::min(1.f,m.revs)))*(1-.86f*m.dull);
         m.cut+=(1-std::exp(-6.2831853f*open/rate)-m.cut)*.004f;
         m.low+=(sum-m.low)*m.cut; m.low2+=(m.low-m.low2)*std::min(1.f,m.cut*1.6f);
         return m.low2*(.50f+.50f*m.load)*(.62f+.38f*std::min(1.f,m.revs))*m.gain;
     }
-    // A plain recording that runs round and round.
+    // A plain recording. It never comes to its end: every few seconds it goes on from another place.
     void round(Loop &l,const Clip &c,float gain,double step,float cut,float *out) {
-        if(gain<.0005f) return;
-        for(int s=0;s<2;s++) {l.low[s]+=(sample(c,l.at,s)-l.low[s])*cut; out[s]+=l.low[s]*gain;}
-        l.at+=step;
-        if(l.at>=c.frames-1) l.at-=c.frames-1;
+        if(gain<.0005f) {l.on=false; return;}
+        const double tail=wash*rate*step*1.1+4;
+        if(!l.on || l.wait<=0 || l.at>c.frames-tail) {
+            double to=chance()*(c.frames*.72);
+            if(l.on && std::abs(to-l.at)<c.frames*.15) to=std::fmod(to+c.frames*.36,c.frames*.72);
+            if(l.on) {l.old=l.at; l.fade=0;}
+            l.at=to; l.on=true;
+            l.wait=2.f+6.f*chance();
+        }
+        const float in=std::sin(1.5707963f*l.fade),off=std::cos(1.5707963f*l.fade);
+        for(int s=0;s<2;s++) {
+            float v=sample(c,l.at,s);
+            if(l.fade<1) v=v*in+sample(c,std::min(l.old,double(c.frames-2)),s)*off;
+            l.low[s]+=(v-l.low[s])*cut; out[s]+=l.low[s]*gain;
+        }
+        if(l.fade<1) {l.old+=step; l.fade=std::min(1.f,l.fade+1/(wash*rate));}
+        l.at+=step; l.wait-=1.f/rate;
     }
     void shoot(Shot &s,const Clip &c,std::atomic<float> &call,double step,float *out) {
-        if(const float now=call.exchange(0);now>0) {s.at=0; s.gain=now;}
+        if(const float now=call.exchange(0);now>0) {s.at=0; s.gain=now; s.pace=.92f+.16f*chance();}
         if(s.at<0) return;
         for(int k=0;k<2;k++) out[k]+=sample(c,s.at,k)*s.gain;
-        s.at+=step;
+        s.at+=step*s.pace;
         if(s.at>=c.frames-1) s.at=-1;
     }
 

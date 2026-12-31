@@ -458,27 +458,15 @@ struct Raceway {
                 const float x=j*256.f+2;
                 print(f.pt(.034f,.98f,v-.5f),f.pt(.034f,.98f,v+.5f),f.pt(.034f,2.32f,v-.5f),f.pt(.034f,2.32f,v+.5f),{x,1602,x+252,1940});
             }
-            // Water-filled blocks where a car would leave the road and no wall or rail stands.
-            int n=0;
-            for(float s=c.apex-30;s<c.to+34;s+=1.62f,n++) {
-                if(out<0 || edge(s)<9 || edge(s-6)<9 || edge(s+6)<9) continue;
-                Frame f=at(track.lap(s),out*8.55f);
-                const P tone=n%2?red:white;
-                f.box(0,-.25f,0,1.56f,.62f,.62f,tone);
-                f.box(0,.36f,0,1.56f,.52f,.40f,tone);
-                f.box(.79f,.12f,0,.10f,.10f,.30f,dark);
-                f.box(.79f,.55f,0,.10f,.10f,.22f,dark);
-            }
-            // One brand for every bend, on its outside.
+            // One brand for every bend, on the rail of its outside. Without a rail the way to the meadow stays free.
             for(float sign:signs) {
                 const float s=sign+15.6f;
                 if(s<c.from-10 || s>c.to+20) continue;
-                const bool rail=edge(s)<6.6f;
-                if(!rail && edge(s)<9) continue;
-                const P spot=track.place(s,out*(rail?7.75f:9.5f));
+                if(edge(s-3)>6.6f || edge(s)>6.6f || edge(s+3)>6.6f) continue;
+                const P spot=track.place(s,out*7.75f);
                 if(track.ground && fabsf(track.ground(spot.x,spot.z)-road->line[track.index(s)].y)>.9f) continue;
                 Frame f=at(track.lap(s),0);
-                board(f,0,rail?.92f:1.05f,out*(rail?7.75f:9.5f),4,1,-out,sponsor(int(k)),true);
+                board(f,0,.92f,out*7.75f,4,1,-out,sponsor(int(k)),true);
             }
         }
     }

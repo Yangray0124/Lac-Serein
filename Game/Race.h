@@ -64,9 +64,12 @@ struct Race {
     int sector=0;
     std::vector<float> bestAt,nowAt;
     std::string records="records.bin";
+    size_t solidParts=0;
     std::vector<Frame_> ghost,taken;
     // Camera state.
     P eye{};
+    // Time in the water, and where the player left the road.
+    float soaked=0,left_=0;
     float yaw=0,pitch=0,fov=57,tilt=0,behind=0,orbit=0,closeUp=.3f;
     // Red lamps over the grid, switched on one pair after the other.
     std::vector<Entity> lamps;
@@ -125,8 +128,138 @@ struct Race {
         track.smooth();
         return found;
     }
-    void create(Scene &s,const Circuit &route,const Meadow &grass) {
-        meadow=&grass;
+    // Everything a car can hit within 330 m of the road, cut at the height of its body: what was built, rocks and trunks.
+    size_t obstacles(const Scene &s,const Vegetation &plants) {
+        constexpr float cell=48;
+        constexpr int far_=7;
+        std::map<std::pair<int,int>,int> around;
+        auto key=[&](float x,float z) {return std::pair{int(floorf(x/cell)),int(floorf(z/cell))};};
+        for(int i=0;i<track.count();i+=8) {
+            const auto [cx,cz]=key(track.line[i].x,track.line[i].z);
+            for(int z=-far_;z<=far_;z++) for(int x=-far_;x<=far_;x++) {
+                const float dx=(cx+x+.5f)*cell-track.line[i].x,dz=(cz+z+.5f)*cell-track.line[i].z;
+                auto [at,added]=around.emplace(std::pair{cx+x,cz+z},i);
+                if(added) continue;
+                const P &old=track.line[at->second];
+                if(dx*dx+dz*dz<powf((cx+x+.5f)*cell-old.x,2)+powf((cz+z+.5f)*cell-old.z,2)) at->second=i;
+            }
+        }
+        // First the floors beside the road that a car can roll onto. Benches and walls are too narrow to count.
+        for(size_t k=0;k<s.meshes.GetCount();k++) {
+            const auto *name=s.names.GetComponent(s.meshes.GetEntity(k));
+            if(!name || (name->name!="Village sector" && name->name.find("Raceway")==std::string::npos)) continue;
+            const auto &m=s.meshes[k];
+            for(auto &part:m.subsets) for(uint32_t i=0;i+2<part.indexCount;i+=3) {
+                P v[3];
+                for(int j=0;j<3;j++) v[j]=m.vertex_positions[m.indices[part.indexOffset+i+j]];
+                const float ux=v[1].x-v[0].x,uy=v[1].y-v[0].y,uz=v[1].z-v[0].z,wx=v[2].x-v[0].x,wy=v[2].y-v[0].y,wz=v[2].z-v[0].z;
+                const float nx=uy*wz-uz*wy,ny=uz*wx-ux*wz,nz=ux*wy-uy*wx,area=sqrtf(nx*nx+ny*ny+nz*nz);
+                const float longest=sqrtf(std::max({ux*ux+uz*uz,wx*wx+wz*wz,(ux-wx)*(ux-wx)+(uz-wz)*(uz-wz)}));
+                if(fabsf(ny)<.95f*area || area<1.1f*longest) continue;
+                const auto near_=around.find(key(v[0].x,v[0].z));
+                if(near_==around.end()) continue;
+                const auto spot=track.locate(v[0].x,v[0].z,near_->second);
+                if(fabsf(v[0].y-spot.level)>1.2f) continue;
+                constexpr float c=Floors::cell,slack=.12f;
+                const int x0=int(ceilf(std::min({v[0].x,v[1].x,v[2].x})/c)),x1=int(floorf(std::max({v[0].x,v[1].x,v[2].x})/c));
+                const int z0=int(ceilf(std::min({v[0].z,v[1].z,v[2].z})/c)),z1=int(floorf(std::max({v[0].z,v[1].z,v[2].z})/c));
+                for(int b=z0;b<=z1;b++) for(int a=x0;a<=x1;a++) {
+                    const float px=a*c-v[0].x,pz=b*c-v[0].z,f=(pz*wx-px*wz)/ny,g=(px*uz-pz*ux)/ny;
+                    const float edge=slack*longest/area;
+                    if(f<-edge || g<-edge || f+g>1+edge) continue;
+                    const float y=v[0].y+uy*f+wy*g,land=track.ground(a*c,b*c);
+                    // The road and its shoulder have their own height.
+                    if(y<land+.04f || y>land+1.9f || fabsf(track.locate(a*c,b*c,spot.i).side)<7.1f) continue;
+                    track.floors.raise(a,b,y);
+                }
+            }
+        }
+        size_t found=0;
+        for(size_t k=0;k<s.objects.GetCount();k++) {
+            const auto &o=s.objects[k];
+            const auto *m=s.meshes.GetComponent(o.meshID);
+            const auto *name=s.names.GetComponent(o.meshID),*own=s.names.GetComponent(s.objects.GetEntity(k));
+            if(!m || !name || m->vertex_positions.empty()) continue;
+            if(own && own->name=="Outcrop") {
+                const auto *t=s.transforms.GetComponent(s.objects.GetEntity(k));
+                const auto world=t->GetLocalMatrix();
+                if(around.find(key(t->translation_local.x,t->translation_local.z))==around.end()) continue;
+                const size_t step=std::max<size_t>(1,m->vertex_positions.size()/900);
+                for(size_t i=0;i<m->vertex_positions.size();i+=step) {
+                    P p;
+                    XMStoreFloat3(&p,XMVector3Transform(XMLoadFloat3(&m->vertex_positions[i]),world));
+                    const float up=p.y-track.ground(p.x,p.z);
+                    // The car rolls over low stones.
+                    if(up<.5f || up>1.3f) continue;
+                    track.rest.add(p.x,p.z,.16f);
+                    found++;
+                }
+                continue;
+            }
+            if(name->name!="Village sector" && name->name.find("Raceway")==std::string::npos) continue;
+            for(auto &part:m->subsets) for(uint32_t i=0;i+2<part.indexCount;i+=3) {
+                P v[3];
+                for(int j=0;j<3;j++) v[j]=m->vertex_positions[m->indices[part.indexOffset+i+j]];
+                const float wide=std::max({hypotf(v[0].x-v[1].x,v[0].z-v[1].z),hypotf(v[1].x-v[2].x,v[1].z-v[2].z),hypotf(v[2].x-v[0].x,v[2].z-v[0].z)});
+                // Marker posts bend out of the way.
+                if(wide<.3f) continue;
+                const auto near_=around.find(key(v[0].x,v[0].z));
+                if(near_==around.end()) continue;
+                // Beside the road heights count from the road, elsewhere from the land and from a floor above it.
+                float land[3],road[3],deck[3];
+                bool close=false,raised=true;
+                int hint=near_->second;
+                for(int j=0;j<3;j++) {
+                    const auto spot=track.locate(v[j].x,v[j].z,hint);
+                    hint=spot.i;
+                    close|=fabsf(spot.side)<9.6f;
+                    road[j]=v[j].y-spot.level;
+                    land[j]=v[j].y-track.ground(v[j].x,v[j].z);
+                    const float floor_=track.floors.at(v[j].x,v[j].z);
+                    raised&=floor_>Floors::none;
+                    deck[j]=v[j].y-floor_;
+                }
+                for(const float *up:{road,land,deck}) {
+                    const bool beside=up==road;
+                    if(beside?!close:up==deck && !raised) continue;
+                    const float low=std::min({up[0],up[1],up[2]}),high=std::max({up[0],up[1],up[2]});
+                    // A step of up to 28 cm is rolled over.
+                    for(float cut:{.28f,.42f,.60f,.78f,.96f}) {
+                        if(low>cut || high<=cut) continue;
+                        P end[2];
+                        int n=0;
+                        for(int j=0;j<3 && n<2;j++) {
+                            const int q=(j+1)%3;
+                            if((up[j]<=cut)==(up[q]<=cut)) continue;
+                            const float t=(cut-up[j])/(up[q]-up[j]);
+                            end[n++]={v[j].x+(v[q].x-v[j].x)*t,0,v[j].z+(v[q].z-v[j].z)*t};
+                        }
+                        if(n<2) continue;
+                        const int steps=std::clamp(int(ceilf(hypotf(end[1].x-end[0].x,end[1].z-end[0].z)/.16f)),1,600);
+                        for(int q=0;q<=steps;q++) {
+                            const float t=float(q)/steps,x=end[0].x+(end[1].x-end[0].x)*t,z=end[0].z+(end[1].z-end[0].z)*t;
+                            const auto spot=track.locate(x,z,hint);
+                            const float out=fabsf(spot.side);
+                            const bool level=fabsf(track.ground(x,z)-spot.level)<2;
+                            if(beside?out<5.9f || out>9.6f:out<9.6f && level && up==land) continue;
+                            if(up==deck && out<7.1f) continue;
+                            auto &layer=beside?track.rails:track.rest;
+                            if(layer.at(x,z)>-.03f) {layer.add(x,z,.12f); found++;}
+                        }
+                    }
+                }
+            }
+        }
+        for(auto &[at,grove]:plants.forest) for(auto &tree:grove.trees) {
+            const float tall=plants.models[tree.model].height*tree.scale;
+            if(tall<3.5f || around.find(key(tree.at.x,tree.at.z))==around.end()) continue;
+            track.rest.post(tree.at.x,tree.at.z,.05f+.012f*tall);
+            found++;
+        }
+        return found;
+    }
+    void create(Scene &s,const Circuit &route,const Vegetation &plants) {
+        meadow=&plants.meadow;
         track.load(route.line,route.right,route.arc,"Serein/Race.bin");
         track.ground=[this](float x,float z) {
             const float half=meadow->across/2.f-.5f,fx=x/meadow->step+half,fz=z/meadow->step+half;
@@ -141,6 +274,7 @@ struct Race {
         track.high.assign(track.high.size(),9.3f);
         track.low.assign(track.low.size(),-9.3f);
         walls(s);
+        solidParts=obstacles(s,plants);
         garage.load(s);
         for(int i=0;i<most;i++) garage.show(s,garage.add(s,i),false);
         // The ghost is one more car, see-through.
@@ -242,7 +376,7 @@ struct Race {
         tempo=1; after=0; board=false;
         for(auto &t:sectorTime) t=0;
         nowAt.assign(size_t(track.length()/10)+1,0.f);
-        keys={};
+        keys={}; soaked=0; left_=me().car.at.s;
         taken.clear();
         message=0;
         yaw=me().car.yaw;
@@ -360,6 +494,7 @@ struct Race {
             }
             for(auto &d:field) d.car.step(track,h);
             for(size_t a=0;a<field.size();a++) for(size_t b=a+1;b<field.size();b++) Machine::collide(field[a].car,field[b].car);
+            astray(h);
             for(auto &d:field) {
                 const float before=d.since;
                 d.since=track.since(d.car.at.s);
@@ -382,10 +517,27 @@ struct Race {
             lens=me().car.at.side<-1.2f?5.2f:-5.2f;
         }
     }
+    // The player may drive anywhere. Only a cut across the land costs something, and the lake is no road.
+    void astray(float dt) {
+        auto &d=me();
+        auto &c=d.car;
+        if(!d.human || automatic || d.finish) return;
+        if(mode==Trial && d.clean && fabsf(c.at.side)>9.3f) {d.clean=false; say("OFF TRACK   THIS LAP DOES NOT COUNT",2.5f,Canvas::amber);}
+        soaked=c.wet>.45f?soaked+dt:0;
+        const bool cut=mode!=Free && c.skipped>120;
+        if(!c.wild) left_=cut?left_:c.at.s;
+        c.skipped=0;
+        if(!cut && soaked<1.6f) return;
+        soaked=0;
+        const float s=left_;
+        c.put(track,s,std::clamp(c.at.side,-3.f,3.f),0);
+        yaw=behind=c.yaw;
+        keys={};
+        say(cut?"SHORTCUT   BACK TO WHERE YOU LEFT THE ROAD":"BACK ON THE ROAD",3,Canvas::amber);
+    }
     void retry() {
         auto &c=me().car;
-        const float s=c.at.s;
-        c.put(track,s,std::clamp(c.at.side,-3.f,3.f),0);
+        c.put(track,c.wild?c.home:c.at.s,std::clamp(c.at.side,-3.f,3.f),0);
         me().clean=me().clean && mode!=Trial;
         yaw=c.yaw;
     }
@@ -486,7 +638,7 @@ struct Race {
             eye=local(0,high-away*slope*(back?-1.f:1.f)+jolt,-away,turn);
             // Stay above ground behind a crest or a bank.
             const auto spot=track.locate(eye.x,eye.z,c.at.i);
-            eye.y=std::max(eye.y,track.height(eye.x,eye.z,spot)+.45f);
+            eye.y=std::max(eye.y,(c.wild?track.stand(eye.x,eye.z,float(c.y)):track.height(eye.x,eye.z,spot))+.45f);
             look(local(jolt2,.78f+4*slope*(back?-1.f:1.f),4,turn));
             fov=ease(fov,60+13*rush,5,dt);
         } else if(use==Roll || use==Helmet) {
@@ -716,7 +868,7 @@ struct Race {
             if(after_>before) beep(660,.16f);
         }
         const auto &c=me().car;
-        wrong=cosf(wrapAngle(c.yaw-c.at.yaw))*c.speed<-4 || cosf(wrapAngle(c.yaw-c.at.yaw))<-.5f?wrong+dt:0;
+        wrong=!c.wild && (cosf(wrapAngle(c.yaw-c.at.yaw))*c.speed<-4 || cosf(wrapAngle(c.yaw-c.at.yaw))<-.5f)?wrong+dt:0;
         camera(dt);
         draw(s);
         noise(dt);

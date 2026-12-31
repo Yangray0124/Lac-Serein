@@ -29,6 +29,14 @@ struct Canvas {
     static constexpr Color white{.976f,.988f,.988f,1},mint{.60f,1,.88f,1},amber{1,.81f,.36f,1},red{1,.33f,.25f,1},ink{.03f,.09f,.12f,1},shade{.012f,.035f,.050f,1};
     std::map<std::string,Cell> cells;
     wi::Resource sheets[3],map;
+    // The typeface of Tools/typeface.py, upright and leaning.
+    int upright=0,leaning=0;
+    void fonts() {
+        for(auto [file,style]:{std::pair{"Serein/Serein.ttf",&upright},std::pair{"Serein/SereinSlant.ttf",&leaning}}) {
+            if(!std::ifstream(file)) throw std::runtime_error(std::string("Missing ")+file);
+            *style=wi::font::AddFontStyle(file);
+        }
+    }
     void load() {
         const std::string names[]={"hud","keyboard","gamepad"},files[]={"Hud.png","Keyboard.png","Gamepad.png"};
         for(int k=0;k<3;k++) {
@@ -71,7 +79,9 @@ struct Brush {
     wi::font::Params type(float size,float bold,float gap) const {
         wi::font::Params p;
         p.size=std::max(8,int(size*u+.5f));
-        p.bolden=bold; p.softness=.06f; p.spacingX=gap*u;
+        // Large figures and titles lean forward. The strokes are heavy already, bold only adds a trace.
+        p.style=size>=44?art.leaning:art.upright;
+        p.bolden=bold*.12f; p.softness=.05f; p.spacingX=gap*u;
         return p;
     }
     float width(const std::string &t,float size,float bold=0,float gap=0) const {return wi::font::TextWidth(t,type(size,bold,gap))/u;}

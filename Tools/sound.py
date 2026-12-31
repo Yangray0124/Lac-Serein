@@ -1,7 +1,8 @@
 """Turns the recordings of Assets/Audio into Sound.bin: engine pieces of one steady pitch and plain loops.
 
 SND1, uint32 number of clips. Each clip: 12 bytes of name, float32 base pitch in Hz (0 for plain sounds), uint32 whole cycles,
-uint32 channels, uint32 frames, then int16 frames at 44.1 kHz. The base pitch of a V8 is two beats a turn.
+uint32 channels, uint32 frames, then int16 frames at 44.1 kHz. The base pitch is that of one bank of a V6, three beats in
+two turns. Pieces are seconds long, so nothing the ear could recognise comes back.
 """
 import struct
 import sys
@@ -15,9 +16,8 @@ from scipy.signal import butter, sosfiltfilt
 
 Array = NDArray[np.float64]
 RATE = 44100
-# Pitch to look for around, and how much of it is one base beat: the older engine was recorded at one beat a turn.
-ENGINE: dict[str, tuple[float, float]] = {'rev-130': (65, 2), 'rev-176': (88, 2), 'rev-210': (105, 2), 'rev-290': (143, 2),
-                                          'v8-366': (367, 1), 'v8-400': (400, 1), 'v8-438': (438, 1), 'v8-472': (472, 1), 'v8-490': (490, 1), 'v8-520': (518, 1)}
+# Pitch to look for around. All pieces come from one drive through the gears.
+ENGINE: dict[str, float] = {'v6-080': 78, 'v6-100': 97, 'v6-104': 103.5, 'v6-120': 120, 'v6-160': 161, 'v6-200': 207, 'v6-225': 222}
 LOOPS: dict[str, float] = {'wind': 1.2, 'tyre': .5, 'dirt': 1.0, 'crowd': 1.2}
 SHOTS: tuple[str, ...] = ('cheer', 'crash', 'hit')
 BANDS = np.geomspace(90, 16000, 49)
@@ -56,7 +56,7 @@ def pitch(x: Array, hint: float) -> Array:
     return np.interp(np.arange(len(x)), starts, found)
 
 
-def steady(x: Array, hint: float, part: float) -> tuple[Array, float, int]:
+def steady(x: Array, hint: float) -> tuple[Array, float, int]:
     """The piece with its pitch pulled straight and its loudness levelled, starting on a beat."""
     f = pitch(x, hint)
     # The rough pitch turned into exact beats through the phase of the strongest note.
@@ -70,7 +70,7 @@ def steady(x: Array, hint: float, part: float) -> tuple[Array, float, int]:
         tone = sosfiltfilt(low, shifted.real)+1j*sosfiltfilt(low, shifted.imag)
         if np.abs(tone).mean() > best:
             best, strong, order = float(np.abs(tone).mean()), tone, k
-    turns = (turns+np.unwrap(np.angle(strong))/(2*np.pi*order))*part
+    turns = (turns+np.unwrap(np.angle(strong))/(2*np.pi*order))
     turns = np.maximum.accumulate(turns+t*1e-9)
     base = float((turns[-1]-turns[0])/(len(x)/RATE))
     first = np.ceil(turns[0])
@@ -78,7 +78,8 @@ def steady(x: Array, hint: float, part: float) -> tuple[Array, float, int]:
     period = RATE/base
     want = first+np.arange(int(cycles*period))/period
     y = map_coordinates(x, [np.interp(want, turns, np.arange(len(x)))], order=5, mode='nearest')
-    level = np.sqrt(gaussian_filter1d(y*y, RATE*.03, mode='nearest'))
+    # Only slow changes are levelled. The quick ones are the roughness of a real engine.
+    level = np.sqrt(gaussian_filter1d(y*y, RATE*.16, mode='nearest'))
     return y/np.maximum(level, level.max()*.05), base, cycles
 
 
@@ -108,15 +109,15 @@ def looped(x: Array, blend: float) -> Array:
 
 def main(source: Path, target: Path) -> None:
     clips: list[tuple[str, float, int, Array]] = []
-    engine = {name: steady(read(source, name)[:, 0], hint, part) for name, (hint, part) in ENGINE.items()}
+    engine = {name: steady(read(source, name)[:, 0], hint) for name, hint in ENGINE.items()}
     tones = {name: colour(piece) for name, (piece, _, _) in engine.items()}
-    # Pieces come from different cars and distances. Their colour moves most of the way to the common one of the V8s.
-    common = np.nanmean([v for k, v in tones.items() if k.startswith('v8')], axis=0)
+    # Pieces with a closed throttle are darker. Their colour moves part of the way to that of the full ones.
+    common = np.nanmean([tones[k] for k in ('v6-160', 'v6-200', 'v6-225')], axis=0)
     for name, (piece, base, cycles) in engine.items():
         gap = common-tones[name]
         gap = np.where(np.isnan(gap), np.nanmean(gap), gap)
         gap -= gap.mean()
-        change = np.clip(gaussian_filter1d(gap, 2.2)*(.65 if name.startswith('v8') else .8), -14, 14)
+        change = np.clip(gaussian_filter1d(gap, 2.2)*.5, -10, 10)
         out = tuned(piece, change)
         out *= .17/np.sqrt((out*out).mean())
         clips.append((name, base, cycles, np.clip(out, -.99, .99)[:, None]))

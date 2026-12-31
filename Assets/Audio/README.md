@@ -1,11 +1,15 @@
 ## Recordings
 
-All from [Freesound](https://freesound.org), all [CC0](https://creativecommons.org/publicdomain/zero/1.0/), checked on each page on 31 December 2026. The files are short cuts of the public listening copies, stored as 16 bit WAV at 44.1 kHz. Tools/sound.py turns them into Build/Serein/Sound.bin.
+All from [Freesound](https://freesound.org), licences checked on each page on 31 December 2026. The files are short cuts of the public listening copies, stored as 16 bit WAV at 44.1 kHz. Tools/sound.py turns them into Build/Serein/Sound.bin.
+
+The engine is [Sports Car Accelerating/Speeding Up Fast - Exhaust](https://freesound.org/people/EvanBoyerman/sounds/754775/) by EvanBoyerman, a 3.2 litre V6 with the microphone above the exhaust, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The licence asks for the author's name, which the settings page of the game shows. Changes: cut, mixed to one channel, pitch and level evened out, high notes of the quiet pieces raised.
+
+Everything else is [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
 
 | File | Recording | Seconds used |
 | --- | --- | --- |
-| v8-366 to v8-520 | [F1 practice 3, Melbourne 2012](https://freesound.org/people/Ears68/sounds/150337/) by Ears68, one microphone | 50.57-51.54, 46.60-46.93, 42.37-42.67, 10.85-11.40, 31.25-31.80, 25.59-26.54 |
-| rev-130 to rev-290 | [Raceway, long hard revving](https://freesound.org/people/DaleT92/sounds/260885/) by DaleT92 | 105.72-106.36, 171.33-172.36, 119.50-120.81, 94.78-95.67 |
+| v6-080, v6-100, v6-104, v6-120 | 754775, pulling away and cruising | 1.05-2.55, 2.75-4.25, 45.7-57.8, 4.45-6.55 |
+| v6-160, v6-200, v6-225 | 754775, full throttle in three gears | 16.45-22.6, 11.85-15.85, 7.6-11.25 |
 | wind | [Car strong wind noise](https://freesound.org/people/FunWithSound/sounds/439242/) by FunWithSound | 36-52 |
 | tyre | [Screeching tyres](https://freesound.org/people/johnnydekk/sounds/614627/) by johnnydekk | 25-31 |
 | dirt | [Fast on a dirt road](https://freesound.org/people/felix.blume/sounds/685233/) by felix.blume | 40-52 |
@@ -13,4 +17,4 @@ All from [Freesound](https://freesound.org), all [CC0](https://creativecommons.o
 | crash | [Car crash](https://freesound.org/people/squareal/sounds/237375/) by squareal | 0.33-3.4 |
 | hit | [Collision](https://freesound.org/people/qubodup/sounds/332058/) by qubodup | 0-0.9 |
 
-The number in the name of an engine cut is its pitch in Hz, two beats for each turn of a V8.
+The number in the name of an engine cut is its pitch in Hz: one bank of the V6 fires three times in two turns.

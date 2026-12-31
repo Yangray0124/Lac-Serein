@@ -145,6 +145,7 @@ struct Viewer final : runtime::View
         setFXAAEnabled(false);
         wi::renderer::SetTemporalAAEnabled(true);
         sharpen(!fast);
+        canvas_.fonts();
         wi::RenderPath3D::Load();
         lakeStart();
     }
@@ -180,7 +181,7 @@ struct Viewer final : runtime::View
         cableway.create(*scene,transit,route);
         boats.create(*scene);
         plants.create(*scene,route);
-        race.create(*scene,route,plants.meadow);
+        race.create(*scene,route,plants);
         flags.create(*scene);
         for(auto id:{terrain.materialID,ridges.materialID,alpine::Crags::material}) moods.attach(*scene,id);
         moods.attachRock(*scene,terrain.materialID);
@@ -382,7 +383,8 @@ struct Viewer final : runtime::View
     void Compose(wi::graphics::CommandList cmd) const override
     {
         if(!pipelineReady) {
-            wi::font::Params loading(32,42,22);
+            wi::font::Params loading(32,42,34);
+            loading.style=canvas_.leaning;
             wi::font::Draw("Lac Serein   /   Preparing scenery",loading,cmd);
             return;
         }
@@ -566,7 +568,7 @@ struct Viewer final : runtime::View
                 SetWindowPos(h,nullptr,0,0,1920,1080,SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
                 size_t limits=0;
                 for(int i=0;i<race.track.count();i++) limits+=race.track.high[i]<9 || race.track.low[i]>-9;
-                log<<"Car "<<race.garage.file<<" triangles, "<<race.garage.triangles<<" in the finest level, limited width at "<<limits<<" of "<<race.track.count()<<std::endl;
+                log<<"Car "<<race.garage.file<<" triangles, "<<race.garage.triangles<<" in the finest level, limited width at "<<limits<<" of "<<race.track.count()<<", "<<race.solidParts<<" solid points on "<<race.track.rails.tiles.size()+race.track.rest.tiles.size()<<" tiles"<<std::endl;
             }
             if(readyFrames==260) runtime::capture("race-menu.jpg");
             if(readyFrames==262) raceTest.start(race,*scene,input,log,moods,[this](size_t k) {wi::graphics::GetDevice()->WaitForGPU(); moods.apply(*scene,*this,k);});

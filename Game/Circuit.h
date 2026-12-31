@@ -11,6 +11,8 @@ struct Circuit {
     using Mesh=wi::scene::MeshComponent;
     std::vector<P> line, right;
     std::vector<float> arc;
+    // Height of the guard rail at every point, left and right, 0 where a car may leave the road. From Tools/rails.py.
+    std::vector<std::array<uint8_t,2>> rail;
     float travel=0;
     bool touring=false;
     static void map(wi::scene::MaterialComponent &mat,int slot,const std::string &name) {
@@ -93,6 +95,10 @@ struct Circuit {
         line.resize(6144);
         in.seekg(0);
         in.read(reinterpret_cast<char*>(line.data()),bytes);
+        std::ifstream guard("Serein/Rails.bin",std::ios::binary);
+        guard.exceptions(std::ios::failbit|std::ios::badbit);
+        rail.resize(line.size());
+        guard.read(reinterpret_cast<char*>(rail.data()),std::streamsize(rail.size()*2));
         const size_t count=line.size();
         arc.push_back(0);
         double length=0;
@@ -207,13 +213,16 @@ struct Circuit {
                 bed(bridge,side*6,side*6.6f,0,-.028f,.3f,bridge?.95f:.9f);
                 bed(1,side*6.6f,side*6.85f,-.028f,-.04f,.9f,bridge?.95f:.52f);
                 bed(1,side*6.85f,side*6.85f,-.04f,bridge?-1.65f:-.40f,1.15f,.95f);
-                if(bridge || sgn==-1 || line[i].y>36) {
+                const float tall=rail[i][sgn>0]/255.f,next=rail[(i+1)%count][sgn>0]/255.f;
+                if(tall>0 || next>0) {
                     // Corrugated steel W-beam, folded return, posts and reflectors.
                     constexpr float y[]={.49f,.53f,.615f,.695f,.78f,.815f};
                     constexpr float x[]={6.47f,6.375f,6.458f,6.365f,6.46f,6.505f};
+                    // The end of a rail leads down into the ground and a little away from the road.
+                    auto spot=[&](size_t at_,int j,float t) {return at(at_,side*(x[j]+.35f*(1-t)*(1-t)),y[j]-.88f*(1-t)*(1-t));};
                     for(int j=0;j<5;j++)
-                        strip(side*x[j],side*x[j+1],y[j],y[j+1],j==1||j==3?P{.195f,.22f,.23f}:steel);
-                    if(post) {
+                        coat(m,spot(i,j,tall),spot(i,j+1,tall),spot(i+1,j,next),spot(i+1,j+1,next),j==1||j==3?P{.195f,.22f,.23f}:steel);
+                    if(post && tall>.72f) {
                         auto plate=[&](float u,float v,float low,float high,float width,P color){
                             P p=at(i,u*side,0),q=at(i,v*side,0);
                             auto offset=[&](P r,float dy,float w){return P{r.x-right[i].z*w,r.y+dy,r.z+right[i].x*w};};
