@@ -284,7 +284,7 @@ struct Viewer final : runtime::View
         pages.readOnly=review || roadside || forestCheck || look || harbour || specimens || survey || bench || raceTest.on || !shots.empty() || wi::arguments::HasArgument("verify") || wi::arguments::HasArgument("pages") || wi::arguments::HasArgument("film");
         pages.read();
         if(wi::arguments::HasArgument("film")) {
-            film.create(wi::arguments::HasArgument("draft"));
+            film.create(wi::arguments::HasArgument("draft"),wi::arguments::HasArgument("patch"));
             film.weather=[this](const std::string &name) {for(size_t k=0;k<moods.list.size();k++) if(moods.list[k].name==name && k!=moods.current) {wi::graphics::GetDevice()->WaitForGPU(); moods.apply(*scene,*this,k);}};
             film.trains=[this](float t) {railway.time=cableway.time=t;};
         }
@@ -299,6 +299,15 @@ struct Viewer final : runtime::View
         const float real=std::max(dt,.0001f);
         float raceTime=dt;
         if(film.on) {
+            race.mood=&moods.list[moods.current];
+            for(int k=0;k<40 && film.hurry();k++) {
+                const auto [all,ride]=film.step(race,boats,input);
+                if(!film.hurry()) break;
+                boats.update(*scene,all*race.tempo,fly.pos);
+                race.update(*scene,input,ride,pages.pointer,lighting);
+                display.update(race,all);
+                race.sound.expose(alpine::Mixer::rate/film.fps);
+            }
             const auto [all,ride]=film.step(race,boats,input);
             dt=all; raceTime=ride;
             fade=film.rolling?film.light():-1;
@@ -388,7 +397,7 @@ struct Viewer final : runtime::View
         race.update(*scene,input,raceTime,pages.pointer,lighting);
         if(film.on) {
             wi::renderer::SetGameSpeed((film.taking()?race.tempo:1)/film.fps/real);
-            if(film.taking()) race.sound.expose(alpine::Mixer::rate/film.fps);
+            if(film.taking() || film.hurry()) race.sound.expose(alpine::Mixer::rate/film.fps);
         }
         display.update(race,dt);
         pages.settle();
@@ -695,7 +704,7 @@ struct Viewer final : runtime::View
                 if(v.distance==-2) aim({1514.9f,31.7f,-378.6f},{1562,33.5f,-363.8f},10);
                 if(v.distance==-6) aim({-1858,123.5f,248},{-1883,122.8f,212},52.6f);
                 if(v.distance==-7) aim({-1826.5f,120,357},{-1821,117,387},63);
-                if(v.distance==-8) aim({2049.5f,352,-380.4f},{2118,349,-341.7f},69);
+                if(v.distance==-8) aim({2049.5f,352,-380.4f},{2118,349,-341.7f},72);
                 if(v.distance==-9) aim({1615.5f,44,-348.7f},{1578,34,-363.2f},3);
                 if(v.distance==-3) {
                     auto p=scene->transforms.GetComponent(boats.launch)->translation_local;

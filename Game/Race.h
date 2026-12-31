@@ -84,6 +84,8 @@ struct Race {
     Still outside;
     // Such a view keeps the sound of the car, at half the strength, so that nothing breaks off at a cut.
     float quiet=1;
+    // The race goes by in front of it, so it has its own microphone.
+    bool near_=false;
     // Red lamps over the grid, switched on one pair after the other.
     std::vector<Entity> lamps;
     Effects fx;
@@ -844,18 +846,18 @@ struct Race {
         }
     }
     void noise(float dt) {
-        const bool view_=outside.fov>0;
+        const bool view_=outside.fov>0 && !near_;
         if(dt>0) quiet+=((view_?.5f:1.f)-quiet)*(1-expf(-2.5f*dt));
         sound.volume=muted || phase==Off?0.f:(phase==Menu || paused?.55f:1.f)*loud*.1f*quiet;
         // A pause silences everything but the menu. Slow motion lowers every pitch.
         sound.hush=paused;
         const float low=.5f+.5f*tempo;
         const auto &c=me().car;
-        const bool inside=phase!=Done && !view_ && (view==Roll || view==Helmet);
+        const bool inside=phase!=Done && outside.fov<=0 && (view==Roll || view==Helmet);
         const P eye=view_?P{float(c.x)-6*sinf(c.yaw),this->eye.y,float(c.z)-6*cosf(c.yaw)}:this->eye;
         const float yaw=view_?c.yaw:this->yaw;
         // The microphones beside the road reach further than those on the car.
-        const float reach=!view_ && (view==Trackside || phase==Done)?2.2f:1.f;
+        const float reach=outside.fov>0?(near_?3.4f:1.f):view==Trackside || phase==Done?2.2f:1.f;
         // A cut to another place is no movement.
         const float moved=hypotf(eye.x-lastEye.x,eye.z-lastEye.z);
         if(dt>0 && moved<8) {
@@ -908,7 +910,7 @@ struct Race {
         // People on the grandstands beside the start.
         float people=0;
         for(float at:{237.f,293.f,349.f}) {
-            const auto p=track.place(at,-14);
+            const auto p=track.place(at,14);
             const float d=std::min(hypotf(p.x-eye.x,p.z-eye.z),hypotf(p.x-this->eye.x,p.z-this->eye.z));
             people+=ramp(900,300,d)/(1+d*d/(60*60));
         }

@@ -365,7 +365,7 @@ struct Cableway {
     }
     // Place of the first cabin along the rope. The other one mirrors it. Speed builds up and dies away over the first metres.
     float travel(float clock) const {
-        const float from=-dock,to=line->posts.back().s+dock,size=to-from,soft=22,run=(size+soft)/speed;
+        const float from=-dock,to=line->posts.back().s+dock,size=to-from,soft=22,run=(size+2*soft)/speed;
         const float t=fmodf(clock,2*(run+pause));
         auto trip=[&](float t) {
             const float q=soft*2/speed,b=run-t;

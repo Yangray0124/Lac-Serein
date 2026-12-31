@@ -1,51 +1,88 @@
 #pragma once
 #include "Boats.h"
 #include "Race.h"
+#include <fstream>
 #include <functional>
+#include <set>
+#include <sstream>
 
 namespace alpine {
 // "film" records Build/film.mp4: one real race of a lap, driven by the computer, with every camera, all weather and a few views of the land.
 // Every picture stands for exactly one sixtieth of a second however long it takes to draw, and the mixer plays the same sixtieth to it.
 // "film draft" takes ten pictures a second, to look at the cuts. Needs ffmpeg on the PATH.
+// "film patch" takes only the shots numbered in Build/film-shots.txt and runs through the rest without a picture, for a repair of an earlier film.
+// The race is the same every time. The pictures go to film-patch.mp4 one shot after the other, the sound of the whole film to film-sound.wav,
+// and film-cuts.txt says where everything belongs. film-cars.txt holds the place of every car, for finding a spot where they pass.
 struct Film {
     using P=DirectX::XMFLOAT3;
     static constexpr int width=1920,height=1080,ring=3;
     // The start lamps go out this long after the race has begun, and the race begins after a look at the place.
-    static constexpr float opening=10,lamps=8.3f,go=opening+lamps,dip=.36f;
+    static constexpr float opening=30,lamps=8.3f,go=opening+lamps,dip=.36f;
     // World: from a to b in metres. Road: metres along the lap, to the side and up, looking away from the road's heading by at.x and up by at.y.
     // Boat: along, up and across from the excursion boat.
-    enum Kind { Car,World,Road,Boat };
+    // Pass: a tripod in metres along the lap, to the side and up, with the race going by. at[1] is what stands behind it, in the same terms.
+    // at[0] says how much the camera follows the car from 0 to 1, how many metres ahead of it, and how far above.
+    // Fly: from the air, eye in metres ahead of the car, to the side of the road and up.
+    enum Kind { Car,World,Road,Boat,Pass,Fly };
     struct Shot { float from; const char *mood; Kind kind; int view; P eye[2],at[2]; float fov,clock; };
     std::vector<Shot> shots;
     bool on=false,rolling=false,draft=false;
-    int fps=60,settle=0,index=-1;
+    int fps=60,settle=0,index=-1,frames=0;
     float now=0,over=-1;
+    // Shots to take in a patch. An empty list with patch set only runs the race.
+    bool patch=false;
+    std::set<int> wanted;
+    // A line of film-shots.txt is the number of a shot, alone or with eye, eye, at, at, field of view and clock to try instead.
+    struct Try { int shot=0; std::vector<float> values; };
+    std::vector<Try> trials;
+    std::ofstream cuts,cars;
     std::function<void(const std::string&)> weather;
     std::function<void(float)> trains;
 
     static Shot car(float from,const char *mood,int view) {return {from,mood,Car,view,{},{},0,-1};}
-    void create(bool rough) {
-        on=true; draft=rough; fps=rough?10:60;
+    void create(bool rough,bool some) {
+        on=true; draft=rough; fps=rough?10:60; patch=some;
+        if(patch) {
+            std::ifstream in("film-shots.txt");
+            for(std::string line;std::getline(in,line);) {
+                std::istringstream words(line);
+                Try t;
+                if(!(words>>t.shot)) continue;
+                wanted.insert(t.shot);
+                for(float v;words>>v;) t.values.push_back(v);
+                if(t.values.size()==14) trials.push_back(t);
+            }
+        }
         constexpr float g=go;
         shots={
-            {0,"day",World,0,{{40,3.5f,-330},{95,52,-210}},{{230,70,900},{230,120,900}},56,-1},
-            {5,"day",Road,0,{{205,4.6f,4.2f},{262,4.4f,2.6f}},{{-.42f,.05f,0},{-.36f,.05f,0}},58,-1},
+            // The place before the race.
+            {0,"mist",Boat,0,{{-22,3.6f,-25},{12,3.0f,-23}},{{2,1.6f,0},{4,1.4f,0}},46,-1},
+            {5,"mist",World,0,{{-1812,105,-322},{-1801,112,-300}},{{-1986,125,-354},{-1986,125,-350}},50,11.5f},
+            {10,"day",World,0,{{40,3.5f,-330},{95,52,-210}},{{230,70,900},{230,120,900}},56,-1},
+            {15,"day",World,0,{{2000,338,-405},{2006,341,-409}},{{2098,334,-345},{2100,336,-345}},48,66.4f},
+            {20,"day",World,0,{{632,90,-1172},{648,84,-1196}},{{684,60,-1272},{684,60,-1272}},50,-1},
+            {25,"day",Road,0,{{205,4.6f,4.2f},{262,4.4f,2.6f}},{{-.42f,.05f,0},{-.36f,.05f,0}},58,-1},
             car(opening,"day",Race::Chase), car(g+8,"day",Race::Far_), car(g+14,"day",Race::Helmet), car(g+20,"day",Race::Trackside),
             car(g+27,"mist",Race::Chase), car(g+34,"mist",Race::Roll),
-            {g+40.5f,"mist",Boat,0,{{-22,3.6f,-25},{12,3.0f,-23}},{{2,1.6f,0},{4,1.4f,0}},46,-1},
-            {g+45.5f,"mist",World,0,{{-1812,105,-322},{-1801,112,-300}},{{-1986,125,-354},{-1986,125,-350}},50,11.5f},
+            {g+40.5f,"mist",Fly,0,{{45,-52,26},{10,-46,22}},{{1,0,1},{}},50,-1},
+            {g+45.5f,"mist",Pass,0,{{3010,50,20},{2994,58,22}},{{.8f,0,2},{2970,-80,-20}},50,-1},
             car(g+50,"golden",Race::Far_), car(g+57,"golden",Race::Helmet),
-            {g+63.5f,"golden",World,0,{{-520,330,-1720},{-380,300,-1590}},{{120,40,0},{180,40,0}},56,-1},
-            {g+68.5f,"golden",World,0,{{2049.5f,352,-380.4f},{2056,354,-388}},{{2118,349,-341.7f},{2118,349,-341.7f}},50,66},
+            {g+63.5f,"golden",Pass,0,{{4207,-28,18},{4200,-28,19}},{{.8f,0,2},{4075,0,3}},44,-1},
+            {g+68.5f,"golden",Pass,0,{{4531,-32,20},{4527,-33,20.5f}},{{.75f,0,3},{4495,9.6f,2}},46,-1},
             car(g+73,"storm",Race::Chase), car(g+81,"storm",Race::Trackside),
-            {g+87,"storm",World,0,{{-416,10.6f,-1124},{-411,11.4f,-1131}},{{-382,8.5f,-1190},{-378,8.5f,-1190}},54,-1},
-            {g+92,"storm",Road,0,{{8918,-1,2.3f},{8940,0,2.0f}},{{.40f,.02f,0},{.62f,.02f,0}},52,-1},
+            {g+87,"storm",Fly,0,{{-25,-50,15},{30,-46,12}},{{1,5,8},{}},54,-1},
+            {g+92,"storm",Pass,0,{{6450,-42,17},{6458,-42,18}},{{.8f,0,1},{6400,60,-10}},48,-1},
             car(g+97,"dusk",Race::Roll), car(g+104,"dusk",Race::Far_),
-            {g+110,"dusk",World,0,{{632,90,-1172},{648,84,-1196}},{{684,60,-1272},{684,60,-1272}},50,-1},
-            {g+115,"dusk",World,0,{{1166,4.4f,657},{1172,3.6f,666}},{{1192,3.4f,695},{1192,3.4f,695}},52,-1},
+            {g+110,"dusk",Fly,0,{{38,-46,16},{14,-42,13}},{{1,0,11},{}},60,11.5f},
+            {g+115,"dusk",Pass,0,{{7785,-26,11},{7780,-26,11}},{{.75f,0,1.5f},{7735,10,2}},46,-1},
             car(g+120,"night",Race::Chase), car(g+128,"night",-1), car(g+131,"night",Race::Helmet),
-            {g+137,"night",World,0,{{60,7,-300},{105,30,-215}},{{240,60,900},{240,80,900}},52,-1},
+            {g+137,"night",Fly,0,{{-34,16,13},{-26,14,10}},{{1,30,1},{}},54,-1},
             car(g+141,"night",Race::Chase)};
+        for(auto &t:trials) if(size_t(t.shot)<shots.size()) {
+            auto &s=shots[t.shot];
+            auto p=[&](int k) {return P{t.values[k],t.values[k+1],t.values[k+2]};};
+            s.eye[0]=p(0); s.eye[1]=p(3); s.at[0]=p(6); s.at[1]=p(9); s.fov=t.values[12]; s.clock=t.values[13];
+        }
         last={0,"night",Road,0,{{205,4.6f,5.2f},{246,4.4f,3.0f}},{{-.42f,.05f,0},{-.36f,.05f,0}},58,-1};
     }
     // Shown after the result.
@@ -62,24 +99,31 @@ struct Film {
         race.sound.manual();
         launch();
         rolling=true;
+        cuts.open("film-cuts.txt"); cars.open("film-cars.txt");
     }
+    bool shown() const {return !patch || wanted.count(index);}
+    // True while the film runs through a shot that nobody asked for.
+    bool hurry() const {return rolling && !done() && (index<0 || !shown());}
     // Moves the film on by one picture. Gives the time that passes for everything that moves by itself, and for the race.
     std::pair<float,float> step(Race &race,const Boats &boats,runtime::Input &input) {
         if(!rolling) return {0,0};
         // After a cut the picture settles: detail streams in, and light and edges find their level. Nobody sees that.
         if(settle>0) {settle--; return {0,0};}
         const float dt=1.f/fps;
-        if(index>=0) now+=dt;
+        if(index>=0) now=float(++frames)/fps;
         int k=index;
         while(k+1<int(shots.size()) && shots[k+1].from<=now+1e-4f) k++;
         if(over<0 && race.phase==Race::Done) over=now;
         if(over>=0 && now>=over+result && last.from==0) {last.from=over+result; shots.push_back(last); k=int(shots.size())-1;}
         if(k!=index) {
-            const bool change=index<0 || std::string(shots[k].mood)!=shots[index].mood;
+            const bool change=index<0 || patch || std::string(shots[k].mood)!=shots[index].mood;
             index=k;
-            if(change) weather(shots[k].mood);
             if(shots[k].clock>=0) trains(shots[k].clock);
-            settle=draft?24:change?110:60;
+            if(shown()) {
+                if(change) weather(shots[k].mood);
+                settle=draft?24:change?110:60;
+            }
+            cuts<<k<<' '<<frames<<' '<<(shown()?taken:-1)<<std::endl;
             frame(race,boats,input);
             return {0,0};
         }
@@ -88,8 +132,17 @@ struct Film {
     }
     void frame(Race &race,const Boats &boats,runtime::Input &input) {
         const auto &s=shots[index];
-        race.shown=s.kind==Car?0:2;
+        race.shown=s.kind==Car || s.kind>=Pass?0:2;
         race.outside.fov=0;
+        race.near_=s.kind>=Pass;
+        // The arrows of the racing line are for the driver.
+        race.guide=s.kind==Car;
+        if(now<opening) race.quiet=.25f+.25f*now/opening;
+        if(frames%(fps/5)==0) {
+            cars<<now<<' '<<race.clock;
+            for(auto &d:race.field) cars<<' '<<d.car.at.s<<' '<<d.car.at.side;
+            cars<<'\n';
+        }
         input.keys['V']=s.kind==Car && s.view<0;
         if(s.kind==Car) {race.view=Race::View(std::max(s.view,0)); return;}
         const float until=index+1<int(shots.size())?shots[index+1].from:over>=0?over+end:s.from+5;
@@ -100,6 +153,16 @@ struct Film {
             const float way=race.track.heading(eye.x)+at.x,tall=at.y;
             eye=race.track.place(eye.x,eye.y,eye.z);
             at={eye.x+50*sinf(way),eye.y+50*tanf(tall),eye.z+50*cosf(way)};
+        }
+        if(s.kind>=Pass) {
+            const auto &c=race.me().car;
+            if(s.kind==Fly) eye.x+=c.at.s;
+            eye=race.track.place(eye.x,eye.y,eye.z);
+            // Close to the camera the car is fast. It turns with the car then, or it would lose it.
+            const float w=std::clamp((95-hypotf(float(c.x)-eye.x,float(c.z)-eye.z))/60,0.f,1.f);
+            const float follow=s.kind==Fly?1:s.at[0].x+(1-s.at[0].x)*w*w*(3-2*w);
+            const P far_=race.track.place(s.at[1].x,s.at[1].y,s.at[1].z),me=race.track.place(c.at.s+s.at[0].y,c.at.side,s.at[0].z);
+            at={far_.x+(me.x-far_.x)*follow,far_.y+(me.y-far_.y)*follow,far_.z+(me.z-far_.z)*follow};
         }
         if(s.kind==Boat) {
             const auto p=boats.place(),d=boats.heading();
@@ -115,7 +178,7 @@ struct Film {
         if(over>=0) open=std::min(open,std::max(0.f,over+end-now)/(2*dip));
         return open;
     }
-    bool taking() const {return rolling && settle==0 && index>=0;}
+    bool taking() const {return rolling && settle==0 && index>=0 && shown();}
     bool done() const {return over>=0 && now>=over+end;}
 
     // The picture with everything that is written on it, copied to where the processor can read it two frames later.
@@ -175,8 +238,8 @@ struct Film {
         if(!CreatePipe(&in,&pipe,&open,1<<24)) throw std::runtime_error("No pipe for the film");
         SetHandleInformation(pipe,HANDLE_FLAG_INHERIT,0);
         encoder=run("ffmpeg -y -hide_banner -loglevel warning -f rawvideo -pix_fmt rgba -s 1920x1080 -r "+std::to_string(fps)+" -i - "
-            "-vf scale=out_color_matrix=bt709:out_range=tv,format=yuv420p -c:v h264_nvenc -preset p6 -tune hq -rc vbr -b:v 14M -maxrate 36M -bufsize 56M "
-            "-color_primaries bt709 -color_trc bt709 -colorspace bt709 film-picture.mp4",in);
+            "-vf scale=out_color_matrix=bt709:out_range=tv,format=yuv420p -c:v h264_nvenc -preset p6 -tune hq -rc vbr -b:v "+(patch?"40M":"14M")+" -maxrate 60M -bufsize 90M "
+            "-color_primaries bt709 -color_trc bt709 -colorspace bt709 "+(patch?"film-patch.mp4":"film-picture.mp4"),in);
         CloseHandle(in);
     }
     // Waits for the pictures on their way and joins them with the sound.
@@ -186,6 +249,11 @@ struct Film {
         CloseHandle(pipe); pipe=nullptr;
         WaitForSingleObject(encoder,120000); CloseHandle(encoder);
         race.sound.save("film-sound.wav");
+        cuts<<"end "<<frames<<' '<<taken<<std::endl;
+        cars.close();
+        DeleteFileA(race.records.c_str());
+        on=rolling=false;
+        if(patch) {log<<"film-patch.mp4 "<<taken<<" pictures of "<<frames<<std::endl; return;}
         const char *name=draft?"film-draft.mp4":"film.mp4";
         HANDLE last_=run(std::string("ffmpeg -y -hide_banner -loglevel warning -i film-picture.mp4 -i film-sound.wav -af afade=t=out:st=")+std::to_string(std::max(0.f,float(taken)/fps-2*dip))+":d=0.72 -c:v copy -c:a aac -b:a 256k -shortest -movflags +faststart "+name,nullptr);
         WaitForSingleObject(last_,120000);
@@ -193,9 +261,7 @@ struct Film {
         GetExitCodeProcess(last_,&code);
         CloseHandle(last_);
         if(!code) DeleteFileA("film-picture.mp4");
-        DeleteFileA(race.records.c_str());
         log<<name<<" "<<taken<<" pictures, "<<float(taken)/fps<<" s, "<<(code?"FAILED":"written")<<std::endl;
-        on=rolling=false;
     }
 };
 }
