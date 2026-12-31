@@ -16,6 +16,7 @@ Press Enter in the viewer, or start with `SereinViewer.exe dx12 race`. The menu 
 | --- | --- | --- |
 | W, S or up, down | Right, left trigger | Throttle, brake and reverse |
 | A, D or left, right | Left stick | Steer |
+| Space | Right shoulder | Drift, together with a direction |
 | C | Y | Camera: near, far, roll hoop, helmet, trackside |
 | V | Left shoulder | Look back |
 | R | X | Put the car back on the road |
@@ -25,7 +26,7 @@ Press Enter in the viewer, or start with `SereinViewer.exe dx12 race`. The menu 
 | M | | Sound |
 | T | | Next mood |
 
-With STEERING on ASSISTED the car follows the bends by itself and the keys choose the line. FREE hands over the whole wheel. There a key turns the car only while it is down. When it is let go the car goes straight on in the direction it points, and the other key turns it back. The gamepad always steers directly. The best time trial lap is kept in Build/records.bin. A lap with a reset does not count.
+With STEERING on ASSISTED the car follows the bends by itself and the keys choose the line. FREE hands over the whole wheel. There a key turns the car only while it is down. When it is let go the car goes straight on in the direction it points, and the other key turns it back. The gamepad always steers directly. Holding Space sets the tail loose above 40 km/h: the direction keys then choose the angle of the drift, the other key swings the car over, and after letting go it grips again and drives where its nose points. Drifting tyres leave marks and smoke, and the exhaust spits flames when the gears change, when the throttle closes and while the wheels spin. The best time trial lap is kept in Build/records.bin. A lap with a reset does not count.
 
 The guard rail stands only along the lake, above steep ground, on bridges and in the shelters. Everywhere else the car can leave the road and drive over the land until a trunk, a rock, a building or a steep bank stops it. A time trial lap does not count once the car is more than 9.3 m from the middle of the road. A shortcut of over 120 m puts the car back where it left the road, except in free driving, and so does the lake after a moment.
 
@@ -51,7 +52,7 @@ Run these commands separately from Build after a successful Release build. Each 
 | `SereinViewer.exe dx12 alwaysactive boats` | Excursion boat, moored yachts and open water as boats-0 to boats-9.jpg, heading and wave height in viewer.log |
 | `SereinViewer.exe dx12 alwaysactive forestcheck` | Modelled against distant trees from one spot, sunlit and backlit, as six forest-*.jpg |
 | `SereinViewer.exe dx12 alwaysactive specimens` | The eight kinds of tree as specimen-0 to specimen-7.jpg, then 30 stills each in a light breeze and in a storm as wind-*.jpg, with scene times in viewer.log |
-| `SereinViewer.exe dx12 alwaysactive racetest` | A computer-driven race of one lap as race-*.jpg with places and times in viewer.log. Add `quick` for the first bends only, `trial` for the time trial, ghost and all moods as trial-*.jpg, or `land` to leave the road by key, meet trees, a shortcut and the lake as land-*.jpg. What would be heard goes to race-sound.wav, trial-sound.wav or land-sound.wav |
+| `SereinViewer.exe dx12 alwaysactive racetest` | A computer-driven race of one lap as race-*.jpg with places and times in viewer.log. Add `quick` for the first bends only, `trial` for the time trial, ghost and all moods as trial-*.jpg, `drift` to drift through three bends by key with flames, sparks and a start at dusk as drift-*.jpg, or `land` to leave the road by key, meet trees, a shortcut and the lake as land-*.jpg. What would be heard goes to race-sound.wav, trial-sound.wav, drift-sound.wav or land-sound.wav |
 | `SereinViewer.exe dx12 alwaysactive pages` | Works through the Escape page, the race menu and the settings with made-up keys and clicks, as page-*.jpg with results in viewer.log, and leaves through QUIT GAME |
 | `SereinViewer.exe dx12 alwaysactive shots` | One shot-*.jpg for each line of Build/shots.txt: name, eye x y z, target x y z. Add `faces` to write faces.bin for Tools/overlaps.py |
 | `SereinViewer.exe dx12 alwaysactive review` | 10 landscape and village JPGs |

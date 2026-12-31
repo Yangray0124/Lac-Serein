@@ -1,6 +1,7 @@
 #pragma once
 #include "Canvas.h"
 #include "Car.h"
+#include "Effects.h"
 #include "Raceway.h"
 #include "Sound.h"
 #include "Vegetation.h"
@@ -70,11 +71,11 @@ struct Race {
     P eye{};
     // Time in the water, and where the player left the road.
     float soaked=0,left_=0;
-    float yaw=0,pitch=0,fov=57,tilt=0,behind=0,orbit=0,closeUp=.3f;
+    float yaw=0,pitch=0,fov=57,tilt=0,behind=0,orbit=0,closeUp=.3f,pull=0,cut=0;
+    int seen=-1;
     // Red lamps over the grid, switched on one pair after the other.
     std::vector<Entity> lamps;
-    // Tyre smoke or dust behind each rear wheel of the player.
-    Entity smoke[2]{};
+    Effects fx;
     // Free width beside the road, measured from everything that was built: rails, walls, shelters, kiosks, barriers.
     size_t walls(const Scene &s) {
         constexpr float cell=16;
@@ -280,21 +281,8 @@ struct Race {
         // The ghost is one more car, see-through.
         garage.show(s,garage.add(s,0,true),false);
         arrow(s);
-        for(auto &id:smoke) {
-            id=s.Entity_CreateEmitter("Tyre smoke");
-            auto &e=*s.emitters.GetComponent(id);
-            e.SetMaxParticleCount(220);
-            e.SetVolumeEnabled(true);
-            e.size=.55f; e.scaleX=e.scaleY=3.4f;
-            e.life=1.1f; e.random_life=.5f; e.normal_factor=.3f; e.random_factor=.5f;
-            e.drag=.97f; e.gravity={0,.5f,0};
-            e.count=0;
-            auto &m=*s.materials.GetComponent(id);
-            auto &tex=m.textures[wi::scene::MaterialComponent::BASECOLORMAP];
-            tex.name="Serein/Mist.png";
-            tex.resource=wi::resourcemanager::Load(tex.name);
-            m.SetBaseColor({.8f,.8f,.82f,.16f});
-        }
+        fx.create(s);
+        fx.clear(s,track);
         read();
         sound.start();
     }
@@ -348,7 +336,7 @@ struct Race {
         tempo=1;
         for(int i=0;i<=most;i++) garage.show(s,i,false);
         for(auto id:lamps) s.objects.GetComponent(id)->SetRenderable(false);
-        for(auto id:smoke) s.emitters.GetComponent(id)->count=0;
+        fx.clear(s,track);
         for(auto id:line) s.objects.GetComponent(id)->SetRenderable(false);
     }
     void begin(Scene &s) {
@@ -369,6 +357,7 @@ struct Race {
         }
         for(auto &d:field) all.push_back(&d.car);
         for(int i=0;i<most;i++) garage.show(s,i,i<cars);
+        fx.clear(s,track);
         phase=mode==Duel?Grid:Run;
         clock=0;
         lightsOut=2.4f+5+.5f+1.3f*float(std::random_device{}()%1000)/1000;
@@ -396,11 +385,14 @@ struct Race {
         auto &k=input.keys;
         const auto stick=wi::input::GetAnalog(wi::input::GAMEPAD_ANALOG_THUMBSTICK_L);
         const float gas=wi::input::GetAnalog(wi::input::GAMEPAD_ANALOG_TRIGGER_R).x,stop=wi::input::GetAnalog(wi::input::GAMEPAD_ANALOG_TRIGGER_L).x;
-        const float push=k['W']||k[VK_UP]?1.f:0.f,slow=k['S']||k[VK_DOWN]||k[VK_SPACE]?1.f:0.f;
+        const float push=k['W']||k[VK_UP]?1.f:0.f,slow=k['S']||k[VK_DOWN]?1.f:0.f;
+        const bool loose=k[VK_SPACE] || wi::input::Down(wi::input::GAMEPAD_BUTTON_XBOX_R1);
         const float turn=float((k['D']||k[VK_RIGHT])-(k['A']||k[VK_LEFT]));
         auto toward=[](float now,float goal,float step) {return now+std::clamp(goal-now,-step,step);};
         c.throttle=std::max(gas,toward(c.throttle,push,dt*(push>c.throttle?5.f:9.f)));
         c.brake=std::max(stop,toward(c.brake,slow,dt*(slow>c.brake?6.f:10.f)));
+        c.hand=toward(c.hand,loose?1.f:0.f,dt*12);
+        c.coast=!help && turn==0 && fabsf(stick.x)<=.08f;
         if(fabsf(stick.x)>.08f) {
             const float x=(fabsf(stick.x)-.08f)/.92f;
             c.steer=(stick.x>0?1.f:-1.f)*powf(x,1.6f);
@@ -485,6 +477,7 @@ struct Race {
                 d.car.held=wait;
                 const bool self=d.human && !automatic && !d.finish;
                 if(!self) {
+                    d.car.hand=0; d.car.coast=false;
                     // The field stays together a little: leaders ease off, stragglers push.
                     const float gap=mode==Duel && !d.human?d.progress(length)-me().progress(length):0;
                     d.pilot.skill=(d.human?.97f:d.skill)*(1-.025f*std::clamp(gap/260,-1.f,1.f))*(d.finish?.72f:1);
@@ -588,6 +581,9 @@ struct Race {
             pitch=atan2f(at.y-eye.y,hypotf(at.x-eye.x,at.z-eye.z));
         };
         closeUp=.3f; tilt=0;
+        // For a moment after a jump the camera still settles.
+        cut=std::max(0.f,cut-dt);
+        if(const int now=int(view)*2+back;now!=seen) {seen=now; cut=.18f; fov=view==Roll?70.f:view==Helmet?76.f:68.f;}
         if(phase==Menu) {
             orbit+=dt*.16f;
             const float a=c.yaw+2.5f+orbit;
@@ -608,11 +604,16 @@ struct Race {
             return;
         }
         shake=ease(shake,std::max(c.hit*.9f,c.rumble*.35f),14,dt);
-        const float jolt=shake*.02f*sinf(clock*71),jolt2=shake*.016f*sinf(clock*93+1);
+        // Above two hundred the air shakes the camera a little.
+        const float air=.0032f*ramp(48,90,speed);
+        const float jolt=shake*.02f*sinf(clock*71)+air*(sinf(clock*83)+sinf(clock*131+2)),jolt2=shake*.016f*sinf(clock*93+1)+air*.8f*sinf(clock*107+1);
         const float flip=back?3.14159265f:0;
         // The camera trails the car's nose a little and leads into the slide.
-        const float course=speed>4?c.yaw+atan2f(c.slide,std::max(c.speed,4.f))*.5f:c.yaw;
-        behind+=wrapAngle(course-behind)*(1-expf(-(9.f+speed*.07f)*dt));
+        // In a drift it looks along the way, so the car shows its side.
+        const float slip=speed>4?atan2f(c.slide,std::max(c.speed,4.f)):0,course=c.yaw+slip*(.5f+.18f*c.drift);
+        behind+=wrapAngle(course-behind)*(1-expf(-(9.f+speed*.07f-4.f*c.drift)*dt));
+        // It falls back while the car pulls and comes close when it brakes.
+        pull=ease(pull,std::clamp(c.ax,-22.f,14.f),3.2f,dt);
         behind=wrapAngle(behind);
         const float rush=ramp(15,92,speed);
         const float slope=c.roadPitch;
@@ -633,22 +634,22 @@ struct Race {
             return;
         }
         if(use==Chase || use==Far_) {
-            const float away=(use==Chase?5.4f:8.2f)+.7f*rush-c.ax*.012f,high=use==Chase?1.52f:2.35f;
+            const float away=(use==Chase?5.3f:8.1f)+.55f*rush+pull*(pull>0?.045f:.020f),high=(use==Chase?1.52f:2.35f)-.20f*rush;
             const float turn=behind+flip;
             eye=local(0,high-away*slope*(back?-1.f:1.f)+jolt,-away,turn);
             // Stay above ground behind a crest or a bank.
             const auto spot=track.locate(eye.x,eye.z,c.at.i);
             eye.y=std::max(eye.y,(c.wild?track.stand(eye.x,eye.z,float(c.y)):track.height(eye.x,eye.z,spot))+.45f);
             look(local(jolt2,.78f+4*slope*(back?-1.f:1.f),4,turn));
-            fov=ease(fov,60+13*rush,5,dt);
+            fov=ease(fov,59+19*powf(rush,.85f),4,dt);
         } else if(use==Roll || use==Helmet) {
             const bool top=use==Roll;
             const float lean=c.roadPitch+c.pitch;
             eye=local(0,(top?1.18f:.87f)+(top?-.55f:.20f)*lean+jolt*.6f,top?-.55f:.20f,c.yaw);
-            yaw=c.yaw+flip+jolt2*.2f; pitch=(back?-1.f:1.f)*lean-(top?.075f:.045f);
+            yaw=c.yaw+slip*.45f*c.drift+flip+jolt2*.2f; pitch=(back?-1.f:1.f)*lean-(top?.075f:.045f);
             tilt=c.roadRoll-c.roll;
             if(back) eye=local(0,1.25f,-1.1f,c.yaw);
-            fov=ease(fov,(top?64:70)+10*rush,5,dt); closeUp=.08f;
+            fov=ease(fov,(top?64:70)+14*powf(rush,.85f),4,dt); closeUp=.08f;
         } else {
             constexpr float gap=230;
             const float s=(floorf(track.since(c.at.s)/gap)+.55f)*gap+track.start;
@@ -662,6 +663,13 @@ struct Race {
             const float away=hypotf(cx-eye.x,cz-eye.z);
             fov=std::clamp(2*atanf(5.2f/std::max(away,4.f))*57.3f,9.f,62.f);
         }
+    }
+    // Shutter of the motion blur in the units of the engine: 18 is a short one, 64 half of a frame at 60 a second.
+    float shutter() const {
+        if(field.empty() || phase==Menu) return 18;
+        const auto &c=me().car;
+        // A turning camera and a jump to another view blur enough by themselves.
+        return cut>0?3.f:18+18*ramp(25,80,hypotf(c.speed,c.slide))*(1-.7f*c.drift);
     }
     void apply(wi::scene::CameraComponent &cam,runtime::FlyCamera &fly) const {
         fly.pos=eye; fly.yaw=yaw; fly.pitch=pitch;
@@ -696,21 +704,6 @@ struct Race {
             }
         }
         garage.show(s,most,visible);
-        const auto &c=me().car;
-        const float v=fabsf(c.speed);
-        const float skid=ramp(.10f,.24f,fabsf(c.slipRear))*ramp(5,18,v),dust=c.grass*ramp(6,25,v),puff=phase==Menu || paused?0:std::max({skid,dust,c.hit>.3f?.6f:0.f});
-        for(int k=0;k<2;k++) {
-            auto &e=*s.emitters.GetComponent(smoke[k]);
-            e.count=puff*150;
-            const auto [px,pz]=c.point(k?.79f:-.79f,-1.75f);
-            const auto [vx,vz]=c.velocity(0,0);
-            e.velocity={vx*.35f,.7f,vz*.35f};
-            auto &tr=*s.transforms.GetComponent(smoke[k]);
-            tr.ClearTransform();
-            tr.Scale(P{.25f,.08f,.25f});
-            tr.Translate(P{float(px),c.y+.10f,float(pz)});
-            s.materials.GetComponent(smoke[k])->SetBaseColor(dust>skid?XMFLOAT4{.42f,.36f,.25f,.20f}:XMFLOAT4{.80f,.80f,.82f,.15f});
-        }
         lead(s);
         const int lit=phase==Grid && clock<lightsOut?std::clamp(int(clock-2.4f)+(clock>2.4f?1:0),0,5):0;
         for(size_t k=0;k<lamps.size();k++) s.objects.GetComponent(lamps[k])->SetRenderable(int(k)<lit);
@@ -830,6 +823,7 @@ struct Race {
         if(paused) {
             // The picture stands still below the page of Pages.h.
             if(phase==Menu) camera(dt);
+            fx.quiet(s);
             draw(s);
             noise(dt);
             return;
@@ -863,6 +857,7 @@ struct Race {
         if(!automatic && !me().finish) controls(input,dt);
         const int before=std::clamp(int(clock-2.4f)+(clock>2.4f?1:0),0,5);
         simulate(dt*tempo);
+        fx.update(s,track,all,eye,dt*tempo,sound);
         if(phase==Grid) {
             const int after_=std::clamp(int(clock-2.4f)+(clock>2.4f?1:0),0,5);
             if(after_>before) beep(660,.16f);

@@ -135,6 +135,10 @@ endforeach()
 add_custom_command(OUTPUT ${car_files}
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/car.py" "${CMAKE_CURRENT_SOURCE_DIR}/V27-Twin.glb" "${CMAKE_BINARY_DIR}/Serein"
     DEPENDS Tools/car.py V27-Twin.glb VERBATIM)
+set(effect_files "${CMAKE_BINARY_DIR}/Serein/Skid.dds" "${CMAKE_BINARY_DIR}/Serein/Flame.png" "${CMAKE_BINARY_DIR}/Serein/Smoke.png")
+add_custom_command(OUTPUT ${effect_files}
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/effects.py" "${CMAKE_BINARY_DIR}/Serein"
+    DEPENDS Tools/effects.py Tools/cutout.py VERBATIM)
 set(typeface "${CMAKE_BINARY_DIR}/Serein/Serein.ttf" "${CMAKE_BINARY_DIR}/Serein/SereinSlant.ttf")
 add_custom_command(OUTPUT ${typeface}
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/typeface.py" "${CMAKE_BINARY_DIR}/Serein"
@@ -150,7 +154,7 @@ file(GLOB recordings CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Audio
 add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Serein/Sound.bin"
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/sound.py" "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Audio" "${CMAKE_BINARY_DIR}/Serein"
     DEPENDS Tools/sound.py ${recordings} VERBATIM)
-add_custom_target(RaceData DEPENDS ${race_files} ${car_files} ${typeface} ${display_files} "${CMAKE_BINARY_DIR}/Serein/Sound.bin")
+add_custom_target(RaceData DEPENDS ${race_files} ${car_files} ${effect_files} ${typeface} ${display_files} "${CMAKE_BINARY_DIR}/Serein/Sound.bin")
 add_dependencies(RaceData LakeData)
 add_dependencies(LakeViewer RaceData)
 

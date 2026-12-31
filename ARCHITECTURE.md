@@ -25,6 +25,7 @@ Tools/car.py 產生 Car.bin 與 Car_*.png。Game/Car.h 在載入時簡化成六�
 Game/Race.h 每幀以至少 240 Hz 的小步計算車輛，流程為選單、發車、比賽、結束。Build/records.bin 存計時賽最佳成績、分段、每 10 公尺的時間與幽靈車軌跡。
 Tools/rails.py 讀 Circuit.bin 與 Meadow.bin 產生 Rails.bin，每個中心點兩個位元組，是左右護欄的高度（0 為沒有護欄，255 為全高）。
 Game/Drive.h 的 Solids 是 0.25 公尺的俯視距離格，另存樹幹的圓。Track::rails 是高度從路面算起的障礙，Track::rest 從地面算起，兩者在橋上與隧道上方不同。Race::obstacles 在載入時把建築、岩石與樹填進去。Track::floors 是 0.5 公尺格的地板高度（觀景台、廣場、停車場），Track::stand 取地形與可開上去的地板中較高的一個。Machine::wild 表示車在地形上而不在路面上。
+Tools/effects.py 產生 Skid.dds（胎痕不透明度，橫向為輪胎寬，縱向 2 公尺）、Flame.png（八格火焰，相加混合）與 Smoke.png。Game/Effects.h 的胎痕網格每片是獨立四邊形，28 個網格輪流覆寫，開局先沿走線在煞車區鋪舊胎痕。
 Tools/transit.py 產生 Transit.bin（鐵路、橋墩、洞口、纜線與塔柱）和 Sites.bin（整平後的用地高度格）。
 
 ## 介面、旗子與聲音

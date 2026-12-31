@@ -16,5 +16,6 @@ Everything else is [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
 | crowd, cheer | [Cheering and clapping crowd 1](https://freesound.org/people/AlaskaRobotics/sounds/221568/) by AlaskaRobotics | 5.0-10.4, 0.6-12.6 |
 | crash | [Car crash](https://freesound.org/people/squareal/sounds/237375/) by squareal | 0.33-3.4 |
 | hit | [Collision](https://freesound.org/people/qubodup/sounds/332058/) by qubodup | 0-0.9 |
+| pop | [Car antilag](https://freesound.org/people/modusmogulus/sounds/797835/) by modusmogulus, eleven bangs of .19 s each | 1.42-7.71 |
 
 The number in the name of an engine cut is its pitch in Hz: one bank of the V6 fires three times in two turns.

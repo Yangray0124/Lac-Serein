@@ -275,7 +275,7 @@ struct Viewer final : runtime::View
         // Everything around the cars slows down with them at the finish.
         const float pace=wi::renderer::GetGameSpeed();
         // The engine blurs by speed in scene time. In slow motion the shutter stays as short as it was.
-        setMotionBlurStrength(18.f*pace);
+        setMotionBlurStrength((racing?race.shutter():18.f)*pace);
         if(!racing && taps[VK_RETURN]) {route.touring=false; race.open(*scene); taps[VK_RETURN]=false;}
         // The game has its own keys. Only the moods and the function keys below stay.
         if(racing) taps[VK_HOME]=taps[VK_F4]=taps[VK_F8]=taps[VK_F11]=false;
@@ -378,6 +378,7 @@ struct Viewer final : runtime::View
     {
         if(!pipelineReady) return;
         flags.upload(*scene);
+        race.fx.upload(*scene);
         wi::RenderPath3D::Render();
     }
     void Compose(wi::graphics::CommandList cmd) const override

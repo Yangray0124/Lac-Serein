@@ -256,7 +256,7 @@ struct Hud {
             if(lit>0) q.picture("mark",mx-6,my-12,12,24,Brush::faded(tone,lit),a);
         }
         (void)R;
-        q.text(cx,cy-60,92,std::to_string(int(fabsf(c.speed)*3.6f+.5f)),white,Brush::Middle,.12f);
+        q.text(cx,cy-60,92,std::to_string(int(hypotf(c.speed,c.slide)*3.6f+.5f)),white,Brush::Middle,.12f);
         q.text(cx,cy+34,17,"KM/H",dim,Brush::Middle,.08f,2);
         q.text(cx,cy+66,64,c.speed<-.5f?"R":c.held?"N":std::to_string(c.gear),full?red:mint,Brush::Middle,.2f);
         // Brake to the left of the gear, throttle to the right.
@@ -296,9 +296,10 @@ struct Hud {
         q.alpha=b.alpha*hints;
         if(q.alpha<=.01f) return;
         const float y=1006;
-        q.veil("haze",b.W/2-560,y-60,1120,146,.25f,.5f);
-        float x=b.W/2-440;
+        q.veil("haze",b.W/2-650,y-60,1300,146,.25f,.5f);
+        float x=b.W/2-530;
         x=q.hint(x,y,{"W","A","S","D"},"DRIVE");
+        x=q.hint(x,y,{"SPACE"},"DRIFT");
         x=q.hint(x,y,{"C"},"CAMERA");
         x=q.hint(x,y,{"V"},"LOOK BACK");
         x=q.hint(x,y,{"R"},"BACK TO TRACK");

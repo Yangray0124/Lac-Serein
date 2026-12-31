@@ -8,6 +8,7 @@ namespace alpine {
 // Drives the game without anybody at the keys and photographs it.
 //   racetest          one race of a lap, seen from every camera
 //   racetest trial    time trial: two laps, ghost, reset, pause, saved record and every mood
+//   racetest drift    keys only: drifts through three bends, flames, sparks, a night start, and the numbers of every drift
 //   racetest land     keys only: a touch of the wheel, across the meadow and back, into the wood, a shortcut and the lake
 // "quick" ends the race after the first bends. Stretches between two pictures run faster than real time.
 struct RaceTest {
@@ -18,6 +19,7 @@ struct RaceTest {
     int waited=-1,frames=0;
     float worst=0;
     std::function<void(float)> drive;
+    std::string tape="race-sound.wav";
 
     void start(Race &race,wi::scene::Scene &s,runtime::Input &input,std::ostream &log,Moods &moods,std::function<void(size_t)> mood) {
         race.automatic=true; race.muted=false;
@@ -25,7 +27,8 @@ struct RaceTest {
         race.records="records-test.bin";
         race.bestLap=0; race.bestAt.clear(); race.ghost.clear();
         race.laps=0;
-        if(wi::arguments::HasArgument("land")) {land(race,s,input,log); return;}
+        if(wi::arguments::HasArgument("land")) {tape="land-sound.wav"; land(race,s,input,log); return;}
+        if(wi::arguments::HasArgument("drift")) {tape="drift-sound.wav"; drift(race,s,input,log,moods,mood); return;}
         if(!wi::arguments::HasArgument("trial")) {
             race.mode=Race::Duel;
             race.begin(s);
@@ -39,6 +42,7 @@ struct RaceTest {
                 steps.push_back({name,[] {},-1000-t,1});
             return;
         }
+        tape="trial-sound.wav";
         race.mode=Race::Trial;
         race.begin(s);
         auto view=[&race](Race::View v) {return [&race,v] {race.view=v;};};
@@ -64,6 +68,64 @@ struct RaceTest {
             log<<"keys W and A: throttle "<<race.me().car.throttle<<", brake "<<race.me().car.brake<<", wheel "<<race.keys.held<<std::endl;
             input.keys['W']=input.keys['A']=false;
         },-20.f-11*moods.list.size(),4});
+    }
+    void drift(Race &race,wi::scene::Scene &s,runtime::Input &input,std::ostream &log,Moods &moods,std::function<void(size_t)> mood) {
+        race.automatic=false; race.help=false;
+        race.mode=Race::Free; race.view=Race::Chase;
+        race.begin(s);
+        // Bend from a to b, speed at its start and the moment on the clock.
+        struct Bend { float when,a,b,v; };
+        drive=[&race,&input,&log,bend=-1,key=0,done=false,since=0.f,before=0.f,peak=0.f,wide=0.f,held=0.f](float t) mutable {
+            static constexpr Bend bends[]={{0,2658,2784,33},{8,3080,3260,42},{17,7350,7528,37},{26,293,900,0},{35,9560,9900,80}};
+            for(int k:{int('W'),int('S'),VK_LEFT,VK_RIGHT,VK_SPACE}) input.keys[k]=false;
+            auto &c=race.me().car;
+            const auto &track=race.track;
+            auto end=[&] {if(bend>=0 && bend<3) log<<"drift "<<bend<<": space for "<<held<<" s, at most "<<peak*57.3f<<" degrees and "<<wide<<" m from the middle, now "<<hypotf(c.speed,c.slide)*3.6f<<" km/h"<<(done && !c.wild && wide<9?"":", FAILED")<<std::endl;};
+            for(int k=bend+1;k<int(std::size(bends));k++) if(t>=bends[k].when) {
+                end();
+                bend=k; done=false; peak=wide=held=0; key=0; since=0;
+                const auto &b=bends[k];
+                const float sign=track.value(track.bend,(b.a+b.b)/2)>0?1.f:-1.f;
+                c.put(track,k==3?track.start-7:b.a-22-b.v*1.1f,k<3?-sign*1.5f:-2,b.v);
+                race.keys={}; race.yaw=race.behind=c.yaw;
+            }
+            const auto &b=bends[bend];
+            const float v=hypotf(c.speed,c.slide),dt=t-before;
+            before=t; since+=dt;
+            input.keys['W']=bend>2 || v<=b.v+1;
+            if(bend>2) return;
+            const float sign=track.value(track.bend,(b.a+b.b)/2)>0?1.f:-1.f,s=c.at.s;
+            // Both keys until the nose points out of the bend, then only touches.
+            const float out=wrapAngle(c.yaw-track.heading(b.b+12))*sign;
+            const bool space=!done && s>b.a-12;
+            if(space && out>-.03f) done=true;
+            int want=0;
+            if(space) want=1;
+            else if(done) {const float e=wrapAngle(c.yaw-track.heading(s+v*.45f))*sign-(sign-c.at.side)*sign*.012f; want=fabsf(e)<.05f?0:e>0?-1:1;}
+            else {const auto q=track.place(s+6+.55f*v,0); const float miss=wrapAngle(atan2f(float(q.x-c.x),float(q.z-c.z))-c.yaw)*sign; want=fabsf(miss)<.03f?0:miss>0?1:-1;}
+            if(want!=key && since>.06f) {key=want; since=0;}
+            if(key) input.keys[key*sign>0?VK_RIGHT:VK_LEFT]=true;
+            input.keys[VK_SPACE]=space;
+            held+=space?dt:0;
+            peak=std::max(peak,fabsf(atan2f(c.slide,std::max(c.speed,1.f)))); wide=std::max(wide,fabsf(c.at.side));
+        };
+        auto view=[&race](Race::View v) {return [&race,v] {race.view=v;};};
+        auto burn=[&race](float power) {race.fx.ignite(race.fx.burns[0],power); race.fx.burns[0].hold=.4f;};
+        steps.push_back({"drift-in",view(Race::Chase),2.75f,2});
+        steps.push_back({"drift-mid",view(Race::Chase),3.3f,2});
+        steps.push_back({"drift-out",[burn] {burn(.9f);},3.9f,4});
+        steps.push_back({"drift-behind",[&input] {input.keys['V']=true;},5.0f,14});
+        steps.push_back({"drift-far",[&race,&input] {input.keys['V']=false; race.view=Race::Far_;},10.3f,14});
+        steps.push_back({"drift-far2",view(Race::Far_),11.4f,2});
+        steps.push_back({"drift-side",view(Race::Trackside),12.0f,14});
+        steps.push_back({"drift-helmet",view(Race::Helmet),19.1f,14});
+        steps.push_back({"drift-roll",view(Race::Roll),19.9f,14});
+        steps.push_back({"drift-night",[&race,mood,n=moods.list.size()] {race.view=Race::Chase; mood(n-1);},23.5f,2});
+        steps.push_back({"drift-launch",[] {},26.9f,2});
+        steps.push_back({"drift-flame",[burn] {burn(1);},28.2f,4});
+        steps.push_back({"drift-fast",[mood] {mood(0);},36.4f,14});
+        steps.push_back({"drift-sparks",[&race,burn] {race.fx.scratch=.5f; burn(.8f);},37.4f,8});
+        steps.push_back({"drift-marks",[&race,&input] {input.keys['V']=false; race.view=Race::Far_;},38.3f,14});
     }
     void land(Race &race,wi::scene::Scene &s,runtime::Input &input,std::ostream &log) {
         race.automatic=false; race.help=false;
@@ -197,7 +259,7 @@ struct RaceTest {
             for(auto &o:race.field) log<<"Car "<<o.team<<" place "<<o.place<<" best "<<o.best<<" finish "<<(o.finish?o.finish-race.lightsOut:0)<<std::endl;
             log<<"slowest average "<<1/worst<<" FPS"<<std::endl;
             on=false;
-            race.sound.save(race.mode==Race::Duel?"race-sound.wav":race.mode==Race::Trial?"trial-sound.wav":"land-sound.wav");
+            race.sound.save(tape);
             return false;
         }
         if(++frames>40) worst=std::max(worst,1/std::max(fps,1.f));

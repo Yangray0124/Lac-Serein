@@ -19,7 +19,7 @@ RATE = 44100
 # Pitch to look for around. All pieces come from one drive through the gears.
 ENGINE: dict[str, float] = {'v6-080': 78, 'v6-100': 97, 'v6-104': 103.5, 'v6-120': 120, 'v6-160': 161, 'v6-200': 207, 'v6-225': 222}
 LOOPS: dict[str, float] = {'wind': 1.2, 'tyre': .5, 'dirt': 1.0, 'crowd': 1.2}
-SHOTS: tuple[str, ...] = ('cheer', 'crash', 'hit')
+SHOTS: tuple[str, ...] = ('cheer', 'crash', 'hit', 'pop')
 BANDS = np.geomspace(90, 16000, 49)
 
 

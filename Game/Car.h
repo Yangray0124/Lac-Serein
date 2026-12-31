@@ -190,6 +190,13 @@ struct Garage {
         p.braking=m.brake>.05f || m.held;
         return p;
     }
+    // A point of the body in the world.
+    static P fix(const Pose &p,P at) {
+        const XMVECTOR road=XMQuaternionRotationRollPitchYaw(-p.roadPitch,p.yaw,-p.roadRoll),body=XMQuaternionMultiply(XMQuaternionRotationRollPitchYaw(-p.pitch,0,p.roll),road);
+        P o;
+        XMStoreFloat3(&o,XMVectorSet(float(p.x),p.y,float(p.z),0)+XMVector3Rotate(XMLoadFloat3(&at),body));
+        return o;
+    }
     void place(Scene &s,int index,const Pose &p) const {
         const XMVECTOR road=XMQuaternionRotationRollPitchYaw(-p.roadPitch,p.yaw,-p.roadRoll);
         const XMVECTOR body=XMQuaternionMultiply(XMQuaternionRotationRollPitchYaw(-p.pitch,0,p.roll),road);

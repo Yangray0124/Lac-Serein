@@ -244,12 +244,18 @@ struct Machine {
     static constexpr float half=1.0f, nose=2.62f, tail=2.05f, idle=3200, limit=11800;
     static constexpr float reach[8]={23,32,42,52,62,73,84,96};
     // Driver input: steering from -1 (left) to 1, pedals from 0 to 1.
-    float steer=0,throttle=0,brake=0;
-    bool held=false;
+    // hand is the handbrake that sets the tail loose, coast means that nobody touches the steering.
+    float steer=0,throttle=0,brake=0,hand=0;
+    bool held=false,coast=false;
+    // How far the tail is loose, and whether the car still slides from a drift.
+    float drift=0;
+    bool sliding=false;
     double x=0,z=0;
     float y=0,yaw=0,speed=0,slide=0,turn=0;
     float angle=0,rpm=idle,pitch=0,roll=0,roadPitch=0,roadRoll=0,ax=0,ay=0;
     float slipFront=0,slipRear=0,spin[4]{};
+    // Where the body last touched something, across and along the car.
+    float touchX=0,touchZ=0;
     int gear=1;
     float shift=0,hit=0,rumble=0,grass=0;
     // Away from the road the car stands on the land. gap is the air below it, wet the depth of the water.
@@ -264,8 +270,8 @@ struct Machine {
         const auto p=track.place(s,side);
         x=p.x; z=p.z; yaw=track.heading(s);
         speed=velocity; slide=turn=angle=pitch=roll=ax=ay=0;
-        steer=throttle=brake=0;
-        wild=false; rise=gap=wet=skipped=strayed=0; home=track.lap(s);
+        steer=throttle=brake=hand=drift=0;
+        wild=sliding=coast=false; rise=gap=wet=skipped=strayed=0; home=track.lap(s);
         gear=1;
         while(gear<8 && speed>reach[gear-1]*.93f) gear++;
         at=track.locate(x,z,track.index(s));
@@ -333,6 +339,19 @@ struct Machine {
         // The wheels come back to the middle faster than they turn in.
         const float aim=std::clamp(steer,-1.f,1.f)*wide,quick=(aim*angle<=0 || fabsf(aim)<fabsf(angle)?5.2f:2.6f)*dt;
         angle+=std::clamp(aim-angle,-quick,quick);
+        // The handbrake frees the tail. It takes hold again more slowly than it lets go.
+        const float free=hand*ramp(6,11,speed)*(gap>.1f?0:1);
+        drift+=(free-drift)*(1-expf(-(free>drift?11.f:3.6f)*dt));
+        if(drift<.004f && free<=0) drift=0;
+        // Direction of the nose against the way the car really moves, to the right positive.
+        const float lead=speed>1?-atan2f(slide,speed):0,inside=std::clamp(steer*(lead<0?-1.f:1.f)*ramp(.02f,.10f,fabsf(lead)),-1.f,1.f);
+        sliding=drift>.3f || (sliding && fabsf(lead)>.035f && speed>5);
+        if(drift>0) {
+            // The front wheels point where the car goes, a little to the inside.
+            const float path=atan2f(slide+front*turn,std::max(speed,2.f)),lean=std::clamp(lead*1.1f+steer*.06f,-.13f,.13f);
+            const float into=angle+std::clamp(std::clamp(path+lean,-.62f,.62f)-angle,-5.5f*dt,5.5f*dt);
+            angle+=(into-angle)*std::min(1.f,drift*1.6f);
+        }
 
         // Gearbox. A short cut in drive marks every change.
         shift=std::max(0.f,shift-dt);
@@ -342,6 +361,8 @@ struct Machine {
             else if(gear>1 && v<reach[gear-2]*(throttle>.6f?.78f:.70f)) {gear--; shift=.09f;}
         }
         if(held || speed<2) rpm=std::max(rpm,idle+(limit*.72f-idle)*throttle);
+        // Spinning wheels let the engine race.
+        rpm=std::min(limit*1.f,rpm*(1+.22f*drift*throttle));
 
         const float engine=power*(1-.35f*powf(std::max(0.f,rpm/limit-.93f)/.07f,2));
         float push=throttle*(shift?0:engine/std::max(v,11.f));
@@ -354,11 +375,12 @@ struct Machine {
         }
         if(held) {push=0; stop=mass*20;}
         else if(throttle<.05f && speed>1) stop+=520+rpm*.09f;
+        stop+=hand*(1-throttle*ramp(3,8,v))*mass*(v<8?7.f:2.6f)*std::min(1.f,v/2);
         const float roof=grip*loadRear,nosed=grip*loadFront;
         const float way=speed>=0?1.f:-1.f, fade=std::min(1.f,v/.4f);
         // Traction control and anti-lock brakes hold back what the tyres cannot take.
         // The rear tyres keep what they need to hold the car in the bend.
-        const float lent=std::min(1.f,fabsf(slipRear)/.115f),spare=roof*sqrtf(1-.93f*lent*lent);
+        const float lent=std::min(1.f,fabsf(slipRear)/.115f),spare=roof*std::max(sqrtf(1-.93f*lent*lent),.55f*drift);
         const float driveRear=std::clamp(push,-spare*.93f,spare*.93f)-way*fade*std::min(stop*.40f,spare*.86f);
         const float driveFront=-way*fade*std::min(stop*.60f,nosed*.90f);
 
@@ -372,11 +394,23 @@ struct Machine {
         const float sideFront=side(slipFront,17.5f,loadFront,driveFront);
         const float sideRear=side(slipRear,21.f,loadRear,driveRear);
 
+        // Pulling the other way in a drift lets the car run straighter. Into a bend the tyres hold as much as the bend asks for.
+        float deep=.26f;
+        if(drift>0 && inside>0 && !wild) {
+            const float v2=speed*speed+slide*slide,over=wrapAngle(yaw-lead-at.yaw),s=at.s+6+v*.22f,part=std::max(8.f,v*.2f);
+            const float bent=wrapAngle(track.heading(s+part)-track.heading(s-part))/(2*part),way_=lead<0?-1.f:1.f;
+            const float need=v2*bent+(way_*1.2f-at.side)*1.1f-sqrtf(v2)*sinf(over)*1.7f;
+            deep=std::clamp(need*way_*mass/std::max(fabsf(sideRear+sideFront),mass),.40f,1.40f)-1;
+        }
+        // Once the handbrake is off the tyres dig in and the slide ends soon.
+        const float bite=1+drift*(inside>0?deep*inside:.62f*inside)+(sliding?.55f*(1-drift)*ramp(.05f,.25f,fabsf(lead)):0);
         const float c=cosf(angle),s=sinf(angle);
         const float resist=drag*speed*v+way*fade*(130+grass*mass*1.1f*(gap>.1f?0:1)+mass*std::min(wet*30,24.f));
         const float climb=mass*9.81f*(wild?sinf(roadPitch):sinf(atanf(at.grade))*cosf(wrapAngle(yaw-at.yaw)));
-        const float ahead=(driveRear+driveFront*c-sideFront*s-resist-climb)/mass-haul;
-        const float across=(sideRear+sideFront*c+driveFront*s)/mass+(wild?9.81f*sinf(roadRoll):0);
+        // Sideways tyres cost speed. The engine makes up for a part of it.
+        const float kept=drift*throttle*.55f*std::max(0.f,(sideRear+sideFront)*bite*sinf(lead));
+        const float ahead=(driveRear+driveFront*c-sideFront*bite*s-resist-climb+kept)/mass-haul;
+        const float across=((sideRear+sideFront*c)*bite+driveFront*s)/mass+(wild?9.81f*sinf(roadRoll):0);
         ax+=(ahead-ax)*std::min(1.f,dt*22);
         ay+=(across-ay)*std::min(1.f,dt*22);
         float dv=ahead+turn*slide, du=across-turn*speed;
@@ -384,6 +418,12 @@ struct Machine {
         // Stability control eases the car back when the tail steps out.
         const float want=speed*tanf(angle)/(base*(1+speed*speed/5200)), loose=ramp(.05f,.16f,fabsf(slipRear));
         dr+=(std::clamp(want,-grip*12/u,grip*12/u)-turn)*(1.1f+6.5f*loose);
+        if(const float hold=std::max(drift,sliding && coast?.6f:0.f);hold>0) {
+            // The keys choose the angle of the drift. Without one the nose keeps its direction and the slide runs out.
+            const float curve=(across*cosf(lead)+ahead*sinf(lead))/std::max(speed,6.f),most=.66f-.26f*ramp(28,80,v);
+            const float go=std::clamp((steer*most-lead)*(inside<0?3.4f:4.2f),-1.9f,1.9f);
+            dr+=hold*(((curve+go)*drift*std::min(1.f,fabsf(steer)*1.4f)-turn)*9-dr);
+        }
         speed+=dv*dt; slide+=du*dt; turn+=dr*dt;
         if(held || (v<.5f && throttle<.05f && brake<.05f)) {speed*=1-std::min(1.f,6*dt); }
         // Below walking pace tyres simply roll where they point.
@@ -402,7 +442,7 @@ struct Machine {
         fence(track,dt);
 
         const float lock=stop*.6f>nosed*.9f?.82f:1.f;
-        for(int k=0;k<4;k++) spin[k]=fmodf(spin[k]+speed/.36f*dt*(k<2?lock:1),6.2831853f);
+        for(int k=0;k<4;k++) spin[k]=fmodf(spin[k]+speed/.36f*dt*(k<2?lock:1+drift*(.7f*throttle-.35f*(1-throttle))),6.2831853f);
         const bool edge=fabsf(at.side)+.9f>5.55f && fabsf(at.side)<6.9f && track.kerbs[at.i]&(at.side<0?1:2);
         rumble+=((edge?1.f:.55f*grass)*std::min(1.f,v/20)-rumble)*std::min(1.f,dt*18);
         hit=std::max(0.f,hit-dt*2.5f);
@@ -483,6 +523,7 @@ struct Machine {
             const float rub=std::clamp(slip*mass*.12f,-.22f*j,.22f*j);
             // The rail takes the push outward and scrubs along the side.
             push(j*nx-rub*nz,j*nz+rub*nx,across,along);
+            touchX=across; touchZ=along;
             turn=std::clamp(turn,-2.2f,2.2f);
             hit=std::max(hit,std::min(1.f,into/7));
         }
@@ -547,7 +588,7 @@ struct Keyboard {
         const float v=fabsf(car.speed),aid=ramp(4,12,v)*(car.speed>0);
         // A touch answers at once. After that the wheel turns more slowly, or holding the key a moment
         // too long would throw the car across the road.
-        const float rate=turn*held<0?14.f:turn==0?11.f:help?4.5f:fabsf(held)<.30f-.17f*ramp(18,75,v)?9.f:2.f-1.6f*ramp(18,75,v);
+        const float rate=turn*held<0?14.f:turn==0?11.f:car.hand>.1f?6.f:help?4.5f:fabsf(held)<.30f-.17f*ramp(18,75,v)?9.f:2.f-1.6f*ramp(18,75,v);
         held+=std::clamp(turn-held,-rate*dt,rate*dt);
         const float road=track.heading(car.at.s),off=wrapAngle(car.yaw-road);
         // How fast the car moves across the road.
@@ -563,15 +604,17 @@ struct Keyboard {
             keeping=across*way<.25f;
         }
         const float raw=(held<0?-1.f:1.f)*powf(fabsf(held),help?1.f:1.2f);
+        // In a drift the keys give the angle, and the direction of the nose afterwards stays.
+        if(car.hand>.1f || car.drift>.25f) {course=car.yaw; keeping=false; way=across<0?-1.f:1.f; return held;}
         if(aid<=0) return raw;
         if(!help || car.wild) {
             if(turn!=0) return raw;
             // Only a tail that slides out is caught.
-            const float slip=car.slide/std::max(v,8.f),over=slip-std::clamp(slip,-.05f,.05f);
+            const float slip=car.slide/std::max(v,8.f),over=car.sliding?0:slip-std::clamp(slip,-.05f,.05f);
             const float straight=wheel(car,wrapAngle(course-car.yaw)*6.5f+over*4);
             return raw+(straight-raw)*aid;
         }
-        if(fabsf(off)>.8f) return raw;
+        if(fabsf(off)>(car.sliding?1.5f:.8f)) return raw;
         // Up to five and a half metres a second to the side, off the road as well if the driver wants to.
         float want;
         if(turn!=0) want=held*std::min(5.5f,v*.24f); else want=std::clamp((lane-car.at.side)*2.2f,-2.5f,2.5f);

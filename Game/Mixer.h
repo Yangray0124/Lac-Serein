@@ -24,12 +24,14 @@ struct Mixer {
     Tone engine[voices];
     std::atomic<float> wind=0,speed=0,tyre=0,dirt=0,crowd=0,volume=0;
     // One-shots: the game writes a strength, the mixer takes it.
-    std::atomic<float> crash=0,hit=0,cheer=0,lamp=0,tick=0;
+    std::atomic<float> crash=0,hit=0,cheer=0,lamp=0,tick=0,pop=0;
+    // The bangs of the exhaust stand one after the other in their recording, each this long.
+    static constexpr int bang=8379;
     std::atomic<bool> hush=false;
 
     std::vector<Clip> motor;
     std::map<std::string,Clip> clips;
-    const Clip *windClip=nullptr,*tyreClip=nullptr,*dirtClip=nullptr,*crowdClip=nullptr,*cheerClip=nullptr,*crashClip=nullptr,*hitClip=nullptr;
+    const Clip *windClip=nullptr,*tyreClip=nullptr,*dirtClip=nullptr,*crowdClip=nullptr,*cheerClip=nullptr,*crashClip=nullptr,*hitClip=nullptr,*popClip=nullptr;
 
     void load(const std::string &path) {
         std::ifstream in(path,std::ios::binary);
@@ -53,7 +55,8 @@ struct Mixer {
         }
         if(motor.size()<2 || motor.size()>most) throw std::runtime_error("Engine recordings are missing in "+path);
         windClip=&clips.at("wind"); tyreClip=&clips.at("tyre"); dirtClip=&clips.at("dirt"); crowdClip=&clips.at("crowd");
-        cheerClip=&clips.at("cheer"); crashClip=&clips.at("crash"); hitClip=&clips.at("hit");
+        cheerClip=&clips.at("cheer"); crashClip=&clips.at("crash"); hitClip=&clips.at("hit"); popClip=&clips.at("pop");
+        if(popClip->frames<bang*2) throw std::runtime_error("Too few bangs in "+path);
     }
 
 private:
@@ -78,7 +81,8 @@ private:
     struct Loop { double at=0,old=0; float fade=1,wait=0,gain=0,low[2]{}; bool on=false; };
     struct Shot { double at=-1; float gain=0,pace=1; };
     Loop windLoop,tyreLoop,dirtLoop,crowdLoop;
-    Shot cheerShot,crashShot,hitShot;
+    Shot cheerShot,crashShot,hitShot,popShot[3];
+    int popNext=0,popLast=0;
     float airGain=0,airSpeed=0,tyreGain=0,dirtGain=0,crowdGain=0,main=0,quiet=1;
     float lampAge=1,lampGain=0,lampPhase=0,tickAge=1,tickGain=0;
     std::vector<float> echo=std::vector<float>(8192,0.f);
@@ -163,6 +167,23 @@ private:
         if(s.at>=c.frames-1) s.at=-1;
     }
 
+    // Never the same bang twice in a row.
+    void burst(float *out) {
+        if(const float now=pop.exchange(0);now>0) {
+            const int all=popClip->frames/bang;
+            popLast=(popLast+1+int(chance()*(all-1)))%all;
+            popShot[popNext]={double(popLast)*bang,now,.80f+.28f*chance()};
+            popNext=(popNext+1)%3;
+        }
+        for(auto &s:popShot) {
+            if(s.at<0) continue;
+            for(int k=0;k<2;k++) out[k]+=sample(*popClip,s.at,k)*s.gain;
+            const int before=int(s.at)/bang;
+            s.at+=s.pace;
+            if(int(s.at+2)/bang!=before) s.at=-1;
+        }
+    }
+
 public:
     // Stereo frames, one after the other.
     void fill(float *out,int frames) {
@@ -190,6 +211,7 @@ public:
             shoot(cheerShot,*cheerClip,cheer,1,mix);
             shoot(crashShot,*crashClip,crash,1,mix);
             shoot(hitShot,*hitClip,hit,.8,mix);
+            burst(mix);
 
             // The horn of the start lamps and the tick of a menu fade out by themselves.
             if(const float now=lamp.exchange(0);now>0) {lampAge=0; lampGain=now; }
