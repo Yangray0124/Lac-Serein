@@ -75,7 +75,8 @@ struct Viewer final : runtime::View
     void sharpen(bool full) {
         fast=!full;
         wi::renderer::SetShadowProps2D(fast?1152:1536);
-        resolutionScale=fast?2.f/3.f:1.f;
+        // A cover is drawn larger and scaled down.
+        resolutionScale=fast?2.f/3.f:wi::arguments::HasArgument("cover")?1.5f:1.f;
         setFSRSharpness(.28f);
         setFSREnabled(fast);
     }
@@ -284,6 +285,7 @@ struct Viewer final : runtime::View
         pages.readOnly=review || roadside || forestCheck || look || harbour || specimens || survey || bench || raceTest.on || !shots.empty() || wi::arguments::HasArgument("verify") || wi::arguments::HasArgument("pages") || wi::arguments::HasArgument("film");
         pages.read();
         if(wi::arguments::HasArgument("film")) {
+            film.cover=wi::arguments::HasArgument("cover");
             film.create(wi::arguments::HasArgument("draft"),wi::arguments::HasArgument("patch"));
             film.weather=[this](const std::string &name) {for(size_t k=0;k<moods.list.size();k++) if(moods.list[k].name==name && k!=moods.current) {wi::graphics::GetDevice()->WaitForGPU(); moods.apply(*scene,*this,k);}};
             film.trains=[this](float t) {railway.time=cableway.time=t;};

@@ -13,6 +13,9 @@ namespace alpine {
 // "film patch" takes only the shots numbered in Build/film-shots.txt and runs through the rest without a picture, for a repair of an earlier film.
 // The race is the same every time. The pictures go to film-patch.mp4 one shot after the other, the sound of the whole film to film-sound.wav,
 // and film-cuts.txt says where everything belongs. film-cars.txt holds the place of every car, for finding a spot where they pass.
+// "film cover" takes the single pictures listed in Build/cover.txt from the same race, without anything written on them, as cover-01.png and so on.
+// A line holds the race clock in seconds, the mood, the camera and where it looks, each in metres to the right of the car, above the road and ahead,
+// then the field of view and, if the train and the cable car matter, their clock.
 struct Film {
     using P=DirectX::XMFLOAT3;
     static constexpr int width=1920,height=1080,ring=3;
@@ -36,12 +39,29 @@ struct Film {
     struct Try { int shot=0; std::vector<float> values; };
     std::vector<Try> trials;
     std::ofstream cuts,cars;
+    struct Photo { float clock=0; std::string mood; P eye{},at{}; float fov=40,trains=-1; };
+    bool cover=false,posed=false,due=false;
+    std::vector<Photo> photos;
+    static constexpr int run_up=12;
     std::function<void(const std::string&)> weather;
     std::function<void(float)> trains;
 
     static Shot car(float from,const char *mood,int view) {return {from,mood,Car,view,{},{},0,-1};}
     void create(bool rough,bool some) {
         on=true; draft=rough; fps=rough?10:60; patch=some;
+        if(cover) {
+            std::ifstream in("cover.txt");
+            for(std::string line;std::getline(in,line);) {
+                std::istringstream words(line);
+                Photo p;
+                if(!(words>>p.clock>>p.mood>>p.eye.x>>p.eye.y>>p.eye.z>>p.at.x>>p.at.y>>p.at.z>>p.fov)) continue;
+                if(!(words>>p.trains)) p.trains=-1;
+                photos.push_back(p);
+            }
+            if(photos.empty()) throw std::runtime_error("cover.txt is missing or empty");
+            std::stable_sort(photos.begin(),photos.end(),[](const Photo &a,const Photo &b) {return a.clock<b.clock;});
+            return;
+        }
         if(patch) {
             std::ifstream in("film-shots.txt");
             for(std::string line;std::getline(in,line);) {
@@ -99,16 +119,37 @@ struct Film {
         race.sound.manual();
         launch();
         rolling=true;
+        if(cover) {index=0; race.quiet=0; return;}
         cuts.open("film-cuts.txt"); cars.open("film-cars.txt");
     }
+    // Runs the race up to shortly before a picture, lets the view settle, and drives the last frames so that wheels and road have their speed.
+    std::pair<float,float> pose(Race &race) {
+        if(due) {due=false; posed=false; index++;}
+        if(done()) return {0,0};
+        const auto &p=photos[index];
+        race.shown=2; race.guide=false; race.outside.fov=0;
+        if(!posed && frames>=int((lamps+p.clock)*fps+.5f)-run_up) {
+            if(p.trains>=0) trains(p.trains);
+            const bool change=index==0 || photos[index-1].mood!=p.mood;
+            if(change) weather(p.mood);
+            race.still={p.eye,p.at,p.fov};
+            posed=true; settle=change?140:60; left=run_up;
+            return {0,0};
+        }
+        frames++;
+        if(posed && --left==0) due=true;
+        return {1.f/fps,1.f/fps};
+    }
+    int left=0;
     bool shown() const {return !patch || wanted.count(index);}
     // True while the film runs through a shot that nobody asked for.
-    bool hurry() const {return rolling && !done() && (index<0 || !shown());}
+    bool hurry() const {return rolling && !done() && (cover?!posed:index<0 || !shown());}
     // Moves the film on by one picture. Gives the time that passes for everything that moves by itself, and for the race.
     std::pair<float,float> step(Race &race,const Boats &boats,runtime::Input &input) {
         if(!rolling) return {0,0};
         // After a cut the picture settles: detail streams in, and light and edges find their level. Nobody sees that.
         if(settle>0) {settle--; return {0,0};}
+        if(cover) return pose(race);
         const float dt=1.f/fps;
         if(index>=0) now=float(++frames)/fps;
         int k=index;
@@ -173,13 +214,14 @@ struct Film {
     }
     // Weather changes behind a short dip to black. 1 is the full picture.
     float light() const {
+        if(cover) return 1;
         float open=1;
         for(size_t k=0;k<shots.size();k++) if(k==0 || std::string(shots[k].mood)!=shots[k-1].mood) open=std::min(open,fabsf(now-shots[k].from)/dip);
         if(over>=0) open=std::min(open,std::max(0.f,over+end-now)/(2*dip));
         return open;
     }
-    bool taking() const {return rolling && settle==0 && index>=0 && shown();}
-    bool done() const {return over>=0 && now>=over+end;}
+    bool taking() const {return cover?due:rolling && settle==0 && index>=0 && shown();}
+    bool done() const {return cover?index>=int(photos.size()):over>=0 && now>=over+end;}
 
     // The picture with everything that is written on it, copied to where the processor can read it two frames later.
     wi::graphics::Texture target,copies[ring];
@@ -237,6 +279,11 @@ struct Film {
         HANDLE in=nullptr;
         if(!CreatePipe(&in,&pipe,&open,1<<24)) throw std::runtime_error("No pipe for the film");
         SetHandleInformation(pipe,HANDLE_FLAG_INHERIT,0);
+        if(cover) {
+            encoder=run("ffmpeg -y -hide_banner -loglevel warning -f rawvideo -pix_fmt rgba -s 1920x1080 -r 60 -i - -pix_fmt rgb24 -fps_mode passthrough cover-%02d.png",in);
+            CloseHandle(in);
+            return;
+        }
         encoder=run("ffmpeg -y -hide_banner -loglevel warning -f rawvideo -pix_fmt rgba -s 1920x1080 -r "+std::to_string(fps)+" -i - "
             "-vf scale=out_color_matrix=bt709:out_range=tv,format=yuv420p -c:v h264_nvenc -preset p6 -tune hq -rc vbr -b:v "+(patch?"40M":"14M")+" -maxrate 60M -bufsize 90M "
             "-color_primaries bt709 -color_trc bt709 -colorspace bt709 "+(patch?"film-patch.mp4":"film-picture.mp4"),in);
@@ -248,6 +295,12 @@ struct Film {
         while(given<taken) give();
         CloseHandle(pipe); pipe=nullptr;
         WaitForSingleObject(encoder,120000); CloseHandle(encoder);
+        if(cover) {
+            DeleteFileA(race.records.c_str());
+            on=rolling=false;
+            log<<"cover "<<taken<<" pictures"<<std::endl;
+            return;
+        }
         race.sound.save("film-sound.wav");
         cuts<<"end "<<frames<<' '<<taken<<std::endl;
         cars.close();
