@@ -70,21 +70,30 @@ struct RaceTest {
         race.mode=Race::Free; race.view=Race::Chase;
         race.begin(s);
         auto put=[&race](float s,float side,float v) {race.me().car.put(race.track,s,side,v); race.keys={}; race.yaw=race.behind=race.me().car.yaw;};
-        struct Press { float from,to; int key; };
-        // Seconds of the race clock.
-        static constexpr Press presses[]={{0,40,'W'},{1,1.15f,VK_RIGHT},{3,3.9f,VK_RIGHT},{7,7.9f,VK_LEFT},{9.3f,9.6f,VK_RIGHT},{13,14.1f,VK_RIGHT}};
         put(3340,-2,28);
-        drive=[&race,&input,&log,put,said=0,moved=false](float t) mutable {
+        drive=[&race,&input,&log,put,said=0,moved=false,key=0,since=0.f,before=0.f,nose=0.f](float t) mutable {
             // The second half begins beside a wood.
             if(t>12.4f && !moved) {moved=true; put(6345,0,26);}
             for(int k:{int('W'),int('S'),VK_LEFT,VK_RIGHT}) input.keys[k]=false;
-            for(auto &p:presses) if(t>=p.from && t<p.to) input.keys[p.key]=true;
             const auto &c=race.me().car;
             // Hold about a hundred.
-            if(c.speed>28) input.keys['W']=false;
+            input.keys['W']=c.speed<=28;
+            if(t<2.6f) key=t>=1 && t<1.15f?VK_RIGHT:0;
+            else {
+                // Steers by touches like a hand: out to the meadow, along it, back to the road, then past the wood.
+                const float goal=t<7?21.f:t<12.4f?1.f:t<17?13.f:-2.f,look=10+.75f*c.speed;
+                const auto to=race.track.place(c.at.s+look,goal);
+                const float miss=wrapAngle(atan2f(float(to.x-c.x),float(to.z-c.z))-c.yaw)-c.turn*.12f;
+                const int wish=fabsf(miss)<.03f?0:miss>0?VK_RIGHT:VK_LEFT;
+                since+=t-before;
+                if(wish!=key && since>.06f) {key=wish; since=0;}
+            }
+            before=t;
+            if(key) input.keys[key]=true;
             for(float at:{.98f,1.15f,1.45f,1.75f,2.5f}) if(t>=at && said<int(at*100)) {
                 said=int(at*100);
-                log<<"touch "<<at<<" s: side "<<c.at.side<<", across "<<c.speed*sinf(wrapAngle(c.yaw-c.at.yaw))+c.slide<<" m/s"<<std::endl;
+                if(at<1) nose=c.yaw;
+                log<<"touch "<<at<<" s: nose turned "<<wrapAngle(c.yaw-nose)*57.29578f<<" degrees, side "<<c.at.side<<std::endl;
             }
         };
         auto tell=[&race,&log](const char *what) {

@@ -80,7 +80,7 @@ struct Viewer final : runtime::View
         for(int k=0;k<=10;k++) loud.push_back(k?std::to_string(k*10)+" %":"OFF");
         for(auto &m:moods.list) {weather.push_back(m.label); std::transform(weather.back().begin(),weather.back().end(),weather.back().begin(),::toupper);}
         pages.settings={
-            {"wheel","STEERING","Assisted: the car follows the bends and the keys choose the side of the road. Free: the keys turn the wheel.",{"ASSISTED","FREE"},help,setHelp},
+            {"wheel","STEERING","Assisted: the car follows the bends and the keys choose the side of the road. Free: the keys turn the car, and it goes straight on when you let go.",{"ASSISTED","FREE"},help,setHelp},
             {"line","RACING LINE","Arrows on the road. Yellow and red ask for less speed.",{"ON","OFF"},line,setLine},
             {"camera","CAMERA","Where the race is seen from. The same as the key C.",{alpine::Race::views,alpine::Race::views+alpine::Race::Views},[this] {return int(race.view);},[this](int v) {race.view=alpine::Race::View(v);}},
             {"sound","SOUND","Engines, tyres, wind and signals.",loud,[this] {return race.muted?0:race.loud;},[this](int v) {race.muted=v==0; if(v) race.loud=v;},true},

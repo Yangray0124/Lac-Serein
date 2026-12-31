@@ -25,7 +25,7 @@ Press Enter in the viewer, or start with `SereinViewer.exe dx12 race`. The menu 
 | M | | Sound |
 | T | | Next mood |
 
-With STEERING on ASSISTED the car follows the bends by itself and the keys choose the line. FREE hands over the whole wheel. In both, a key moves the car to its side only while it is down. When it is let go the nose lines up with the road again. The gamepad always steers directly. The best time trial lap is kept in Build/records.bin. A lap with a reset does not count.
+With STEERING on ASSISTED the car follows the bends by itself and the keys choose the line. FREE hands over the whole wheel. There a key turns the car only while it is down. When it is let go the car goes straight on in the direction it points, and the other key turns it back. The gamepad always steers directly. The best time trial lap is kept in Build/records.bin. A lap with a reset does not count.
 
 The guard rail stands only along the lake, above steep ground, on bridges and in the shelters. Everywhere else the car can leave the road and drive over the land until a trunk, a rock, a building or a steep bank stops it. A time trial lap does not count once the car is more than 9.3 m from the middle of the road. A shortcut of over 120 m puts the car back where it left the road, except in free driving, and so does the lake after a moment.
 

@@ -330,7 +330,9 @@ struct Machine {
         grass=wild?1:.5f*(ramp(Track::asphalt+.2f,Track::verge+.3f,left)+ramp(Track::asphalt+.2f,Track::verge+.3f,other));
         const float grip=mu*(1-.32f*grass)*(1-.97f*ramp(.06f,.30f,gap));
         const float wide=steering();
-        angle+=std::clamp(std::clamp(steer,-1.f,1.f)*wide-angle,-2.6f*dt,2.6f*dt);
+        // The wheels come back to the middle faster than they turn in.
+        const float aim=std::clamp(steer,-1.f,1.f)*wide,quick=(aim*angle<=0 || fabsf(aim)<fabsf(angle)?5.2f:2.6f)*dt;
+        angle+=std::clamp(aim-angle,-quick,quick);
 
         // Gearbox. A short cut in drive marks every change.
         shift=std::max(0.f,shift-dt);
@@ -524,13 +526,13 @@ struct Machine {
     }
 };
 
-// Turns the two states of a key into steering. A key moves the car to its side; as soon as it is let go the nose
-// swings back along the road and the car stays where it is.
+// Turns the two states of a key into steering. Without help a key turns the car, and as soon as it is let go the car
+// goes straight on in the direction it points. It never turns back by itself: that takes the other key.
 struct Keyboard {
     float held=0;
-    // Place on the road the car keeps while no key is down, and the direction it keeps without help.
+    // Place on the road the car keeps with help while no key is down, and the direction it keeps without.
     float lane=0,course=0,way=0;
-    bool keeping=false,fresh=true;
+    bool keeping=false;
     // Steering angle for a turn rate, as a share of the full lock.
     static float wheel(const Machine &car,float rate) {
         const float v=std::max(car.speed,4.f),pull=9.81f+Machine::lift*v*v/Machine::mass;
@@ -540,7 +542,7 @@ struct Keyboard {
         return std::clamp((atanf(Machine::base*curve)+lean*.042f-(car.turn-rate)*.085f)/car.steering(),-1.f,1.f);
     }
     // turn is -1, 0 or 1. With help the bends of the road are taken care of and the keys choose the line.
-    // Without it the keys turn the wheel, and letting go only points the car along the road.
+    // Without it the keys turn the wheel, and letting go only puts the wheel back to the middle.
     float steer(const Track &track,const Machine &car,float turn,bool help,float dt) {
         const float v=fabsf(car.speed),aid=ramp(4,12,v)*(car.speed>0);
         // A touch answers at once. After that the wheel turns more slowly, or holding the key a moment
@@ -550,22 +552,24 @@ struct Keyboard {
         const float road=track.heading(car.at.s),off=wrapAngle(car.yaw-road);
         // How fast the car moves across the road.
         const float across=car.speed*sinf(off)+car.slide*cosf(off);
-        if(turn!=0) {way=turn; keeping=false; fresh=true;}
+        // The direction gives way as soon as the nose is pushed off it, so nothing is ever turned back.
+        const float drift=wrapAngle(car.yaw-course);
+        if(turn!=0 || fabsf(drift)>.6f) course=car.yaw;
+        else course=wrapAngle(car.yaw-std::clamp(drift,-.004f,.004f));
+        if(turn!=0) {way=turn; keeping=false;}
         else if(!keeping) {
-            // Away from the road the car goes on in the direction it points.
-            if(!car.wild) course=road; else if(fresh) course=car.yaw;
-            fresh=false;
             // The place to keep is where the way across has come to a stop.
             lane=car.at.side;
             keeping=across*way<.25f;
         }
         const float raw=(held<0?-1.f:1.f)*powf(fabsf(held),help?1.f:1.2f);
-        if(car.hit>.25f && turn==0) course=car.yaw;
         if(aid<=0) return raw;
         if(!help || car.wild) {
-            if(turn!=0 || fabsf(wrapAngle(course-car.yaw))>.8f) return raw;
-            const float back=wheel(car,(wrapAngle(course-car.yaw)-car.slide/std::max(v,8.f)*.5f)*6.5f);
-            return raw+(back-raw)*aid;
+            if(turn!=0) return raw;
+            // Only a tail that slides out is caught.
+            const float slip=car.slide/std::max(v,8.f),over=slip-std::clamp(slip,-.05f,.05f);
+            const float straight=wheel(car,wrapAngle(course-car.yaw)*6.5f+over*4);
+            return raw+(straight-raw)*aid;
         }
         if(fabsf(off)>.8f) return raw;
         // Up to five and a half metres a second to the side, off the road as well if the driver wants to.
