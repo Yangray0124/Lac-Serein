@@ -6,6 +6,8 @@
 #include "Cliffs.h"
 #include "Cableway.h"
 #include "RaceTest.h"
+#include "Hud.h"
+#include "PagesTest.h"
 #include <runtime/SurfaceLayers.h>
 #include <cstdio>
 #include <chrono>
@@ -21,8 +23,14 @@ struct Viewer final : runtime::View
     alpine::Railway railway;
     alpine::Cableway cableway;
     alpine::Boats boats;
+    alpine::Flags flags;
     alpine::Race race;
     alpine::RaceTest raceTest;
+    alpine::Canvas canvas_;
+    alpine::Hud display;
+    alpine::Pages pages;
+    alpine::PagesTest pagesTest;
+    HWND window=nullptr;
     runtime::Terrain terrain, ridges;
     runtime::SurfaceLayers layers;
     runtime::FlyCamera fly;
@@ -54,6 +62,41 @@ struct Viewer final : runtime::View
     alpine::Circuit route;
     alpine::Vegetation plants;
     bool foliage = true, trees = true, grass = true;
+    // Drawn in full, or in two thirds of the size and enlarged.
+    bool fast=false;
+    void sharpen(bool full) {
+        fast=!full;
+        wi::renderer::SetShadowProps2D(fast?1152:1536);
+        resolutionScale=fast?2.f/3.f:1.f;
+        setFSRSharpness(.28f);
+        setFSREnabled(fast);
+    }
+    // The settings behind Escape. Picture and window belong to the command that started the game, so they are not saved.
+    void prepare() {
+        auto toggle=[](bool &value) {return std::pair{std::function<int()>([&value] {return value?0:1;}),std::function<void(int)>([&value](int v) {value=v==0;})};};
+        auto [help,setHelp]=toggle(race.help);
+        auto [line,setLine]=toggle(race.guide);
+        std::vector<std::string> loud,weather;
+        for(int k=0;k<=10;k++) loud.push_back(k?std::to_string(k*10)+" %":"OFF");
+        for(auto &m:moods.list) {weather.push_back(m.label); std::transform(weather.back().begin(),weather.back().end(),weather.back().begin(),::toupper);}
+        pages.settings={
+            {"wheel","STEERING","Assisted: the car follows the bends and the keys choose the side of the road. Free: the keys turn the wheel.",{"ASSISTED","FREE"},help,setHelp},
+            {"line","RACING LINE","Arrows on the road. Yellow and red ask for less speed.",{"ON","OFF"},line,setLine},
+            {"camera","CAMERA","Where the race is seen from. The same as the key C.",{alpine::Race::views,alpine::Race::views+alpine::Race::Views},[this] {return int(race.view);},[this](int v) {race.view=alpine::Race::View(v);}},
+            {"sound","SOUND","Engines, tyres, wind and signals.",loud,[this] {return race.muted?0:race.loud;},[this](int v) {race.muted=v==0; if(v) race.loud=v;},true},
+            {"display","DISPLAY","Full: with map and running order. Small: place and speed only.",{"FULL","SMALL","OFF"},[this] {return race.shown;},[this](int v) {race.shown=v;}},
+            {"weather","WEATHER","Time of day, light and wind. The same as the key T.",weather,[this] {return int(fade>0?nextMood:moods.current);},[this](int v) {changeMood(v);},false,false},
+            {"blur","MOTION BLUR","Streaks at high speed.",{"ON","OFF"},[this] {return getMotionBlurEnabled()?0:1;},[this](int v) {setMotionBlurEnabled(v==0);}},
+            {"picture","PICTURE","Sharp: full resolution. Smooth: more frames a second, a little softer.",{"SHARP","SMOOTH"},[this] {return fast?1:0;},[this](int v) {wi::graphics::GetDevice()->WaitForGPU(); sharpen(v==0);},false,false},
+            {"window","WINDOW","The same as Alt and Enter.",{"FULL SCREEN","WINDOW"},[this] {return window && (GetWindowLongPtrW(window,GWL_STYLE)&WS_CAPTION)==WS_CAPTION?1:0;},[this](int) {PostMessageW(window,WM_SYSKEYDOWN,VK_RETURN,0);},false,false}};
+        pages.act=[this](alpine::Pages::Act a) {
+            using Act=alpine::Pages;
+            if(a==Act::Begin) {route.touring=false; race.open(*scene);}
+            if(a==Act::Restart) race.begin(*scene);
+            if(a==Act::Lobby) race.open(*scene);
+            if(a==Act::Tour) race.close(*scene);
+        };
+    }
     void home()
     {
         fly.speed = 90;
@@ -78,10 +121,9 @@ struct Viewer final : runtime::View
     void Load() override
     {
         wi::renderer::SetOcclusionCullingEnabled(true);
-        bool fast=wi::arguments::HasArgument("upscale");
+        fast=wi::arguments::HasArgument("upscale");
         profile=wi::arguments::HasArgument("profile");
         if(profile) wi::profiler::SetEnabled(true);
-        wi::renderer::SetShadowProps2D(fast?1152:1536);
         setExposure(1.04f);
         setContrast(1.024f);
         setSaturation(.955f);
@@ -102,11 +144,7 @@ struct Viewer final : runtime::View
         setSSREnabled(false);
         setFXAAEnabled(false);
         wi::renderer::SetTemporalAAEnabled(true);
-        if(fast) {
-            resolutionScale=2.f/3.f;
-            setFSREnabled(true);
-            setFSRSharpness(.28f);
-        }
+        sharpen(!fast);
         wi::RenderPath3D::Load();
         lakeStart();
     }
@@ -143,6 +181,7 @@ struct Viewer final : runtime::View
         boats.create(*scene);
         plants.create(*scene,route);
         race.create(*scene,route,plants.meadow);
+        flags.create(*scene);
         for(auto id:{terrain.materialID,ridges.materialID,alpine::Crags::material}) moods.attach(*scene,id);
         moods.attachRock(*scene,terrain.materialID);
         for(auto id:{terrain.materialID,ridges.materialID}) moods.attachBlocks(*scene,id);
@@ -217,6 +256,11 @@ struct Viewer final : runtime::View
         }
         if(look || specimens || !shots.empty()) setMotionBlurEnabled(false);
         raceTest.on=wi::arguments::HasArgument("racetest");
+        canvas_.load();
+        prepare();
+        // Pictures and timings must not depend on what somebody has set by hand.
+        pages.readOnly=review || roadside || forestCheck || look || harbour || specimens || survey || bench || raceTest.on || !shots.empty() || wi::arguments::HasArgument("verify") || wi::arguments::HasArgument("pages");
+        pages.read();
         if(wi::arguments::HasArgument("race") || raceTest.on) race.open(*scene);
         preview = wi::arguments::HasArgument("preview");
         verify = wi::arguments::HasArgument("verify");
@@ -224,7 +268,13 @@ struct Viewer final : runtime::View
     void tick(float dt) override
     {
         auto &taps = input.taps;
+        // The page behind Escape keeps all keys while it is open.
+        const bool paged=pages.update(race,input,dt);
         const bool racing=race.phase!=alpine::Race::Off;
+        // Everything around the cars slows down with them at the finish.
+        const float pace=wi::renderer::GetGameSpeed();
+        // The engine blurs by speed in scene time. In slow motion the shutter stays as short as it was.
+        setMotionBlurStrength(18.f*pace);
         if(!racing && taps[VK_RETURN]) {route.touring=false; race.open(*scene); taps[VK_RETURN]=false;}
         // The game has its own keys. Only the moods and the function keys below stay.
         if(racing) taps[VK_HOME]=taps[VK_F4]=taps[VK_F8]=taps[VK_F11]=false;
@@ -250,9 +300,9 @@ struct Viewer final : runtime::View
         if (taps[VK_F7]) foliage=!foliage;
         if (taps[VK_F9]) grass=!grass;
         if (taps[VK_F10]) trees=!trees;
-        railway.update(*scene,dt);
-        cableway.update(*scene,dt);
-        boats.update(*scene,dt,fly.pos);
+        railway.update(*scene,dt*pace);
+        cableway.update(*scene,dt*pace);
+        boats.update(*scene,dt*pace,fly.pos);
         if(taps[VK_F7] || taps[VK_F9]) for(auto id:shore.plants) scene->objects.GetComponent(id)->SetRenderable(foliage && grass);
         if (taps[VK_F7] || taps[VK_F9] || taps[VK_F10])
             plants.visible(*scene,foliage && trees,foliage && grass);
@@ -297,9 +347,13 @@ struct Viewer final : runtime::View
             fly.yaw=atan2f(p.x-fly.pos.x,p.z-fly.pos.z);
             fly.pitch=atan2f(p.y-fly.pos.y,15.f)-.034f;
             fly.update(*camera,{},0);
-        } else if(race.phase==alpine::Race::Off) fly.update(*camera,input,dt);
-        race.update(*scene,input,dt);
+        } else if(race.phase==alpine::Race::Off) fly.update(*camera,paged?runtime::Input{}:input,dt);
+        race.update(*scene,input,dt,pages.pointer);
+        display.update(race,dt);
+        pages.settle();
+        pages.hide=!pages.open && race.phase>alpine::Race::Menu && !(race.phase==alpine::Race::Done && race.board);
         if(race.phase!=alpine::Race::Off) race.apply(*camera,fly);
+        flags.update(*scene,dt*pace,fly.pos);
         if (foliage && trees) {
             auto mode=alpine::Vegetation::TreeView::Auto;
             // Two views, one with the sun behind the camera and one against it.
@@ -321,7 +375,9 @@ struct Viewer final : runtime::View
     }
     void Render() const override
     {
-        if(pipelineReady) wi::RenderPath3D::Render();
+        if(!pipelineReady) return;
+        flags.upload(*scene);
+        wi::RenderPath3D::Render();
     }
     void Compose(wi::graphics::CommandList cmd) const override
     {
@@ -336,50 +392,42 @@ struct Viewer final : runtime::View
             cover.blendFlag=wi::enums::BLENDMODE_ALPHA;
             wi::image::Draw(nullptr,cover,cmd);
         }
-        if (!hud)
-            return;
-        if(race.phase!=alpine::Race::Off) {
-            race.display(cmd,GetLogicalWidth(),GetLogicalHeight());
-            return;
-        }
-        auto label = [&](float x, float y, int size, const char *text, wi::Color color) {
-            wi::font::Params p(x, y, size);
-            p.color = color;
-            p.shadowColor = wi::Color(0, 12, 22, 230);
-            wi::font::Draw(text, p, cmd);
-        };
-        wi::Color white(249, 252, 252), mint(154, 255, 225);
-        label(26, 22, 15, "A L P I N E    /    0 2", mint);
-        label(25, 42, 30, "Lac Serein", white);
-        label(26, 81, 15, height ? "ELEVATION    /    0 - 1,000 M" : "SWISS ALPS    /    9.57 KM", white);
+        pages.pointer.hits.clear();
+        const alpine::Brush brush(canvas_,cmd,GetLogicalWidth(),GetLogicalHeight(),pages.pointer);
+        if(hud && race.phase!=alpine::Race::Off) display.draw(brush,race);
+        if(hud && race.phase==alpine::Race::Off && !pages.open) tour(brush);
+        pages.draw(brush,race,input);
+    }
+    // The few words over the free flight. All keys are listed behind Escape.
+    void tour(const alpine::Brush &b) const
+    {
+        using C=alpine::Canvas;
+        const auto dim=alpine::Brush::faded(C::white,.80f);
+        b.veil("haze",-190,-170,760,470,.36f,.62f);
+        b.veil("haze",-260,900,1560,330,.30f,.55f);
+        b.text(48,38,17,"A L P I N E    /    0 2",C::mint,alpine::Brush::Left,.08f);
+        b.text(46,60,46,"Lac Serein",C::white,alpine::Brush::Left,.08f);
+        b.text(48,122,18,height?"ELEVATION    /    0 - 1,000 M":"SWISS ALPS    /    9.57 KM",dim);
+        b.text(48,150,18,moods.list[moods.current].label+(autoMood?"    /    changing":""),dim);
         char line[160];
-        snprintf(line, sizeof line, "F5  Clouds %s     F6  Exposure %s", clouds ? "ON" : "OFF",
-                 getEyeAdaptionEnabled() ? "AUTO" : "FIXED");
-        label(26, 104, 14, line, white);
-        label(26, 125, 14, foliage ? "F7  Plants ON     F8  Lake" : "F7  Plants OFF    F8  Lake", white);
-        snprintf(line,sizeof line,"F9 Grass %s   F10 Trees %s   F11 North",
-                 grass && foliage ? "ON":"OFF", trees && foliage ? "ON":"OFF");
-        label(26,146,14,line,white);
-        snprintf(line,sizeof line,"R  Tour %s    B  Blur %s    G  Grade %s",route.touring?"ON":"OFF",
-                 getMotionBlurEnabled()?"ON":"OFF",getColorGradingEnabled()?"ON":"OFF");
-        label(26,167,14,line,white);
-        snprintf(line,sizeof line,"T  %s    Y  Auto %s    Alt+Enter  Full screen",moods.list[moods.current].label.c_str(),autoMood?"ON":"OFF");
-        label(26,188,14,line,white);
-        label(26,211,15,"ENTER    Race",mint);
-        snprintf(line, sizeof line, "%.0f FPS    /    X %.0f    Y %.0f    Z %.0f m    /    %.0f m/s", fps, fly.pos.x,
-                 fly.pos.y, fly.pos.z, route.touring?32.f:fly.speed);
-        label(26, GetLogicalHeight() - 66, 16, line, white);
-        label(26, GetLogicalHeight() - 40, 14,
-              "WASD  Fly     Q/E  Altitude     L/R drag  Look     Wheel  Speed     Shift  Boost     Home  Reset     F1  HUD "
-              "    F2  Mesh     F3  Height    F4  Bridge",
-              white);
+        snprintf(line,sizeof line,"%.0f FPS    /    X %.0f    Y %.0f    Z %.0f m    /    %.0f m/s",fps,fly.pos.x,fly.pos.y,fly.pos.z,route.touring?32.f:fly.speed);
+        b.text(48,972,17,line,dim);
+        float x=48;
+        x=b.hint(x,1010,{"ENTER"},"RACE",C::mint);
+        x=b.hint(x,1010,{"ESC"},"CONTROLS AND SETTINGS",C::mint);
+        x=b.hint(x,1010,{"R"},route.touring?"STOP THE TOUR":"GUIDED TOUR");
+        x=b.hint(x,1010,{"T"},"WEATHER");
+        x=b.hint(x,1010,{"W","A","S","D"},"FLY");
+        b.hint(x,1010,{"F1"},"HIDE THIS");
     }
     unsigned readyFrames = 0;
     void afterFrame(HWND h, std::ostream &log) override
     {
         auto &taps = input.taps;
         auto &keys = input.keys;
-        race.attach(h);
+        window=h;
+        pages.attach(h);
+        if(pages.quitting) {PostMessage(h,WM_CLOSE,0,0); return;}
         // Wicked publishes finished pipelines on EVENT_THREAD_SAFE_POINT
         // at the beginning of the next frame. Never draw meshes before it.
         if(!pipelineReady) {
@@ -401,7 +449,6 @@ struct Viewer final : runtime::View
                 RECT r{}; GetClientRect(h,&r);
                 auto size=GetInternalResolution();
                 log<<"lap "<<r.right<<"x"<<r.bottom<<" internal "<<size.x<<"x"<<size.y<<std::endl;
-                bool fast=wi::arguments::HasArgument("upscale");
                 if(r.right!=1920 || r.bottom!=1080 || size.x!=(fast?1280u:1920u) || size.y!=(fast?720u:1080u)) {
                     log<<"lap rejected, unexpected render size"<<std::endl;
                     bench=false;
@@ -500,6 +547,16 @@ struct Viewer final : runtime::View
             if(readyFrames>settle && frame%hold==hold-1)
                 runtime::capture((view>=both ? "scan-"+std::to_string((view-both)/2*400+120)+(view%2?"-right.jpg":"-left.jpg")
                     : "look-"+moods.list[mood].name+"-"+names[view]+".jpg").c_str());
+            return;
+        }
+        if(wi::arguments::HasArgument("pages")) {
+            if(readyFrames==1) {
+                wi::graphics::GetDevice()->WaitForGPU();
+                SetWindowLongPtr(h,GWL_STYLE,WS_POPUP|WS_VISIBLE);
+                SetWindowPos(h,nullptr,0,0,1920,1080,SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+            }
+            if(readyFrames==200) pagesTest.create(h,pages,race,input,log,*this);
+            if(pagesTest.on) pagesTest.step(h);
             return;
         }
         if(raceTest.on) {

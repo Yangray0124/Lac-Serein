@@ -45,5 +45,8 @@ run-performance.cmd 啟用 upscale，run.cmd 保留原生解析度。Game/Main.c
 
 兩個面共用同一平面會閃爍。改建築後從 Build 執行 SereinViewer.exe dx12 alwaysactive shots faces，再從專案根目錄執行 python -B Tools/overlaps.py，剩下的應只有手掌大小的接縫。看完刪除 Build/faces.bin。shots 讀 Build/shots.txt，每行是名稱、鏡頭與目標座標，輸出 shot-*.jpg。
 
-比賽由五個檔案組成。Drive.h 是賽道座標、車輛物理、電腦車手與鍵盤轉向輔助，不依賴引擎，可單獨編譯測試。Car.h 載入車輛，Race.h 管理選單、流程、計時、鏡頭與畫面資訊，Raceway.h 建起跑門架、看台、路緣與廣告板，Sound.h 即時合成聲音。Tools/race.py 算出走線、建議速度、彎道表、小地圖與廣告板圖樣，Tools/car.py 從 V27-Twin.glb 抽出車輛，原檔不動。車能走多寬由 Race::walls 從已建好的護欄和牆量出，因此新設施要在 walls 之前加入場景，名稱含 Raceway 或 Village sector。發車與三座看台的位置同時寫在 Raceway.h 與 transit.py 的 STANDS，要一起改。
+比賽由下列檔案組成。Drive.h 是賽道座標、車輛物理、電腦車手與鍵盤轉向輔助，不依賴引擎，可單獨編譯測試。Car.h 載入車輛，Race.h 管理選單、流程、計時、鏡頭與畫面資訊，Raceway.h 建起跑門架、看台、路緣與廣告板。Tools/race.py 算出走線、建議速度、彎道表、小地圖與廣告板圖樣，Tools/car.py 從 V27-Twin.glb 抽出車輛，原檔不動。車能走多寬由 Race::walls 從已建好的護欄和牆量出，因此新設施要在 walls 之前加入場景，名稱含 Raceway 或 Village sector。發車與三座看台的位置同時寫在 Raceway.h 與 transit.py 的 STANDS，要一起改。
 改物理或路線後從 Build 執行 SereinViewer.exe dx12 alwaysactive racetest 和 racetest trial，兩者會自動開車、拍照、寫 viewer.log 後退出，成績另存測試檔並刪除，不會蓋掉 Build/records.bin。
+畫面資訊在 Hud.h，Esc 頁面與設定在 Pages.h，兩者都用 Canvas.h 的 Brush 畫，單位是 1080 行高的畫面。圖樣（鍵帽、鍵盤、手把、圖示、柔邊）由 Tools/hud.py 產生。不要加有邊界的底板，文字後面用 veil 的柔邊模糊。衝線前後的畫面要保持乾淨，名次表等車子通過鏡頭才出現。引擎會用 Esc 關閉程式，Pages.h 的視窗攔截要先收到按鍵。改介面後執行 SereinViewer.exe dx12 alwaysactive pages，它會自動按鍵、點選、拍照並從結束按鈕離開，自動測試不讀寫 Build/settings.txt。
+旗子是 Cloth.h 的布料計算（不依賴引擎），由 Flags.h 掛到旗桿並每幀上傳頂點，420 公尺外停止計算。新旗子用 Flags::hoist，圖樣放在 Boards.png。
+聲音全部來自 Assets/Audio 的 CC0 錄音，來源寫在該處 README.md。Tools/sound.py 把引擎錄音的音高拉平後存成 Sound.bin，Mixer.h（不依賴引擎）依轉速混合播放，Sound.h 送到音效卡。racetest 會把實際混音寫成 race-sound.wav，測試時喇叭不出聲。

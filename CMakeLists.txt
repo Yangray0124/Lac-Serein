@@ -132,7 +132,18 @@ endforeach()
 add_custom_command(OUTPUT ${car_files}
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/car.py" "${CMAKE_CURRENT_SOURCE_DIR}/V27-Twin.glb" "${CMAKE_BINARY_DIR}/Serein"
     DEPENDS Tools/car.py V27-Twin.glb VERBATIM)
-add_custom_target(RaceData DEPENDS ${race_files} ${car_files})
+set(display_files)
+foreach(file Hud.png Hud.txt Keyboard.png Gamepad.png)
+    list(APPEND display_files "${CMAKE_BINARY_DIR}/Serein/${file}")
+endforeach()
+add_custom_command(OUTPUT ${display_files}
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/hud.py" "${CMAKE_BINARY_DIR}/Serein"
+    DEPENDS Tools/hud.py VERBATIM)
+file(GLOB recordings CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Audio/*.wav")
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Serein/Sound.bin"
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/sound.py" "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Audio" "${CMAKE_BINARY_DIR}/Serein"
+    DEPENDS Tools/sound.py ${recordings} VERBATIM)
+add_custom_target(RaceData DEPENDS ${race_files} ${car_files} ${display_files} "${CMAKE_BINARY_DIR}/Serein/Sound.bin")
 add_dependencies(RaceData LakeData)
 add_dependencies(LakeViewer RaceData)
 

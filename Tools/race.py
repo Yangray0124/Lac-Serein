@@ -194,6 +194,12 @@ def boards(folder: Path) -> None:
     draw.rectangle((768+130, 1600+62, 768+190, 1919-62), fill=white)
     draw.rectangle((768+62, 1600+130, 1087-62, 1600+190), fill=white)
     checks(1088, 1600, 1568, 1920, 40)
+    # Flag of the lake: a white summit and two waves on blue.
+    draw.rectangle((1600, 1600, 2047, 1899), fill=(18, 74, 140))
+    draw.polygon([(1690, 1790), (1796, 1636), (1842, 1704), (1872, 1668), (1958, 1790)], fill=white)
+    draw.polygon([(1796, 1636), (1826, 1680), (1800, 1700), (1770, 1674)], fill=(150, 198, 226))
+    for y in (1812, 1848):
+        draw.line([(x, y+7*np.sin((x-1600)/36)) for x in range(1600, 2048, 4)], fill=white, width=13)
     # Sun, rain and dust: large pale clouds, faint runs of water and specks.
     rng = np.random.default_rng(5)
     cloud = np.asarray(Image.fromarray((rng.random((24, 24))*255).astype(np.uint8)).resize((2048, 2048), Image.Resampling.BICUBIC), float)/255-.5

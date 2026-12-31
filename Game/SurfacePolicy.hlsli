@@ -63,6 +63,18 @@ bool charted=all(abs(surface.P.xz)<2495);
     surfaceMap.a*=lerp(1,.1,smoothstep(3,30,dist));
     surface.baseColor.rgb*=1-.25*rtMood.x;
 }
+[branch] if(material.userdata.x==0x464c4147u) {
+#if !defined(PREPASS) && !defined(DEPTHONLY)
+    // Thin cloth glows when the sun stands behind it. Light that comes through takes on more of the colour.
+    float3 sun=GetSunDirection();
+    float facing=dot(surface.N,sun);
+    [branch] if(facing<0) {
+        surface.N=normalize(surface.N-2*facing*sun);
+        surface.baseColor.rgb*=.62*lerp(1,surface.baseColor.rgb/max(max(surface.baseColor.r,max(surface.baseColor.g,surface.baseColor.b)),.02),.35);
+    }
+#endif
+    surface.baseColor.rgb*=1-.25*rtMood.x;
+}
 [branch] if(material.userdata.x==0x5241494cu) {
     float3 world=surface.P;
     // Lay the grain flat on walls. One slanted projection smears it into stripes on some headings.

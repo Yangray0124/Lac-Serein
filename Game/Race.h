@@ -1,4 +1,5 @@
 #pragma once
+#include "Canvas.h"
 #include "Car.h"
 #include "Raceway.h"
 #include "Sound.h"
@@ -7,14 +8,15 @@
 #include <runtime/Runtime.h>
 
 namespace alpine {
-// The game on top of the circuit: menu, grid, timing, opponents, cameras and the display.
+// The game on top of the circuit: menu, grid, timing, opponents and cameras. Hud.h draws it, Pages.h pauses it.
 struct Race {
     using P=DirectX::XMFLOAT3;
     using Scene=wi::scene::Scene;
-    using Color=wi::Color;
+    using Color=Canvas::Color;
     enum Phase { Off, Menu, Grid, Run, Done };
     enum Mode { Duel, Trial, Free };
     enum View { Chase, Far_, Roll, Helmet, Trackside, Views };
+    enum Row { Kind, Paint, Wheel, Laps, Rivals, Start, Leave };
     struct Driver {
         Machine car;
         Pilot pilot;
@@ -26,7 +28,7 @@ struct Race {
     // One moment of the best lap, for the ghost.
     struct Frame_ { float time,x,y,z,yaw,pitch,roll,angle; };
     static constexpr int most=6;
-    static constexpr const char *modes[]={"RACE","TIME TRIAL","FREE DRIVE"},*levels[]={"RELAXED","NORMAL","FAST"};
+    static constexpr const char *modes[]={"RACE","TIME TRIAL","FREE DRIVE"},*levels[]={"RELAXED","NORMAL","FAST"},*views[]={"CHASE","FAR","ROLL BAR","HELMET","TRACKSIDE"};
     static constexpr int lapChoice[]={1,2,3,5};
     static constexpr float pace[]={.80f,.88f,.97f};
 
@@ -41,10 +43,17 @@ struct Race {
     Mode mode=Duel;
     View view=Chase;
     int row=0,laps=1,level=1,team=0;
-    float clock=0,lightsOut=0,message=0,wrong=0,shake=0,beepLeft=0;
+    float clock=0,lightsOut=0,message=0,wrong=0,shake=0;
     std::string note;
-    Color noteColor;
+    Color noteColor{};
+    // Seconds since the message appeared, negative while it waits.
+    float noteAge=0;
     bool paused=false,muted=false,back=false,automatic=false,help=true,guide=true;
+    // Loudness from 0 to 10, and how much of the display is drawn: all, only place and speed, nothing.
+    int loud=8,shown=0;
+    // Seconds since the player crossed the last line, the side of the road where the camera waits, and the speed of time.
+    float after=0,lens=-5.2f,tempo=1;
+    bool board=false;
     Keyboard keys;
     // Arrows on the road along the racing line. Yellow and red ask for less speed.
     static constexpr int arrows=26;
@@ -59,29 +68,10 @@ struct Race {
     // Camera state.
     P eye{};
     float yaw=0,pitch=0,fov=57,tilt=0,behind=0,orbit=0,closeUp=.3f;
-    wi::Resource map;
     // Red lamps over the grid, switched on one pair after the other.
     std::vector<Entity> lamps;
     // Tyre smoke or dust behind each rear wheel of the player.
     Entity smoke[2]{};
-    static inline Race *active=nullptr;
-    static inline WNDPROC chain=nullptr;
-    static inline bool escape=false;
-
-    // Escape closes the program outside the game. In the game it pauses.
-    static LRESULT CALLBACK listen(HWND h,UINT msg,WPARAM w,LPARAM l) {
-        if(msg==WM_KEYDOWN && w==VK_ESCAPE && active && active->phase!=Off) {
-            if(!(l&(1<<30))) escape=true;
-            return 0;
-        }
-        return CallWindowProcW(chain,h,msg,w,l);
-    }
-    void attach(HWND h) {
-        if(chain) return;
-        active=this;
-        chain=WNDPROC(SetWindowLongPtrW(h,GWLP_WNDPROC,LONG_PTR(listen)));
-    }
-
     // Free width beside the road, measured from everything that was built: rails, walls, shelters, kiosks, barriers.
     size_t walls(const Scene &s) {
         constexpr float cell=16;
@@ -171,8 +161,6 @@ struct Race {
             tex.resource=wi::resourcemanager::Load(tex.name);
             m.SetBaseColor({.8f,.8f,.82f,.16f});
         }
-        map=wi::resourcemanager::Load("Serein/Minimap.png");
-        if(!map.IsValid()) throw std::runtime_error("Missing Serein/Minimap.png");
         read();
         sound.start();
     }
@@ -202,14 +190,16 @@ struct Race {
         out.write((char*)bestAt.data(),bestAt.size()*4); out.write((char*)ghost.data(),ghost.size()*sizeof(Frame_));
     }
 
-    void say(const std::string &text,float seconds,Color color=Color(249,252,252)) {note=text; message=seconds; noteColor=color;}
-    void beep(float pitch,float seconds) {sound.beepPitch=pitch; beepLeft=seconds;}
+    void say(const std::string &text,float seconds,Color color=Canvas::white,float delay=0) {note=text; message=seconds+delay; noteAge=-delay; noteColor=color;}
+    // Short ones are the tick of a menu, long ones the horn of the start lamps, high or low.
+    void beep(float pitch,float seconds) {if(seconds>=.1f) sound.lamp=pitch>1000?2.f:1.f; else if(seconds>0) sound.tick=1;}
     Driver &me() {return field.front();}
     const Driver &me() const {return field.front();}
 
     void open(Scene &s) {
         phase=Menu;
         paused=false;
+        tempo=1; board=false; message=0;
         field.assign(1,{});
         field[0].human=true;
         me().car.put(track,track.start-7,-2.6f);
@@ -221,6 +211,7 @@ struct Race {
     }
     void close(Scene &s) {
         phase=Off;
+        tempo=1;
         for(int i=0;i<=most;i++) garage.show(s,i,false);
         for(auto id:lamps) s.objects.GetComponent(id)->SetRenderable(false);
         for(auto id:smoke) s.emitters.GetComponent(id)->count=0;
@@ -248,6 +239,7 @@ struct Race {
         clock=0;
         lightsOut=2.4f+5+.5f+1.3f*float(std::random_device{}()%1000)/1000;
         paused=false; sector=0; delta=0;
+        tempo=1; after=0; board=false;
         for(auto &t:sectorTime) t=0;
         nowAt.assign(size_t(track.length()/10)+1,0.f);
         keys={};
@@ -303,13 +295,13 @@ struct Race {
         nowAt.back()=time;
         const bool valid=me().clean && sectorTime[0]>0 && sectorTime[1]>0;
         if(mode==Trial && valid && (!bestLap || time<bestLap)) {
-            say(bestLap?"NEW BEST LAP   "+stamp(time):"LAP TIME   "+stamp(time),4,Color(154,255,225));
+            say(bestLap?"NEW BEST LAP   "+stamp(time):"LAP TIME   "+stamp(time),4,Canvas::mint,.7f);
             bestLap=time;
             for(int k=0;k<3;k++) bestSector[k]=sectorTime[k];
             bestAt=nowAt; ghost=taken;
             if(!automatic) write();
             beep(1320,.18f);
-        } else say("LAP TIME   "+stamp(time),3.5f);
+        } else say("LAP TIME   "+stamp(time),3.5f,Canvas::white,.7f);
         me().clean=true;
         sector=0;
         std::fill(nowAt.begin(),nowAt.end(),0.f);
@@ -330,7 +322,7 @@ struct Race {
             char text[64];
             if(mode==Trial && bestLap) snprintf(text,sizeof text,"SECTOR %d   %s   %+.3f",sector+1,stamp(sectorTime[sector]).c_str(),sectorTime[sector]-bestSector[sector]);
             else snprintf(text,sizeof text,"SECTOR %d   %s",sector+1,stamp(sectorTime[sector]).c_str());
-            say(text,3,mode==Trial && bestLap && sectorTime[sector]>bestSector[sector]?Color(255,206,92):Color(154,255,225));
+            say(text,3,mode==Trial && bestLap && sectorTime[sector]>bestSector[sector]?Canvas::amber:Canvas::mint);
             sector++;
         }
         if(taken.empty() || time-taken.back().time>.04f) {
@@ -379,11 +371,16 @@ struct Race {
         if(phase==Grid && clock>=lightsOut) {
             phase=Run;
             // Lap times count from the green light on, not from the first crossing of the line.
-            say("GO",1.4f,Color(154,255,225));
+            say("GO",1.4f,Canvas::mint);
             beep(1320,.5f);
         }
         order();
-        if(mode==Duel && phase==Run && me().finish) {phase=Done; paused=false; message=0;}
+        if(mode==Duel && phase==Run && me().finish) {
+            // The car passes between the camera and the middle of the road.
+            phase=Done; after=0; board=false; message=0;
+            sound.cheer=me().place<=3?.55f:.35f;
+            lens=me().car.at.side<-1.2f?5.2f:-5.2f;
+        }
     }
     void retry() {
         auto &c=me().car;
@@ -394,33 +391,35 @@ struct Race {
     }
 
     bool pressed(runtime::Input &input,int key,wi::input::BUTTON pad) const {return input.taps[key] || wi::input::Press(pad);}
-    void menu(Scene &s,runtime::Input &input) {
+    // Numbers of the places that react to the mouse: rows of the menu, then the two buttons below the results.
+    static constexpr int touchRow=400,touchNext=450,touchAgain=451;
+    void menu(Scene &s,runtime::Input &input,const Pointer &mouse) {
         const int rows=mode==Duel?7:5;
+        const auto *hit=mouse.under();
+        const bool over=hit && hit->id>=touchRow && hit->id<touchRow+7;
         auto up=[&] {return pressed(input,VK_UP,wi::input::GAMEPAD_BUTTON_UP) || input.taps['W'];};
         auto down=[&] {return pressed(input,VK_DOWN,wi::input::GAMEPAD_BUTTON_DOWN) || input.taps['S'];};
         const int step=int(pressed(input,VK_RIGHT,wi::input::GAMEPAD_BUTTON_RIGHT) || input.taps['D'])-int(pressed(input,VK_LEFT,wi::input::GAMEPAD_BUTTON_LEFT) || input.taps['A']);
         if(up()) row=(row+rows-1)%rows;
         if(down()) row=(row+1)%rows;
-        const int what=item(row);
-        auto cycle=[&](int v,int n) {return (v+step+n)%n;};
-        if(step) {
-            if(what==0) mode=Mode(cycle(mode,3));
-            if(what==1) team=cycle(team,Garage::teams);
-            if(what==2) help=!help;
-            if(what==3) laps=cycle(laps,int(std::size(lapChoice)));
-            if(what==4) level=cycle(level,3);
-            row=std::min(row,(mode==Duel?7:5)-1);
+        if(over && (mouse.moved || mouse.click)) for(int r=0;r<rows;r++) if(item(r)==hit->id-touchRow) row=r;
+        const int what=item(row),pick=over && mouse.click?hit->value:-1;
+        auto cycle=[&](int v,int n) {return pick>=0?pick:(v+step+n)%n;};
+        if(what<Start && (step || pick>=0)) {
+            if(what==Kind) mode=Mode(cycle(mode,3));
+            if(what==Paint) team=cycle(team,Garage::teams);
+            if(what==Wheel) help=pick>=0?pick==0:!help;
+            if(what==Laps) laps=cycle(laps,int(std::size(lapChoice)));
+            if(what==Rivals) level=cycle(level,3);
+            for(int r=0;r<(mode==Duel?7:5);r++) if(item(r)==what) row=r;
             garage.dress(s,0,team);
             beep(990,.04f);
         }
-        if(pressed(input,VK_RETURN,wi::input::GAMEPAD_BUTTON_XBOX_A)) {
-            if(what==6) close(s);
-            else {beep(1320,.12f); begin(s);}
-        }
-        if(escape || pressed(input,VK_BACK,wi::input::GAMEPAD_BUTTON_XBOX_B)) close(s);
-        escape=false;
+        const bool enter=pressed(input,VK_RETURN,wi::input::GAMEPAD_BUTTON_XBOX_A);
+        if((enter && what==Leave) || (over && mouse.click && what==Leave) || pressed(input,VK_BACK,wi::input::GAMEPAD_BUTTON_XBOX_B)) close(s);
+        else if(enter || (over && mouse.click && what==Start)) {beep(1320,.12f); begin(s);}
     }
-    // Rows of the menu: mode, car, steering, laps, rivals, start, leave. Laps and rivals only matter in a race.
+    // What a row of the menu is. Laps and rivals only matter in a race.
     int item(int r) const {return mode==Duel || r<3?r:r+2;}
 
     static float ease(float now,float goal,float rate,float dt) {return now+(goal-now)*(1-expf(-rate*dt));}
@@ -466,6 +465,21 @@ struct Race {
         const float rush=ramp(15,92,speed);
         const float slope=c.roadPitch;
         View use=phase==Done?Trackside:view;
+        if(phase==Done && after<3.3f) {
+            // Low beside the road behind the line: the car comes through under the gantry and rushes past.
+            eye=track.place(track.start+27,lens,.85f);
+            const float away=hypotf(cx-eye.x,cz-eye.z),past=ramp(4,34,track.since(c.at.s)-27);
+            look({cx,c.y+1.9f-1.3f*ramp(26,9,away)-.3f*past,cz});
+            fov=46-22*past;
+            return;
+        }
+        if(phase==Done && fmodf(after-3.3f,17)<9) {
+            // From the front, with room for the results on the left.
+            eye=track.place(c.at.s+10.5f,std::clamp(c.at.side*.3f+2.6f,-4.f,4.4f),1.3f);
+            look({cx,c.y+.75f,cz});
+            yaw-=.21f; fov=43;
+            return;
+        }
         if(use==Chase || use==Far_) {
             const float away=(use==Chase?5.4f:8.2f)+.7f*rush-c.ax*.012f,high=use==Chase?1.52f:2.35f;
             const float turn=behind+flip;
@@ -597,78 +611,109 @@ struct Race {
         }
     }
     void noise(float dt) {
-        beepLeft=std::max(0.f,beepLeft-dt);
-        sound.beep=beepLeft>0?1.f:0.f;
-        sound.volume=muted || phase==Off?0.f:phase==Menu?.35f:paused?.0f:.8f;
+        sound.volume=muted || phase==Off?0.f:(phase==Menu || paused?.55f:1.f)*loud*.1f;
+        // A pause silences everything but the menu. Slow motion lowers every pitch.
+        sound.hush=paused;
+        const float low=.5f+.5f*tempo;
         const auto &c=me().car;
-        const float cut=c.shift>0?.15f:1;
         const bool inside=phase!=Done && (view==Roll || view==Helmet);
-        const float away=phase==Menu?1.f:std::max(1.f,hypotf(eye.x-float(c.x),eye.z-float(c.z))/7);
-        sound.engine[0].rpm=c.rpm;
-        sound.engine[0].load=c.throttle*cut;
-        sound.engine[0].gain=phase==Menu?.10f:(inside?.50f:.42f)/away;
-        sound.engine[0].pan=0;
-        // The two nearest rivals.
+        // A cut to another place is no movement.
+        const float moved=hypotf(eye.x-lastEye.x,eye.z-lastEye.z);
+        if(dt>0 && moved<8) {
+            const float t=1-expf(-12*dt),run=1/(dt*std::max(.05f,tempo));
+            drift.x+=((eye.x-lastEye.x)*run-drift.x)*t; drift.z+=((eye.z-lastEye.z)*run-drift.z)*t;
+        } else drift={};
+        lastEye=eye;
+        // One car as heard from the camera. Its pitch rises while it comes closer and falls behind the camera.
+        auto hear=[&](Mixer::Tone &tone,const Machine &m,float gain,float near_) {
+            const float dx=float(m.x)-eye.x,dz=float(m.z)-eye.z,l=std::max(hypotf(dx,dz),1.f);
+            const float toward=-((m.speed*sinf(m.yaw)-drift.x)*dx+(m.speed*cosf(m.yaw)-drift.z)*dz)/l;
+            tone.revs=low*m.rpm/Machine::limit*343/(343-std::clamp(toward,-95.f,95.f)*ramp(2,9,l));
+            // The gearbox cuts the fuel on the way up and blips the throttle on the way down.
+            tone.load=m.shift>0?(m.throttle>.3f?.05f:.75f):m.throttle;
+            tone.gain=gain/std::max(1.f,l/near_);
+            tone.pan=(dx*cosf(yaw)-dz*sinf(yaw))/l*ramp(1.5f,8,l);
+            tone.dull=std::min(1.f,l/750);
+        };
+        const float away=std::max(1.f,hypotf(eye.x-float(c.x),eye.z-float(c.z))/7);
+        hear(sound.engine[0],c,phase==Menu?.22f:inside?.80f:.72f,7);
+        // The nearest rivals.
         std::vector<std::pair<float,const Driver*>> around;
         for(size_t k=1;k<field.size();k++) around.push_back({hypotf(float(field[k].car.x)-eye.x,float(field[k].car.z)-eye.z),&field[k]});
         std::sort(around.begin(),around.end(),[](auto &a,auto &b) {return a.first<b.first;});
         for(int k=1;k<Sound::voices;k++) {
-            const bool on=size_t(k)<=around.size();
-            sound.engine[k].gain=on?.5f/std::max(1.f,around[k-1].first/6):0.f;
-            if(!on) continue;
-            const auto &o=around[k-1].second->car;
-            const float dx=float(o.x)-eye.x,dz=float(o.z)-eye.z,l=std::max(hypotf(dx,dz),1.f);
-            // Pitch rises while a car comes closer.
-            const float s=sinf(o.yaw),q=cosf(o.yaw),toward=-(o.speed*(s*dx+q*dz)-c.speed*(sinf(c.yaw)*dx+cosf(c.yaw)*dz))/l;
-            sound.engine[k].rpm=o.rpm*340/(340-std::clamp(toward,-90.f,90.f));
-            sound.engine[k].load=o.throttle;
-            sound.engine[k].pan=(dx*cosf(yaw)-dz*sinf(yaw))/l;
+            if(size_t(k)<=around.size()) hear(sound.engine[k],around[k-1].second->car,.62f,6);
+            else sound.engine[k].gain=0;
         }
         const float v=fabsf(c.speed)/92;
+        sound.speed=std::min(1.f,v)*low;
         sound.wind=std::min(1.f,v*(inside?1.f:.8f)/sqrtf(away));
-        sound.tyre=ramp(.085f,.19f,std::max(fabsf(c.slipFront),fabsf(c.slipRear)))*std::min(1.f,v*4)*(1-c.grass)/away;
-        sound.gravel=c.rumble/away;
-        if(c.hit>.12f && c.hit>lastHit+.05f) sound.knock=std::min(1.f,c.hit*1.4f);
+        const float skid=ramp(.085f,.19f,std::max(fabsf(c.slipFront),fabsf(c.slipRear)))*std::min(1.f,v*4)*(1-c.grass);
+        sound.tyre=skid/away;
+        sound.dirt=c.rumble/away;
+        // People on the grandstands beside the start.
+        const auto people=track.place(293,-14);
+        sound.crowd=.30f*ramp(260,30,hypotf(people.x-eye.x,people.z-eye.z));
+        if(c.hit>.12f && c.hit>lastHit+.05f) {
+            if(c.hit>.55f) sound.crash=std::min(1.f,c.hit); else sound.hit=std::min(.8f,c.hit*1.5f);
+        }
         lastHit=c.hit;
         wi::input::ControllerFeedback shakeIt{};
         shakeIt.vibration_left=paused?0:std::min(1.f,c.hit+c.rumble*.5f);
-        shakeIt.vibration_right=paused?0:std::min(1.f,.6f*sound.tyre+.4f*c.rumble);
+        shakeIt.vibration_right=paused?0:std::min(1.f,.6f*skid+.4f*c.rumble);
         wi::input::SetControllerFeedback(shakeIt);
     }
     float lastHit=0;
+    // Where the camera was and how fast it moves, for the pitch of cars that come and go.
+    XMFLOAT3 lastEye{},drift{};
 
-    void update(Scene &s,runtime::Input &input,float dt) {
+    // Slow motion while the car crosses the line and passes the camera.
+    static float slowed(float t) {return 1-.76f*ramp(0,.2f,t)*(1-ramp(2.3f,3.2f,t));}
+    void update(Scene &s,runtime::Input &input,float dt,const Pointer &mouse) {
         dt=std::min(dt,.1f);
         orbitGuard();
-        if(phase==Off) {sound.volume=0; escape=false; return;}
-        if(input.taps['M']) muted=!muted;
-        if(input.taps['L']) guide=!guide;
-        message=std::max(0.f,message-dt);
-        if(phase==Menu) {
-            menu(s,input);
-            if(phase==Off) {noise(dt); return;}
-            if(phase==Menu) {camera(dt); draw(s); noise(dt); return;}
-            camera(dt);
-        }
-        if(phase!=Done && (escape || input.taps['P'] || wi::input::Press(wi::input::GAMEPAD_BUTTON_XBOX_START))) paused=!paused;
-        else if(phase==Done && (escape || pressed(input,VK_RETURN,wi::input::GAMEPAD_BUTTON_XBOX_A))) {escape=false; open(s); camera(dt); draw(s); return;}
-        escape=false;
+        if(phase!=Done || paused) tempo=1;
+        wi::renderer::SetGameSpeed(tempo);
+        if(phase==Off) {sound.volume=0; return;}
         if(paused) {
-            if(pressed(input,VK_BACK,wi::input::GAMEPAD_BUTTON_XBOX_B)) {open(s); camera(dt); draw(s); return;}
-            if(input.taps[VK_RETURN]) {begin(s); return;}
+            // The picture stands still below the page of Pages.h.
+            if(phase==Menu) camera(dt);
             draw(s);
             noise(dt);
             return;
+        }
+        if(input.taps['M']) muted=!muted;
+        if(input.taps['L']) guide=!guide;
+        message=std::max(0.f,message-dt);
+        noteAge+=dt;
+        if(phase==Menu) {
+            menu(s,input,mouse);
+            if(phase==Off) {noise(dt); return;}
+            camera(dt);
+            draw(s);
+            noise(dt);
+            return;
+        }
+        if(phase==Done) {
+            after+=dt;
+            tempo=slowed(after);
+            const bool enter=pressed(input,VK_RETURN,wi::input::GAMEPAD_BUTTON_XBOX_A);
+            const auto *hit=board && mouse.click?mouse.under():nullptr;
+            if(board && (enter || (hit && hit->id==touchNext))) {open(s); camera(dt); draw(s); return;}
+            if(board && (pressed(input,'R',wi::input::GAMEPAD_BUTTON_XBOX_X) || (hit && hit->id==touchAgain))) {begin(s); return;}
+            // The results wait until the car has passed. Enter brings them at once.
+            if(enter) after=std::max(after,4.61f);
+            board=after>4.6f;
         }
         if(pressed(input,'C',wi::input::GAMEPAD_BUTTON_XBOX_Y)) view=View((view+1)%Views);
         back=input.keys['V'] || wi::input::Down(wi::input::GAMEPAD_BUTTON_XBOX_L1);
         if(phase==Run && (pressed(input,'R',wi::input::GAMEPAD_BUTTON_XBOX_X))) retry();
         if(!automatic && !me().finish) controls(input,dt);
         const int before=std::clamp(int(clock-2.4f)+(clock>2.4f?1:0),0,5);
-        simulate(dt);
+        simulate(dt*tempo);
         if(phase==Grid) {
-            const int after=std::clamp(int(clock-2.4f)+(clock>2.4f?1:0),0,5);
-            if(after>before) beep(660,.16f);
+            const int after_=std::clamp(int(clock-2.4f)+(clock>2.4f?1:0),0,5);
+            if(after_>before) beep(660,.16f);
         }
         const auto &c=me().car;
         wrong=cosf(wrapAngle(c.yaw-c.at.yaw))*c.speed<-4 || cosf(wrapAngle(c.yaw-c.at.yaw))<-.5f?wrong+dt:0;
@@ -677,170 +722,5 @@ struct Race {
         noise(dt);
     }
     void orbitGuard() {if(orbit>6.2831853f) orbit-=6.2831853f;}
-
-    // Everything drawn over the picture. Sizes are for a height of 1080.
-    void display(wi::graphics::CommandList cmd,float width,float height) const {
-        if(phase==Off) return;
-        const float u=height/1080;
-        const Color white(249,252,252),mint(154,255,225),amber(255,206,92),red(255,84,64),dim(196,210,214);
-        auto text=[&](float x,float y,int size,const std::string &t,Color color,int align=0) {
-            wi::font::Params p(x*u,y*u,std::max(8,int(size*u)));
-            p.color=color;
-            p.shadowColor=Color(0,12,22,230);
-            p.h_align=align==1?wi::font::WIFALIGN_CENTER:align==2?wi::font::WIFALIGN_RIGHT:wi::font::WIFALIGN_LEFT;
-            wi::font::Draw(t,p,cmd);
-        };
-        auto plate=[&](float x,float y,float w,float h,XMFLOAT4 color,float round=10) {
-            wi::image::Params p(x*u,y*u,w*u,h*u,color);
-            p.blendFlag=wi::enums::BLENDMODE_ALPHA;
-            if(round>0) {
-                p.enableCornerRounding();
-                for(auto &c:p.corners_rounding) c={round*u,8};
-            }
-            wi::image::Draw(nullptr,p,cmd);
-        };
-        const float W=width/u,H=1080;
-        const XMFLOAT4 glass{.008f,.022f,.034f,.62f};
-        if(phase==Menu) {
-            plate(56,150,560,mode==Duel?656.f:524.f,glass,18);
-            text(92,182,17,"A L P I N E    G R A N D    P R I X",mint);
-            text(90,208,52,"Lac Serein",white);
-            text(92,276,18,"9.57 KM   /   16 CORNERS",dim);
-            const int rows=mode==Duel?7:5;
-            for(int r=0;r<rows;r++) {
-                const float y=326+r*66.f;
-                const bool on=r==row;
-                if(on) plate(76,y-8,520,56,{.60f,1,.88f,.16f},10);
-                const int what=item(r);
-                const char *names[]={"MODE","CAR","STEERING","LAPS","RIVALS","START","BACK TO TOUR"};
-                const std::string values[]={modes[mode],Garage::liveries[team].name,help?"ASSISTED":"FREE",std::to_string(lapChoice[laps]),levels[level],"",""};
-                text(96,y+6,24,names[what],on?white:dim);
-                if(!values[what].empty()) text(572,y+6,24,on?"<   "+values[what]+"   >":values[what],on?mint:white,2);
-            }
-            if(bestLap) text(92,H-140,20,"BEST LAP   "+stamp(bestLap),amber);
-            plate(56,H-104,560,44,glass,12);
-            text(92,H-92,18,"Arrows  Select     Enter  Confirm     Esc  Tour",dim);
-            return;
-        }
-        const auto &d=me();
-        const auto &c=d.car;
-        const float length=track.length();
-        // Left: place, lap and times.
-        plate(36,34,300,mode==Duel?170.f:196.f,glass,14);
-        char line[96];
-        if(mode==Duel) {
-            snprintf(line,sizeof line,"P%d",d.place);
-            text(56,46,60,line,white);
-            snprintf(line,sizeof line,"/ %d",int(field.size()));
-            text(136,78,24,line,dim);
-            snprintf(line,sizeof line,"LAP  %d / %d",std::clamp(d.laps+1,1,lapChoice[laps]),lapChoice[laps]);
-            text(316,56,24,line,mint,2);
-            text(56,126,20,"TIME",dim);
-            text(316,124,24,stamp(phase==Grid?0:d.finish?d.finish-lightsOut:clock-lightsOut),white,2);
-            text(56,160,20,"BEST",dim);
-            text(316,158,24,stamp(d.best),amber,2);
-        } else {
-            text(56,48,18,modes[mode],mint);
-            const bool running=d.laps>=0;
-            text(56,72,44,stamp(running?clock-d.began:0),d.clean?white:amber);
-            if(mode==Trial && running && bestLap && delta) {
-                snprintf(line,sizeof line,"%+.2f",delta);
-                text(316,50,22,line,delta>0?amber:mint,2);
-            }
-            text(56,134,20,"LAST",dim);
-            text(316,132,24,stamp(d.last),white,2);
-            text(56,168,20,"BEST",dim);
-            text(316,166,24,stamp(mode==Trial?bestLap:d.best),amber,2);
-        }
-        if(mode==Duel && phase!=Done) {
-            // Running order with the gaps to the player.
-            std::vector<const Driver*> list(field.size());
-            for(auto &o:field) if(o.place>0) list[o.place-1]=&o;
-            float y=226;
-            for(auto *o:list) {
-                if(!o) continue;
-                plate(36,y,300,32,o->human?XMFLOAT4{.10f,.42f,.36f,.70f}:glass,6);
-                const auto &paint=Garage::liveries[o->team].paint;
-                plate(44,y+6,6,20,{powf(paint.x,.45f),powf(paint.y,.45f),powf(paint.z,.45f),1},2);
-                snprintf(line,sizeof line,"%d",o->place);
-                text(62,y+5,19,line,dim);
-                text(90,y+5,19,o->human?"YOU":Garage::liveries[o->team].name,white);
-                if(!o->human) {
-                    const float gap=(o->progress(length)-d.progress(length))/std::max(20.f,.5f*(c.speed+o->car.speed));
-                    if(fabsf(gap)<200) {snprintf(line,sizeof line,"%+.1f",-gap); text(324,y+5,19,line,dim,2);}
-                }
-                y+=36;
-            }
-        }
-        // Right: map with every car on it.
-        const float size=300,mx=W-size-34,my=30;
-        plate(mx-8,my-6,size+16,size*.70f+12,{.008f,.022f,.034f,.42f},16);
-        {
-            wi::image::Params p(mx*u,(my-size*.15f)*u,size*u,size*u);
-            p.blendFlag=wi::enums::BLENDMODE_ALPHA;
-            wi::image::Draw(&map.GetTexture(),p,cmd);
-            auto dot=[&](double x,double z,float r,XMFLOAT4 color) {
-                const float px=mx+float((x-track.west)/track.span)*size,py=my-size*.15f+(1-float((z-track.south)/track.span))*size;
-                plate(px-r-1.5f,py-r-1.5f,2*r+3,2*r+3,{0,.03f,.05f,.9f},r+1.5f);
-                plate(px-r,py-r,2*r,2*r,color,r);
-            };
-            for(size_t k=field.size();k-->1;) {
-                const auto &paint=Garage::liveries[field[k].team].paint;
-                dot(field[k].car.x,field[k].car.z,5,{powf(paint.x,.45f),powf(paint.y,.45f),powf(paint.z,.45f),1});
-            }
-            dot(c.x,c.z,7,{.35f,1,.82f,1});
-        }
-        if(phase==Done) {
-            const float w=640,x=W/2-w/2,h=190+52.f*field.size();
-            plate(x,170,w,h,{.008f,.022f,.034f,.80f},18);
-            snprintf(line,sizeof line,d.place==1?"VICTORY":"FINISHED  P%d",d.place);
-            text(W/2,192,46,line,d.place==1?mint:white,1);
-            float y=268;
-            std::vector<const Driver*> list(field.size());
-            for(auto &o:field) if(o.place>0) list[o.place-1]=&o;
-            for(auto *o:list) {
-                if(!o) continue;
-                if(o->human) plate(x+20,y-6,w-40,44,{.60f,1,.88f,.18f},8);
-                snprintf(line,sizeof line,"%d",o->place);
-                text(x+44,y,26,line,dim);
-                text(x+92,y,26,o->human?"YOU":Garage::liveries[o->team].name,white);
-                text(x+w-190,y,26,o->finish?stamp(o->finish-lightsOut):"RUNNING",o->finish?white:dim,2);
-                text(x+w-44,y,26,stamp(o->best),amber,2);
-                y+=52;
-            }
-            text(W/2,y+18,20,"Enter  Continue",dim,1);
-            return;
-        }
-        // Speed, gear and revs.
-        const float gx=W-352,gy=H-176;
-        plate(gx,gy,318,140,glass,16);
-        snprintf(line,sizeof line,"%d",int(fabsf(c.speed)*3.6f+.5f));
-        text(gx+206,gy+36,72,line,white,2);
-        text(gx+214,gy+84,20,"KM/H",dim);
-        text(gx+290,gy+22,48,c.speed<-.5f?"R":c.held?"N":std::to_string(c.gear),mint,2);
-        const float rev=std::clamp((c.rpm-Machine::idle)/(Machine::limit-Machine::idle),0.f,1.f);
-        for(int k=0;k<18;k++) {
-            const bool on=rev*18>k+.3f;
-            const XMFLOAT4 tone=k<10?XMFLOAT4{.35f,1,.82f,1}:k<15?XMFLOAT4{1,.78f,.25f,1}:XMFLOAT4{1,.25f,.16f,1};
-            plate(gx+18+k*15.8f,gy+14,12.4f,9,on?tone:XMFLOAT4{1,1,1,.13f},2);
-        }
-        plate(gx+18,gy+122,136*std::max(.01f,c.throttle),6,{.35f,1,.82f,.95f},2);
-        plate(gx+164,gy+122,136*std::max(.01f,c.brake),6,{1,.33f,.22f,.95f},2);
-        if(phase==Grid && clock>2.4f) {
-            const int lit=std::clamp(int(clock-2.4f)+1,0,5);
-            plate(W/2-170,120,340,84,{.008f,.012f,.016f,.80f},16);
-            for(int k=0;k<5;k++) plate(W/2-148+k*62.f,138,48,48,k<lit?XMFLOAT4{1,.10f,.05f,1}:XMFLOAT4{.16f,.05f,.045f,1},24);
-        }
-        if(message>0) text(W/2,mode==Duel && phase==Grid?230.f:150.f,note=="GO"?84:34,note,noteColor,1);
-        if(wrong>1) text(W/2,210,44,"WRONG WAY",red,1);
-        if(paused) {
-            plate(W/2-460,H/2-130,920,240,{.008f,.022f,.034f,.82f},18);
-            text(W/2,H/2-104,46,"PAUSED",white,1);
-            text(W/2,H/2-30,22,"P  Resume      Enter  Restart      Backspace  Menu",mint,1);
-            text(W/2,H/2+18,19,"WASD  Drive     C  Camera     V  Look back     R  Reset to track     L  Racing line     M  Sound",dim,1);
-            text(W/2,H/2+52,19,"Gamepad: triggers, left stick, Y camera, X reset, Start pause",dim,1);
-        } else if(clock<9 && phase!=Done)
-            text(W/2,H-58,19,"WASD or arrows  Drive     C  Camera     V  Look back     R  Reset     L  Racing line     P  Pause     M  Sound",dim,1);
-    }
 };
 }

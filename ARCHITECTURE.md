@@ -24,3 +24,10 @@ Tools/race.py 讀 Circuit.bin 產生 Race.bin：uint32 中心點數與彎道數�
 Tools/car.py 產生 Car.bin 與 Car_*.png。Game/Car.h 在載入時簡化成六級網格，六台車與幽靈車共用。
 Game/Race.h 每幀以至少 240 Hz 的小步計算車輛，流程為選單、發車、比賽、結束。Build/records.bin 存計時賽最佳成績、分段、每 10 公尺的時間與幽靈車軌跡。
 Tools/transit.py 產生 Transit.bin（鐵路、橋墩、洞口、纜線與塔柱）和 Sites.bin（整平後的用地高度格）。
+
+## 介面、旗子與聲音
+
+Tools/hud.py 產生 Hud.png（圖集）、Keyboard.png、Gamepad.png 與 Hud.txt，每行是名稱、圖檔、x、y、寬、高。key. 是鍵帽，mini. 是放在文字旁、字較大的鍵帽，at. 與 pad. 是按鍵在鍵盤圖和手把圖上的位置。
+Game/Pages.h 開啟時收走所有按鍵並暫停比賽。設定項目在 Game/Main.cpp 的 prepare 建立，每項有選項、讀取與寫入函式，Build/settings.txt 每行是名稱與選項編號。
+Game/Flags.h 使用引擎的 streamout 頂點緩衝，Main::Render 在畫面繪製前上傳位置、法線與切線。
+Build/Serein/Sound.bin 為 SND1、片段數，接著每段的名稱（12 位元組）、float32 基本音高、uint32 週期數、聲道數、影格數與 int16 取樣，44.1 kHz。引擎片段依音高遞增，基本音高為 V8 每轉兩拍，Mixer::top 是遊戲轉速上限對應的音高。

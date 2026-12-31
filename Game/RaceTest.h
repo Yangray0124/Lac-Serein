@@ -18,7 +18,8 @@ struct RaceTest {
     float worst=0;
 
     void start(Race &race,wi::scene::Scene &s,runtime::Input &input,std::ostream &log,Moods &moods,std::function<void(size_t)> mood) {
-        race.automatic=race.muted=true;
+        race.automatic=true; race.muted=false;
+        race.sound.record();
         race.records="records-test.bin";
         race.bestLap=0; race.bestAt.clear(); race.ghost.clear();
         race.laps=0;
@@ -30,7 +31,9 @@ struct RaceTest {
                 if(moments[k]>32 && wi::arguments::HasArgument("quick")) break;
                 steps.push_back({"race-"+std::to_string(k),[&race,k] {race.view=k<4?Race::Chase:Race::View(k%Race::Views);},moments[k]});
             }
-            if(!wi::arguments::HasArgument("quick")) steps.push_back({"race-result",[] {},-1});
+            // Seconds after the line: slow motion, the car at the camera, the roll-out and the table.
+            if(!wi::arguments::HasArgument("quick")) for(auto [name,t]:{std::pair{"race-line",.05f},{"race-flag",.7f},{"race-past",1.5f},{"race-away",2.7f},{"race-front",3.9f},{"race-result",7.f},{"race-side",14.f}})
+                steps.push_back({name,[] {},-1000-t,1});
             return;
         }
         race.mode=Race::Trial;
@@ -41,7 +44,6 @@ struct RaceTest {
         steps.push_back({"trial-lap",view(Race::Chase),-2});
         // Back to walking pace: the ghost of the first lap drives away.
         steps.push_back({"trial-ghost",[&race] {race.retry();},-3,24});
-        steps.push_back({"trial-pause",[&race] {race.paused=true;},-3,20});
         steps.push_back({"trial-delta",view(Race::Roll),-20});
         for(size_t k=1;k<moods.list.size();k++)
             steps.push_back({"trial-"+moods.list[k].name,[&race,mood,k] {race.view=k%2?Race::Chase:Race::Far_; mood(k);},-20.f-11*k,110});
@@ -64,7 +66,7 @@ struct RaceTest {
     static float now(const Race &race,float until) {
         const auto &d=race.me();
         if(until>=0) return race.clock-until;
-        if(until==-1) return d.finish?race.clock-d.finish-4:-99;
+        if(until<=-1000) return race.phase==Race::Done?race.after+until+1000:-99;
         return d.laps>0?race.clock-d.began+until:-99;
     }
     bool step(Race &race,float fps,std::ostream &log) {
@@ -72,12 +74,16 @@ struct RaceTest {
             for(auto &o:race.field) log<<"Car "<<o.team<<" place "<<o.place<<" best "<<o.best<<" finish "<<(o.finish?o.finish-race.lightsOut:0)<<std::endl;
             log<<"slowest average "<<1/worst<<" FPS"<<std::endl;
             on=false;
+            race.sound.save(race.mode==Race::Duel?"race-sound.wav":"trial-sound.wav");
             return false;
         }
         if(++frames>40) worst=std::max(worst,1/std::max(fps,1.f));
         auto &at=steps[next];
         // Hurry until two seconds before the picture.
-        for(int k=0;k<6 && !race.paused && now(race,at.until)<-2.2f;k++) race.simulate(.05f);
+        // The last metres before the line pass at normal speed.
+        const auto &me=race.me();
+        const float rest=race.mode==Race::Duel?Race::lapChoice[race.laps]*race.track.length()-me.progress(race.track.length()):1e9f;
+        for(int k=0;k<6 && !race.paused && race.phase!=Race::Done && rest>240 && now(race,at.until)<-2.2f;k++) race.simulate(.05f);
         if(now(race,at.until)<0) return true;
         if(waited<0) {at.prepare(); waited=0; return true;}
         if(++waited<at.hold) return true;

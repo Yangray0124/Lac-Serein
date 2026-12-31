@@ -1,6 +1,7 @@
 #pragma once
 #include "Railway.h"
 #include "Districts.h"
+#include "Flags.h"
 #include <functional>
 
 namespace alpine {
@@ -133,15 +134,10 @@ struct Cableway {
         // Flags beside the entrance.
         for(float v:{-7.9f,7.9f}) {
             Scenery::rod(f,{-23.4f,0,v},{-23.4f,8.2f,v},.045f,white);
-            for(int j=0;j<6;j++) {
-                const float a=j*.27f,b=a+.27f;
-                auto wave=[&](float t) {return .11f*sinf(t*4.2f+v);};
-                for(int k=0;k<3;k++) {
-                    const bool cross=(k==1 && j>0 && j<5) || (j==2 || j==3);
-                    f.panel(f.pt(-23.35f+a,6.5f+k*.54f,v+wave(a)),f.pt(-23.35f+b,6.5f+k*.54f,v+wave(b)),f.pt(-23.35f+a,7.04f+k*.54f,v+wave(a)),f.pt(-23.35f+b,7.04f+k*.54f,v+wave(b)),
-                        v<0 && cross?white:v<0?red:k==1?white:blue,Scenery::Canvas);
-                }
-            }
+            Scenery::rod(f,{-23.4f,8.2f,v},{-23.4f,8.29f,v},.075f,{.62f,.42f,.08f});
+            for(float y:{8.1f,v<0?6.4f:6.6f}) f.box(-23.4f,y-.02f,v,.13f,.04f,.13f,steel);
+            if(v<0) Flags::hoist(f.pt(-23.4f,8.1f,v),f.pt(-23.4f,6.4f,v),1.7f,Flags::swiss);
+            else Flags::hoist(f.pt(-23.4f,8.1f,v),f.pt(-23.4f,6.6f,v),2.25f,Flags::canton);
         }
         // Asphalt between the road and the station, with parking bays along the back.
         const auto &edge=line->yard;
@@ -220,11 +216,9 @@ struct Cableway {
         Scenery::rod(f,{-27.4f,.05f,0},{-27.4f,1.25f,0},.05f,steel);
         Scenery::rod(f,{-27.7f,1.4f,0},{-27.0f,1.28f,0},.09f,blue);
         Scenery::rod(f,{-26.6f,.05f,8.6f},{-26.6f,9.2f,8.6f},.05f,white);
-        for(int j=0;j<5;j++) f.panel(f.pt(-26.55f+j*.4f,7.2f,8.6f+.13f*sinf(j*1.3f)),f.pt(-26.15f+j*.4f,7.2f,8.6f+.13f*sinf(j*1.3f+1.3f)),f.pt(-26.55f+j*.4f,9.1f,8.6f+.13f*sinf(j*1.3f)),f.pt(-26.15f+j*.4f,9.1f,8.6f+.13f*sinf(j*1.3f+1.3f)),red,Scenery::Canvas);
-        for(float way:{-.02f,.02f}) {
-            f.box(-25.6f,7.95f,8.65f+way*4,1.1f,.36f,.02f,white);
-            f.box(-25.6f,7.6f,8.65f+way*4,.36f,1.06f,.02f,white);
-        }
+        Scenery::rod(f,{-26.6f,9.2f,8.6f},{-26.6f,9.29f,8.6f},.08f,{.62f,.42f,.08f});
+        for(float y:{9.1f,7.1f}) f.box(-26.6f,y-.02f,8.6f,.14f,.04f,.14f,steel);
+        Flags::hoist(f.pt(-26.6f,9.1f,8.6f),f.pt(-26.6f,7.1f,8.6f),2.f,Flags::swiss);
         lamp(g.pt(0,2.8f,-1.7f),20);
         lamp(f.pt(-4.5f,6.4f,0),24);
     }

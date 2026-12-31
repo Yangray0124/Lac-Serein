@@ -1,5 +1,5 @@
 #pragma once
-#include "Scenery.h"
+#include "Flags.h"
 #include "Drive.h"
 #include "Car.h"
 
@@ -109,6 +109,11 @@ struct Raceway {
             truss(f,{-.45f,.1f,v},{-.45f,7.9f,v},{.9f,0,0},{0,0,.9f},8);
         }
         truss(f,{-.45f,6.5f,-8.75f},{-.45f,6.5f,9.85f},{.9f,0,0},{0,1.3f,0},18);
+        // Chequered flags over both towers, at the line itself.
+        for(float v:{-8.3f,9.4f}) {
+            const P top=f.pt(0,0,v);
+            pole({m,top,f.x,f.z,&parts},7.85f,3.3f,2.7f,1.8f,Flags::checks);
+        }
         // Read by the drivers on the grid, and from behind by those who have crossed the line.
         auto banner=[&](float u,float way,Art art) {
             f.box(u,6.32f,.3f,.06f,1.66f,17.2f,dark);
@@ -372,19 +377,20 @@ struct Raceway {
         for(int k=0;k<14;k++) {
             Frame f=at(track.start-150+22.f*k,-8.1f);
             f.box(0,-.8f,0,.5f,.86f,.5f,pale,Scenery::Concrete);
-            Scenery::rod(f,{0,0,0},{0,7.6f,0},.042f,white);
-            const Art art=k%3==0?Art{771,1603,1084,1916}:k%3==1?Art{1090,1602,1566,1918}:sponsor(k/3+6);
-            const float wide=k%3==0?1.5f:k%3==1?2.1f:2.6f,high=k%3==0?1.5f:k%3==1?1.4f:.9f;
-            constexpr int n=9;
-            auto edge=[&](int i,float y) {
-                const float t=float(i)/n,fold=.16f*t*sinf(5.5f*t+k*1.7f)*wide*.6f;
-                return f.pt(-wide*t*.96f,y-.14f*wide*t*t,fold-.10f*wide*t);
-            };
-            for(int i=0;i<n;i++) {
-                const float a=art.x0+(art.x1-art.x0)*i/n,b=art.x0+(art.x1-art.x0)*(i+1)/n;
-                print(edge(i,7.5f-high),edge(i+1,7.5f-high),edge(i,7.5f),edge(i+1,7.5f),{a,art.y0,b,art.y1});
-            }
+            const Art brand=sponsor(k/3+6);
+            if(k%3==0) pole(f,0,7.9f,1.9f,1.9f,Flags::swiss);
+            else if(k%3==1) pole(f,0,7.9f,2.4f,1.6f,Flags::checks);
+            else pole(f,0,7.9f,3.3f,1.0f,{brand.x0,brand.y0,brand.x1,brand.y1});
         }
+    }
+    // A pole with halyard, clips and a ball on top. The cloth itself moves, see Game/Flags.h.
+    static void pole(const Frame &f,float foot,float tall,float wide,float high,Flags::Art art) {
+        const float top=foot+tall;
+        Scenery::rod(f,{0,foot,0},{0,top,0},.042f,white);
+        Scenery::rod(f,{0,top,0},{0,top+.09f,0},.075f,{.62f,.42f,.08f});
+        for(float y:{.09f,.09f+high}) f.box(0,top-y-.02f,0,.13f,.04f,.13f,steel);
+        f.box(.055f,foot+1.1f,0,.03f,.16f,.03f,steel);
+        Flags::hoist(f.pt(0,top-.09f,0),f.pt(0,top-.09f-high,0),wide,art,.042f);
     }
     // Inflated arch with the number of the sector.
     void arch(float s,int number) {

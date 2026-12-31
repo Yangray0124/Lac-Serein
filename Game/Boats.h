@@ -1,4 +1,5 @@
 #pragma once
+#include "Flags.h"
 #include "Lakeshore.h"
 
 namespace alpine {
@@ -112,9 +113,6 @@ struct Boats {
         for(float v:{-.5f,.5f}) f.box(1.7f,2.5f,v,.2f,.16f,.2f,v>0?red:P{.02f,.22f,.09f});
         // Swiss flag at the stern.
         rod(f,{-5.3f,.95f,0},{-5.75f,2.55f,0},.022f,white);
-        f.box(-6.02f,1.92f,0,.62f,.58f,.018f,red,Canvas);
-        f.box(-6.02f,2.155f,0,.36f,.11f,.026f,white);
-        f.box(-6.02f,2.03f,0,.11f,.36f,.026f,white);
     }
     static void yacht(const Frame &f,P color,bool sailing) {
         Hull h{2.9f,1.03f,.66f};
@@ -167,6 +165,7 @@ struct Boats {
         Scenery::Batches fine;
         excursion(Frame{hull,{},1,0,&fine});
         launch=Scenery::solid(s,hull,paint,fine,"Excursion");
+        Flags::hoist({-5.735f,2.49f,0},{-5.555f,1.85f,0},.66f,Flags::swiss,.022f,launch);
         std::ifstream in("Serein/Piers.bin",std::ios::binary);
         if(!in) throw std::runtime_error("Missing piers");
         struct {float x,z,y,c,s;} pier;
