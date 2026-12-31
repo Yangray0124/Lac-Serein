@@ -54,6 +54,8 @@ run-performance.cmd 啟用 upscale，run.cmd 保留原生解析度。Game/Main.c
 車子底下的暗影是 Tools/car.py 從車身算出的 Car_shade.dds，由 Game/Car.h 貼在每台車下方，尺寸 SHADE 與 Car.h 的四邊形要一致，離地或在草裡會淡掉。路面的胎膠帶由 Circuit::wear 依走線、煞車與過彎力道算出，存在路面的第二組貼圖座標（離走線幾公尺、胎膠 0 到 1），標線與路緣磨損讀同一份。
 旗子是 Cloth.h 的布料計算（不依賴引擎），由 Flags.h 掛到旗桿並每幀上傳頂點，420 公尺外停止計算。新旗子用 Flags::hoist，圖樣放在 Boards.png。
 聲音全部來自 Assets/Audio 的錄音，來源寫在該處 README.md。引擎錄音是 CC BY 4.0，設定頁最下方的作者標示不可拿掉。Tools/sound.py 把引擎錄音的音高拉平後存成 Sound.bin，Mixer.h（不依賴引擎）依轉速混合播放。引擎片段要用數秒長的連續錄音，跳到別處時間隔 6 拍的倍數，短片段會聽出重複。Sound.h 送到音效卡。racetest 會把實際混音寫成 race-sound.wav，測試時喇叭不出聲。
+使用者要求引擎與觀眾聲持續不斷，不可一陣一陣。Mixer.h 讓每段引擎錄音有 3 層、每種環境聲（風、輪胎、草地、觀眾）有 6 層同時播放，各層錯開起落，總音量不變，不可改回一段接一段。引擎各層能相加而不抵消，靠的是 sound.py 的 aligned 先把每個諧波的相位對齊，換錄音後要重跑。觀眾聲先由 even 拉平音量。每個聲音固定跟著同一台車（Race.h 的 ears），對手的音高各差幾個百分點（tune），否則相近的轉速會互相產生拍頻。
+從 Build 執行 SereinViewer.exe dx12 alwaysactive film 會錄 Build/film.mp4（約 3 分鐘，1080p 60 格），加 draft 每秒只拍 10 格，用來看分鏡。分鏡表在 Game/Film.h 的 create。每格固定是 1/60 秒，與電腦快慢無關，聲音由同一個混音器逐格產生。切到風景時引擎聲跟著車子並調小（Race::quiet），不會中斷。需要 PATH 上有 ffmpeg。
 
 使用者反映過「太多模型都只是方塊貼一個材質」，新建的東西要有真實的形狀：厚度、倒角、開口、接合處。工具在 Game/Carpentry.h：wall 會挖出真的窗洞與門洞並做出牆厚，window、door、pane 裝進洞裡（雙開門用 leaf 與 gap，共用一根門楣），山牆三角部分的窗也由 wall 開洞，battens、logs、courses 做木牆、圓木牆與一片一片的屋瓦，rod、lathe、sweep 做圓的東西，box 會自動倒角。人和道具用現成模型：Frame::prop 放道具，guest 放坐著或站著的人，bistro 放餐桌椅，setDown 放到地面上。它們先記在 spots，由 Kit::place 一次放好，因此要在 Kit::place 之前呼叫。新增道具時把 Poly Haven 的 1K glTF 放進 Assets/Props 並在該處 README.md 補作者。
 木屋平台、旅館露台等蓋住草地的地板要推進 Carpentry::floors，否則草會長穿。帳篷的位置同時寫在 Raceway.h 與 transit.py 的 TENTS，和看台一樣要一起改。

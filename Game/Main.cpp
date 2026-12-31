@@ -8,6 +8,7 @@
 #include "RaceTest.h"
 #include "Hud.h"
 #include "PagesTest.h"
+#include "Film.h"
 #include <runtime/SurfaceLayers.h>
 #include <cstdio>
 #include <chrono>
@@ -31,6 +32,7 @@ struct Viewer final : runtime::View
     alpine::Hud display;
     alpine::Pages pages;
     alpine::PagesTest pagesTest;
+    mutable alpine::Film film;
     HWND window=nullptr;
     runtime::Terrain terrain, ridges;
     runtime::SurfaceLayers layers;
@@ -160,6 +162,9 @@ struct Viewer final : runtime::View
     {
         setEyeAdaptionEnabled(true);
         setMotionBlurEnabled(true);
+        // Films and tests run beside other programs. What a stage of the loading leaves behind goes back to Windows before the next one.
+        const bool spare=wi::arguments::HasArgument("film") || wi::arguments::HasArgument("racetest") || wi::arguments::HasArgument("pages");
+        const auto rest=[spare] {if(spare) alpine::Film::rest();};
         terrain.createIndexed(*scene, "Serein/Land.tri");
         route.load();
         transit.load();
@@ -170,6 +175,7 @@ struct Viewer final : runtime::View
             throw std::runtime_error("Expected summit at 1000 m");
         layers.bind(*scene->materials.GetComponent(terrain.materialID),
             {"Surfaces/rock_face_03","Surfaces/aerial_grass_rock","Surfaces/gravelly_sand","Surfaces/snow_02"}, true);
+        rest();
         cliffs.create(*scene,terrain.materialID);
         ridges.create(*scene,"Serein/Ridges.bin");
         auto &outer = *scene->materials.GetComponent(ridges.materialID);
@@ -180,15 +186,21 @@ struct Viewer final : runtime::View
         outer.SetDirty();
         moods.sun=alpine::environment(*scene);
         moods.read("Sky/moods.txt");
+        rest();
         route.create(*scene);
         alpine::Scenery::create(*scene,route);
+        rest();
         alpine::Districts::create(*scene,route);
+        rest();
         shore.create(*scene,route);
         railway.create(*scene,transit);
         cableway.create(*scene,transit,route);
         boats.create(*scene);
+        rest();
         plants.create(*scene,route);
+        rest();
         race.create(*scene,route,plants);
+        rest();
         flags.create(*scene);
         for(auto id:{terrain.materialID,ridges.materialID,alpine::Crags::material}) moods.attach(*scene,id);
         moods.attachRock(*scene,terrain.materialID);
@@ -269,20 +281,33 @@ struct Viewer final : runtime::View
         canvas_.load();
         prepare();
         // Pictures and timings must not depend on what somebody has set by hand.
-        pages.readOnly=review || roadside || forestCheck || look || harbour || specimens || survey || bench || raceTest.on || !shots.empty() || wi::arguments::HasArgument("verify") || wi::arguments::HasArgument("pages");
+        pages.readOnly=review || roadside || forestCheck || look || harbour || specimens || survey || bench || raceTest.on || !shots.empty() || wi::arguments::HasArgument("verify") || wi::arguments::HasArgument("pages") || wi::arguments::HasArgument("film");
         pages.read();
-        if(wi::arguments::HasArgument("race") || raceTest.on) race.open(*scene);
+        if(wi::arguments::HasArgument("film")) {
+            film.create(wi::arguments::HasArgument("draft"));
+            film.weather=[this](const std::string &name) {for(size_t k=0;k<moods.list.size();k++) if(moods.list[k].name==name && k!=moods.current) {wi::graphics::GetDevice()->WaitForGPU(); moods.apply(*scene,*this,k);}};
+            film.trains=[this](float t) {railway.time=cableway.time=t;};
+        }
+        if(wi::arguments::HasArgument("race") || raceTest.on || film.on) race.open(*scene);
         preview = wi::arguments::HasArgument("preview");
         verify = wi::arguments::HasArgument("verify");
     }
     void tick(float dt) override
     {
         auto &taps = input.taps;
+        // A film sets the time itself. The race can wait while everything else moves.
+        const float real=std::max(dt,.0001f);
+        float raceTime=dt;
+        if(film.on) {
+            const auto [all,ride]=film.step(race,boats,input);
+            dt=all; raceTime=ride;
+            fade=film.rolling?film.light():-1;
+        }
         // The page behind Escape keeps all keys while it is open.
         const bool paged=pages.update(race,input,dt);
         const bool racing=race.phase!=alpine::Race::Off;
         // Everything around the cars slows down with them at the finish.
-        const float pace=wi::renderer::GetGameSpeed();
+        const float pace=film.on?race.tempo:wi::renderer::GetGameSpeed();
         // The engine blurs by speed in scene time. In slow motion the shutter stays as short as it was.
         setMotionBlurStrength((racing?race.shutter():18.f)*pace);
         if(!racing && taps[VK_RETURN]) {route.touring=false; race.open(*scene); taps[VK_RETURN]=false;}
@@ -293,7 +318,7 @@ struct Viewer final : runtime::View
         if(taps['T']) changeMood(moods.current+1);
         if(taps['Y']) {autoMood=!autoMood; moodTime=0;}
         if(autoMood && (moodTime+=dt)>75) changeMood(moods.current+1);
-        if(fade>-1) {
+        if(fade>-1 && !film.on) {
             float before=fade;
             fade-=std::min(dt,.05f)*2.6f;
             if(before>0 && fade<=0) {
@@ -360,7 +385,11 @@ struct Viewer final : runtime::View
             fly.update(*camera,{},0);
         } else if(race.phase==alpine::Race::Off) fly.update(*camera,paged?runtime::Input{}:input,dt);
         race.mood=&moods.list[moods.current];
-        race.update(*scene,input,dt,pages.pointer,lighting);
+        race.update(*scene,input,raceTime,pages.pointer,lighting);
+        if(film.on) {
+            wi::renderer::SetGameSpeed((film.taking()?race.tempo:1)/film.fps/real);
+            if(film.taking()) race.sound.expose(alpine::Mixer::rate/film.fps);
+        }
         display.update(race,dt);
         pages.settle();
         pages.hide=!pages.open && race.phase>alpine::Race::Menu && !(race.phase==alpine::Race::Done && race.board);
@@ -393,6 +422,7 @@ struct Viewer final : runtime::View
         race.fx.upload(*scene);
         lighting.upload(*scene);
         wi::RenderPath3D::Render();
+        if(film.taking()) film.shoot([this](wi::graphics::CommandList cmd) {Compose(cmd);});
     }
     void Compose(wi::graphics::CommandList cmd) const override
     {
@@ -595,6 +625,17 @@ struct Viewer final : runtime::View
             }
             if(readyFrames==200) pagesTest.create(h,pages,race,input,log,*this);
             if(pagesTest.on) pagesTest.step(h);
+            return;
+        }
+        if(film.on) {
+            if(readyFrames==1) {
+                wi::graphics::GetDevice()->WaitForGPU();
+                SetWindowLongPtr(h,GWL_STYLE,WS_POPUP|WS_VISIBLE);
+                SetWindowPos(h,nullptr,0,0,alpine::Film::width,alpine::Film::height,SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+            }
+            if(readyFrames%(film.rolling?900:60)==10) film.rest();
+            if(readyFrames==260) film.start(race,*scene);
+            if(film.done()) {film.finish(race,log); PostMessage(h,WM_CLOSE,0,0);}
             return;
         }
         if(raceTest.on) {

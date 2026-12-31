@@ -83,6 +83,35 @@ def steady(x: Array, hint: float) -> tuple[Array, float, int]:
     return y/np.maximum(level, level.max()*.05), base, cycles
 
 
+def aligned(x: Array, base: float) -> Array:
+    """Every note of the engine at the same point of its wave wherever a layer starts, and about as loud.
+
+    Mixer.h plays the piece from three places at once. Notes that had drifted apart would cancel each other there. Only drifts
+    slower than a third of a second are taken out, the quick roughness stays."""
+    # The filters ring at the ends, so both ends go on with a stretch of the piece that fits to the beat.
+    rest = round(np.ceil(.5*base/3)*3/base*RATE)
+    whole = round(np.floor((len(x)-1)/RATE*base/3)*3/base*RATE)
+    x = np.concatenate((x[whole-rest:whole], x[:whole], x[:rest]))
+    t = (np.arange(len(x))-rest)/RATE
+    out = x.copy()
+    narrow = butter(2, min(7., base/3*.22), fs=RATE, output='sos')
+    step = RATE//200
+    # Three beats are two turns, after which everything comes round again. So all notes are multiples of a third of the pitch.
+    for k in range(1, int(5500/(base/3))+1):
+        wave = np.exp(2j*np.pi*k*base/3*t)
+        shifted = x*wave.conj()
+        tone = sosfiltfilt(narrow, shifted.real)+1j*sosfiltfilt(narrow, shifted.imag)
+        few = tone[::step]
+        slow = gaussian_filter1d(few.real, 14, mode='nearest')+1j*gaussian_filter1d(few.imag, 14, mode='nearest')
+        size = np.abs(slow)
+        turn = slow.conj()/np.maximum(size, 1e-9)*np.clip((size.mean()+1e-9)/np.maximum(size, 1e-9), .4, 2.5)**.6
+        turn = np.interp(t, t[::step], turn.real)+1j*np.interp(t, t[::step], turn.imag)
+        # Any start will do as long as it is the same everywhere. That of the middle keeps the wave as it was recorded.
+        first = np.exp(1j*np.angle(slow[len(slow)//2]))
+        out += 2*((tone*turn*first-tone)*wave).real
+    return out[rest:rest+whole]
+
+
 def colour(x: Array) -> Array:
     """Level in dB in each band."""
     power = np.abs(np.fft.rfft(x*np.hanning(len(x))))**2/len(x)
@@ -99,6 +128,21 @@ def tuned(x: Array, change: Array) -> Array:
     return np.fft.irfft(spectrum*gain/(1+(70/np.maximum(tone, 1))**6), len(x))
 
 
+def even(x: Array) -> Array:
+    """The slow swells of a crowd taken out, band by band, so that no layer of it stands out from the others."""
+    out = np.zeros_like(x)
+    edges = [60, 250, 700, 1600, 3500, 9000]
+    for low, high in zip(edges[:-1], edges[1:]):
+        band = sosfiltfilt(butter(2, (low, high), 'band', fs=RATE, output='sos'), x, axis=0)
+        # In steps of ten milliseconds, or the smoothing would take minutes.
+        step = RATE//100
+        steps = np.add.reduceat((band*band).mean(1), np.arange(0, len(x), step))/step
+        smooth = np.sqrt(gaussian_filter1d(steps[:len(x)//step], 45, mode='nearest'))
+        level = np.interp(np.arange(len(x)), (np.arange(len(smooth))+.5)*step, smooth)
+        out += band*(level.mean()/np.maximum(level, level.mean()*.1))[:, None]
+    return out
+
+
 def looped(x: Array, blend: float) -> Array:
     n = int(blend*RATE)
     ramp = np.sqrt(np.linspace(0, 1, n))[:, None]
@@ -110,6 +154,7 @@ def looped(x: Array, blend: float) -> Array:
 def main(source: Path, target: Path) -> None:
     clips: list[tuple[str, float, int, Array]] = []
     engine = {name: steady(read(source, name)[:, 0], hint) for name, hint in ENGINE.items()}
+    engine = {name: (aligned(piece, base), base, cycles//3*3) for name, (piece, base, cycles) in engine.items()}
     tones = {name: colour(piece) for name, (piece, _, _) in engine.items()}
     # Pieces with a closed throttle are darker. Their colour moves part of the way to that of the full ones.
     common = np.nanmean([tones[k] for k in ('v6-160', 'v6-200', 'v6-225')], axis=0)
@@ -125,7 +170,8 @@ def main(source: Path, target: Path) -> None:
     if any(a[1] >= b[1] for a, b in zip(clips, clips[1:])):
         raise ValueError('Engine pieces must rise in pitch')
     for name, blend in LOOPS.items():
-        x = looped(read(source, name), blend)
+        x = read(source, name)
+        x = looped(even(x) if name == 'crowd' else x, blend)
         clips.append((name, 0., 0, x*min(.17/np.sqrt((x*x).mean()), .98/np.abs(x).max())))
     for name in SHOTS:
         x = read(source, name)

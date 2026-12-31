@@ -80,6 +80,10 @@ struct Race {
     int seen=-1;
     // A fixed place beside the car for close pictures, in the axes of the car. No field of view means that it is off.
     struct Still { P eye{},at{}; float fov=0; } still;
+    // A place in the world to look from instead, for Film.h.
+    Still outside;
+    // Such a view keeps the sound of the car, at half the strength, so that nothing breaks off at a cut.
+    float quiet=1;
     // Red lamps over the grid, switched on one pair after the other.
     std::vector<Entity> lamps;
     Effects fx;
@@ -492,6 +496,7 @@ struct Race {
         for(size_t k=0;k<list.size();k++) list[k]->place=int(k)+1;
     }
     void simulate(float dt) {
+        if(dt<=0) return;
         const int n=std::max(1,int(ceilf(dt*240)));
         const float h=dt/n;
         const float length=track.length();
@@ -606,6 +611,7 @@ struct Race {
             pitch=atan2f(at.y-eye.y,hypotf(at.x-eye.x,at.z-eye.z));
         };
         closeUp=.3f; tilt=0;
+        if(outside.fov>0) {eye=outside.eye; look(outside.at); fov=outside.fov; behind=c.yaw; seen=-1; return;}
         if(still.fov>0) {
             eye=local(still.eye.x,still.eye.y,still.eye.z,c.yaw);
             look(local(still.at.x,still.at.y,still.at.z,c.yaw));
@@ -838,12 +844,18 @@ struct Race {
         }
     }
     void noise(float dt) {
-        sound.volume=muted || phase==Off?0.f:(phase==Menu || paused?.55f:1.f)*loud*.1f;
+        const bool view_=outside.fov>0;
+        if(dt>0) quiet+=((view_?.5f:1.f)-quiet)*(1-expf(-2.5f*dt));
+        sound.volume=muted || phase==Off?0.f:(phase==Menu || paused?.55f:1.f)*loud*.1f*quiet;
         // A pause silences everything but the menu. Slow motion lowers every pitch.
         sound.hush=paused;
         const float low=.5f+.5f*tempo;
         const auto &c=me().car;
-        const bool inside=phase!=Done && (view==Roll || view==Helmet);
+        const bool inside=phase!=Done && !view_ && (view==Roll || view==Helmet);
+        const P eye=view_?P{float(c.x)-6*sinf(c.yaw),this->eye.y,float(c.z)-6*cosf(c.yaw)}:this->eye;
+        const float yaw=view_?c.yaw:this->yaw;
+        // The microphones beside the road reach further than those on the car.
+        const float reach=!view_ && (view==Trackside || phase==Done)?2.2f:1.f;
         // A cut to another place is no movement.
         const float moved=hypotf(eye.x-lastEye.x,eye.z-lastEye.z);
         if(dt>0 && moved<8) {
@@ -852,25 +864,40 @@ struct Race {
         } else drift={};
         lastEye=eye;
         // One car as heard from the camera. Its pitch rises while it comes closer and falls behind the camera.
-        auto hear=[&](Mixer::Tone &tone,const Machine &m,float gain,float near_) {
+        auto hear=[&](Mixer::Tone &tone,const Machine &m,float gain,float near_,float tune=1) {
             const float dx=float(m.x)-eye.x,dz=float(m.z)-eye.z,l=std::max(hypotf(dx,dz),1.f);
             const float toward=-((m.speed*sinf(m.yaw)-drift.x)*dx+(m.speed*cosf(m.yaw)-drift.z)*dz)/l;
-            tone.revs=low*m.rpm/Machine::limit*343/(343-std::clamp(toward,-95.f,95.f)*ramp(2,9,l));
+            tone.revs=tune*low*m.rpm/Machine::limit*343/(343-std::clamp(toward,-95.f,95.f)*ramp(2,9,l));
             // The gearbox cuts the fuel on the way up and blips the throttle on the way down.
             tone.load=m.shift>0?(m.throttle>.3f?.05f:.75f):m.throttle;
-            tone.gain=gain/std::max(1.f,l/near_);
+            tone.gain=gain/std::max(1.f,l/(near_*reach));
             tone.pan=(dx*cosf(yaw)-dz*sinf(yaw))/l*ramp(1.5f,8,l);
             tone.dull=std::min(1.f,l/750);
         };
         const float away=std::max(1.f,hypotf(eye.x-float(c.x),eye.z-float(c.z))/7);
         hear(sound.engine[0],c,phase==Menu?.22f:inside?.80f:.72f,7);
         // The nearest rivals.
-        std::vector<std::pair<float,const Driver*>> around;
-        for(size_t k=1;k<field.size();k++) around.push_back({hypotf(float(field[k].car.x)-eye.x,float(field[k].car.z)-eye.z),&field[k]});
-        std::sort(around.begin(),around.end(),[](auto &a,auto &b) {return a.first<b.first;});
-        for(int k=1;k<Sound::voices;k++) {
-            if(size_t(k)<=around.size()) hear(sound.engine[k],around[k-1].second->car,.62f,6);
-            else sound.engine[k].gain=0;
+        // A voice stays with its car while others overtake it. It fades out before it goes to another one.
+        std::vector<std::pair<float,int>> around;
+        for(size_t k=1;k<field.size();k++) {
+            float d=hypotf(float(field[k].car.x)-eye.x,float(field[k].car.z)-eye.z);
+            for(int e=1;e<Sound::voices;e++) if(ears[e].car==int(k)) d*=.75f;
+            around.push_back({d,int(k)});
+        }
+        std::sort(around.begin(),around.end());
+        around.resize(std::min<size_t>(around.size(),Sound::voices-1));
+        for(int e=1;e<Sound::voices;e++) {
+            auto &ear=ears[e];
+            const bool wanted=std::any_of(around.begin(),around.end(),[&](auto &a) {return a.second==ear.car;});
+            ear.open=std::clamp(ear.open+(wanted?dt:-dt)*3,0.f,1.f);
+            if(!wanted && ear.open<=0) {
+                ear.car=0;
+                for(auto &a:around) if(std::none_of(std::begin(ears),std::end(ears),[&](auto &o) {return o.car==a.second;})) {ear.car=a.second; break;}
+            }
+            // Two engines at nearly the same pitch throb against each other. No two cars are geared quite alike.
+            static constexpr float tune[6]={1,.957f,1.038f,.982f,1.061f,.935f};
+            if(ear.car>0 && size_t(ear.car)<field.size()) hear(sound.engine[e],field[ear.car].car,.62f*ear.open,6,tune[ear.car%6]);
+            else sound.engine[e].gain=0;
         }
         const float v=fabsf(c.speed)/92;
         sound.speed=std::min(1.f,v)*low;
@@ -879,8 +906,13 @@ struct Race {
         sound.tyre=skid/away;
         sound.dirt=c.rumble/away;
         // People on the grandstands beside the start.
-        const auto people=track.place(293,-14);
-        sound.crowd=.30f*ramp(260,30,hypotf(people.x-eye.x,people.z-eye.z));
+        float people=0;
+        for(float at:{237.f,293.f,349.f}) {
+            const auto p=track.place(at,-14);
+            const float d=std::min(hypotf(p.x-eye.x,p.z-eye.z),hypotf(p.x-this->eye.x,p.z-this->eye.z));
+            people+=ramp(900,300,d)/(1+d*d/(60*60));
+        }
+        sound.crowd=.52f*std::min(1.f,people);
         if(c.hit>.12f && c.hit>lastHit+.05f) {
             if(c.hit>.55f) sound.crash=std::min(1.f,c.hit); else sound.hit=std::min(.8f,c.hit*1.5f);
         }
@@ -891,6 +923,8 @@ struct Race {
         wi::input::SetControllerFeedback(shakeIt);
     }
     float lastHit=0;
+    // Which car of the field each engine voice plays, and how far it is turned up.
+    struct Ear { int car=0; float open=0; } ears[Sound::voices];
     // Where the camera was and how fast it moves, for the pitch of cars that come and go.
     XMFLOAT3 lastEye{},drift{};
 

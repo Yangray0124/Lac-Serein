@@ -38,9 +38,21 @@ struct Sound final : Mixer, IXAudio2VoiceCallback {
         tape.reserve(size_t(rate)*2*240);
         taping=true;
     }
+    // For a film the mixer runs in step with the pictures. The sound card gets nothing.
+    void manual() {
+        if(voice) voice->Stop();
+        Sleep(80);
+        tape.clear();
+        taping=true;
+    }
+    void expose(int frames) {
+        std::vector<float> out(size_t(frames)*2);
+        fill(out.data(),frames);
+        for(float s:out) tape.push_back(int16_t(std::clamp(s,-1.f,1.f)*32767));
+    }
     void save(const std::string &path) {
         if(!taping.exchange(false)) return;
-        voice->Stop();
+        if(voice) voice->Stop();
         // The sound thread may still be writing its last block.
         Sleep(80);
         const uint32_t bytes=uint32_t(tape.size()*2),head[]={0x46464952,36+bytes,0x45564157,0x20746d66,16,0x00020001,rate,rate*4,0x00100004,0x61746164,bytes};

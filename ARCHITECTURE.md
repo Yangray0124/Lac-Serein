@@ -34,6 +34,7 @@ Tools/hud.py 產生 Hud.png（圖集）、Keyboard.png、Gamepad.png 與 Hud.txt
 Game/Pages.h 開啟時收走所有按鍵並暫停比賽。設定項目在 Game/Main.cpp 的 prepare 建立，每項有選項、讀取與寫入函式，Build/settings.txt 每行是名稱與選項編號。
 Game/Flags.h 使用引擎的 streamout 頂點緩衝，Main::Render 在畫面繪製前上傳位置、法線與切線。
 Build/Serein/Sound.bin 為 SND1、片段數，接著每段的名稱（12 位元組）、float32 基本音高、uint32 週期數、聲道數、影格數與 int16 取樣，44.1 kHz。引擎片段依音高遞增，基本音高是 V6 單側三缸，每兩轉三拍，Mixer::top 是遊戲轉速上限對應的音高。
+Game/Film.h 以固定時間步長錄影：tick 收到 1/60 秒，引擎的遊戲速度設成 1/60 除以實際幀時間，因此水面、樹木、動態模糊與比賽一致。換鏡頭後先停住時間 60 幀（換天氣 110 幀）讓細節載入與光影收斂，這些幀不錄。畫面連同介面畫進另一張貼圖，兩幀後讀回並經管線送給 ffmpeg，最後與 film-sound.wav 合併。
 Tools/typeface.py 產生 Serein.ttf（直立）與 SereinSlant.ttf（微斜），只需要 Shapely，TrueType 表格自行寫出。Tools/hud.py 的鍵帽文字讀同一份字型，因此要先產生字型。
 
 ## 人物、道具、建築與夜間照明

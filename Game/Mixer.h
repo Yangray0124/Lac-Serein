@@ -70,17 +70,18 @@ private:
         const float a=at(i-1),b=at(i),d=at(i+1),e=at(i+2);
         return b+.5f*t*(d-a+t*(2*a-5*b+4*d-e+t*(3*(b-d)+e-a)));
     }
-    // Every recording plays on for seconds. Now and then, never at the same time, it moves to another place six or a
-    // multiple of six beats away, where the engine is at the same point of its cycle, and one runs into the other.
-    struct Strand { double at=0,old=0; float fade=1,wait=0; bool on=false; };
-    static constexpr float melt=.16f,wash=.5f;
+    // Every sound that lasts is several layers of its recording at once, evenly spread in time. Each swells, fades and starts
+    // again somewhere else while the others go on, and the shares of all of them always add up to the same. So nothing ever stops or starts over.
+    static constexpr int layers=3,deep=6;
+    struct Strand { double at[layers]{}; float age=0; bool on=false; };
     struct Motor {
         Strand strand[most];
         float revs=.27f,load=0,gain=0,pan=0,dull=0,sway=0,goal=0,low=0,low2=0,cut=0;
     } state[voices];
-    struct Loop { double at=0,old=0; float fade=1,wait=0,gain=0,low[2]{}; bool on=false; };
+    struct Layer { double at=0; float pace=1; bool swap=false; };
+    struct Bed { Layer layer[deep]; float age=0,low[2]{}; bool on=false; };
     struct Shot { double at=-1; float gain=0,pace=1; };
-    Loop windLoop,tyreLoop,dirtLoop,crowdLoop;
+    Bed windBed,tyreBed,dirtBed,crowdBed;
     Shot cheerShot,crashShot,hitShot,popShot[3];
     int popNext=0,popLast=0;
     float airGain=0,airSpeed=0,tyreGain=0,dirtGain=0,crowdGain=0,main=0,quiet=1;
@@ -89,32 +90,53 @@ private:
     int turn=0;
     float echoLow[2]{};
 
-    // The next beat to read. at and old count beats of the recording.
+    // How loud a layer is at this point of its life, 0 to 1. Three or more of these, evenly spread, add up to a constant,
+    // and so do their squares. The sum is level whether the layers are alike or not.
+    static float swell(float u) {const float s=std::sin(3.14159265f*u); return s*s;}
+    // The next beat to read. at counts beats of the recording. All layers stand at the same point of the engine's cycle of six beats.
     float follow(Strand &g,const Clip &c,float pitch) {
-        const double step=pitch/rate,last=c.cycles-2-pitch*melt*1.2;
-        if(!g.on || g.wait<=0 || g.at>last) {
-            const double phase=g.on?std::fmod(g.at,6.):6*chance();
-            // Room for at least half of the recording after the jump.
-            const int places=std::max(1,int((c.cycles*.5-8)/6));
-            double to=phase+6*int(chance()*places);
-            if(g.on && std::abs(to-g.at)<c.cycles*.12) to=phase+6*(int(to/6+places/2)%places);
-            if(g.on) {g.old=g.at; g.fade=0;}
-            g.at=to; g.on=true;
-            g.wait=float((c.cycles*(.55+.45*chance())-to)/pitch);
+        const double step=pitch/rate;
+        // How long a layer lives, in beats. It leaves room to start in different places.
+        const double span=std::min(c.cycles*.62,double(pitch)*2.6);
+        auto start=[&](int k,double phase,double left) {
+            const int places=std::max(1,int((c.cycles-3-span)/6));
+            int n=int(chance()*places);
+            // Not right beside a layer that sounds already.
+            for(int turn=0;turn<places && turn<8;turn++) {
+                bool close=false;
+                for(int j=0;j<layers;j++) if(j!=k && std::abs(g.at[j]-(phase+6*n))<9) close=true;
+                if(!close) break;
+                n=(n+1+places/5)%places;
+            }
+            g.at[k]=1+phase+6*n+left;
+        };
+        if(!g.on) {
+            g.on=true; g.age=chance();
+            const double phase=6*chance();
+            for(int k=0;k<layers;k++) {
+                const float u=g.age+float(k)/layers;
+                start(k,phase,0);
+                g.at[k]+=6*std::floor((u-std::floor(u))*span/6);
+            }
         }
-        const float w=g.fade;
-        float out=sample(c,g.at*rate/c.base,0);
-        if(w<1) {
-            const float u=w*w*(3-2*w);
-            out=out*std::pow(u,.8f)+sample(c,std::min(g.old,double(c.cycles-1))*rate/c.base,0)*std::pow(1-u,.8f);
-            g.old+=step; g.fade=std::min(1.f,w+1/(melt*rate));
+        const float before=g.age;
+        g.age+=float(step/span);
+        float out=0;
+        for(int k=0;k<layers;k++) {
+            const float share=float(k)/layers;
+            float u=g.age+share;
+            if(int(u)!=int(before+share)) start(k,std::fmod(g.at[k]-1,6.),0);
+            u-=std::floor(u);
+            out+=sample(c,std::min(g.at[k],double(c.cycles-1))*rate/c.base,0)*swell(u);
+            g.at[k]+=step;
         }
-        g.at+=step; g.wait-=1.f/rate;
-        return out;
+        if(g.age>=1) g.age-=1;
+        return out*(2.f/layers)*1.12f;
     }
     float play(Motor &m,const Tone &t) {
-        m.revs+=(t.revs-m.revs)*.0028f;
-        m.load+=(t.load-m.load)*.0030f;
+        m.revs+=(t.revs-m.revs)*.0016f;
+        // The pedal is heard at once when it goes down and dies away slowly. Holding a speed with short touches would pump otherwise.
+        m.load+=(t.load-m.load)*(t.load>m.load?.00030f:.000024f);
         m.gain+=(t.gain-m.gain)*.0012f;
         m.pan+=(t.pan-m.pan)*.0012f;
         m.dull+=(t.dull-m.dull)*.0008f;
@@ -134,30 +156,33 @@ private:
         for(size_t q=0;q<motor.size();q++) if(q!=k && q!=k+1) m.strand[q].on=false;
         sum=wa*follow(m.strand[k],motor[k],pitch)+wb*follow(m.strand[k+1],motor[k+1],pitch);
         // Without load an engine is quieter and duller. Distance takes the high notes away as well.
-        const float open=(1700+8900*m.load*(.45f+.55f*std::min(1.f,m.revs)))*(1-.86f*m.dull);
+        const float open=(4900+5700*m.load*(.45f+.55f*std::min(1.f,m.revs)))*(1-.86f*m.dull);
         m.cut+=(1-std::exp(-6.2831853f*open/rate)-m.cut)*.004f;
         m.low+=(sum-m.low)*m.cut; m.low2+=(m.low-m.low2)*std::min(1.f,m.cut*1.6f);
-        return m.low2*(.50f+.50f*m.load)*(.62f+.38f*std::min(1.f,m.revs))*m.gain;
+        return m.low2*(.75f+.25f*m.load)*(.78f+.22f*std::min(1.f,m.revs))*m.gain;
     }
-    // A plain recording. It never comes to its end: every few seconds it goes on from another place.
-    void round(Loop &l,const Clip &c,float gain,double step,float cut,float *out) {
+    // A plain recording in many layers, each at its own pace and some with left and right exchanged. life is how many seconds one layer lasts.
+    void lay(Bed &l,const Clip &c,float gain,double step,float cut,float life,float *out) {
         if(gain<.0005f) {l.on=false; return;}
-        const double tail=wash*rate*step*1.1+4;
-        if(!l.on || l.wait<=0 || l.at>c.frames-tail) {
-            double to=chance()*(c.frames*.72);
-            if(l.on && std::abs(to-l.at)<c.frames*.15) to=std::fmod(to+c.frames*.36,c.frames*.72);
-            if(l.on) {l.old=l.at; l.fade=0;}
-            l.at=to; l.on=true;
-            l.wait=2.f+6.f*chance();
+        const double room=std::max(1.,c.frames-life*rate*step*1.08-4);
+        auto start=[&](Layer &a) {a.at=1+chance()*room; a.pace=.94f+.12f*chance(); a.swap=chance()<.5f;};
+        if(!l.on) {l.on=true; l.age=chance(); for(auto &a:l.layer) start(a);}
+        const float before=l.age;
+        l.age+=1/(life*rate);
+        float sum[2]{};
+        for(int k=0;k<deep;k++) {
+            auto &a=l.layer[k];
+            const float share=float(k)/deep;
+            float u=l.age+share;
+            if(int(u)!=int(before+share)) start(a);
+            u-=std::floor(u);
+            const float w=std::sin(3.14159265f*u);
+            for(int s=0;s<2;s++) sum[s]+=sample(c,std::min(a.at,double(c.frames-2)),a.swap?1-s:s)*w;
+            a.at+=step*a.pace;
         }
-        const float in=std::sin(1.5707963f*l.fade),off=std::cos(1.5707963f*l.fade);
-        for(int s=0;s<2;s++) {
-            float v=sample(c,l.at,s);
-            if(l.fade<1) v=v*in+sample(c,std::min(l.old,double(c.frames-2)),s)*off;
-            l.low[s]+=(v-l.low[s])*cut; out[s]+=l.low[s]*gain;
-        }
-        if(l.fade<1) {l.old+=step; l.fade=std::min(1.f,l.fade+1/(wash*rate));}
-        l.at+=step; l.wait-=1.f/rate;
+        if(l.age>=1) l.age-=1;
+        const float even=std::sqrt(2.f/deep);
+        for(int s=0;s<2;s++) {l.low[s]+=(sum[s]*even-l.low[s])*cut; out[s]+=l.low[s]*gain;}
     }
     void shoot(Shot &s,const Clip &c,std::atomic<float> &call,double step,float *out) {
         if(const float now=call.exchange(0);now>0) {s.at=0; s.gain=now; s.pace=.92f+.16f*chance();}
@@ -204,10 +229,10 @@ public:
 
             airGain+=(wind-airGain)*.0004f; airSpeed+=(speed-airSpeed)*.0004f;
             tyreGain+=(tyre-tyreGain)*.0012f; dirtGain+=(dirt-dirtGain)*.0014f; crowdGain+=(crowd-crowdGain)*.0002f;
-            round(windLoop,*windClip,airGain*airGain*.50f,.75+.5*airSpeed,.10f+.45f*airSpeed,mix);
-            round(tyreLoop,*tyreClip,tyreGain*.75f,.70+.18*tyreGain+.10*airSpeed,.32f,mix);
-            round(dirtLoop,*dirtClip,dirtGain*.85f,.8+.6*airSpeed,.45f,mix);
-            round(crowdLoop,*crowdClip,crowdGain,1,.35f,mix);
+            lay(windBed,*windClip,airGain*airGain*.50f,.75+.5*airSpeed,.10f+.45f*airSpeed,5,mix);
+            lay(tyreBed,*tyreClip,tyreGain*.75f,.70+.18*tyreGain+.10*airSpeed,.32f,2.4f,mix);
+            lay(dirtBed,*dirtClip,dirtGain*.85f,.8+.6*airSpeed,.45f,3,mix);
+            lay(crowdBed,*crowdClip,crowdGain,1,.35f,9,mix);
             shoot(cheerShot,*cheerClip,cheer,1,mix);
             shoot(crashShot,*crashClip,crash,1,mix);
             shoot(hitShot,*hitClip,hit,.8,mix);
