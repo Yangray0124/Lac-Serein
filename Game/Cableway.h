@@ -91,7 +91,7 @@ struct Cableway {
         g.box(0,-.1f,-.02f,13.8f,1.35f,.36f,{1,1,1},Scenery::Masonry);
         g.box(0,1.2f,0,13.8f,eave-1.05f,.22f,wood,Scenery::Cladding);
         for(float u:{-1.7f,0.f,1.7f}) {
-            g.box(u,.02f,-.2f,1.55f,2.5f,.08f,{.05f,.09f,.11f},Scenery::Glass);
+            Scenery::pane(g,u,.02f,-.215f,-1,1.55f,2.5f,2);
             for(float side:{-1.f,1.f}) g.box(u+side*.8f,.02f,-.24f,.12f,2.6f,.16f,wood,Scenery::Timber);
             g.box(u+.05f,1,-.3f,.03f,.4f,.05f,Scenery::zinc);
         }
@@ -189,10 +189,10 @@ struct Cableway {
         for(int j=0;j<6;j++) {
             const float u=-5.25f+j*2.1f;
             if(j==2) {
-                g.box(u,.02f,-.2f,1.7f,2.4f,.08f,{.05f,.09f,.11f},Scenery::Glass);
+                Scenery::pane(g,u,.02f,-.215f,-1,1.7f,2.4f,2);
                 g.box(u,2.42f,-.22f,1.95f,.15f,.18f,wood,Scenery::Timber);
-            } else Scenery::window(g,u,.75f,-.1f,-1,1.75f,1.75f,2,wood,true);
-            Scenery::window(g,u,4.15f,-.1f,-1,1.5f,1.5f,2,wood,true);
+            } else Scenery::window(g,u,1.27f,-.13f,-1,1.75f,1.55f,2,wood,true);
+            Scenery::window(g,u,4.15f,-.13f,-1,1.5f,1.5f,2,wood,true);
         }
         Scenery::lean(g,-6.6f,6.6f,-.1f,3.4f,-2.5f,3.0f,sheet,Scenery::Metal);
         for(float u:{-6.2f,-2.1f,2.1f,6.2f}) g.box(u,-.05f,-2.2f,.17f,2.95f,.17f,wood,Scenery::Timber);
@@ -206,12 +206,7 @@ struct Cableway {
         }
         for(int j=0;j<3;j++) for(float side:{-1.f,1.f}) {
             const float u=-19.f-j*3.1f,v=side*(3.6f+.6f*(j%2));
-            f.box(u,.8f,v,1.3f,.05f,.8f,wood,Scenery::Timber);
-            f.box(u,.07f,v,.1f,.73f,.5f,dark);
-            for(float w:{-1.f,1.f}) {
-                f.box(u,.47f,v+w*.8f,1.3f,.05f,.3f,wood,Scenery::Timber);
-                for(float x:{-.5f,.5f}) f.box(u+x,.07f,v+w*.8f,.06f,.4f,.26f,dark);
-            }
+            Scenery::bistro(f,u,.07f,v,.3f*sinf(j*3.f+side),(j*3+(side>0?2:1))%4);
         }
         Scenery::rod(f,{-27.4f,.05f,0},{-27.4f,1.25f,0},.05f,steel);
         Scenery::rod(f,{-27.7f,1.4f,0},{-27.0f,1.28f,0},.09f,blue);

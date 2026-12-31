@@ -5,6 +5,25 @@
 namespace alpine {
 using SceneMesh=wi::scene::MeshComponent;
 using Entity=wi::ecs::Entity;
+// Two coarser levels for a mesh of many separate boards, boxes and bars with one subset per material. The rounds go first,
+// then small parts.
+inline void thin(SceneMesh &m) {
+    const auto base=m.subsets;
+    if(base.empty()) return;
+    for(auto [ratio,error]:{std::pair{.34f,.022f},std::pair{.10f,.11f}}) for(auto part:base) {
+        const auto *from=m.indices.data()+part.indexOffset;
+        std::vector<unsigned> out(part.indexCount);
+        auto size=meshopt_simplifyWithAttributes(out.data(),from,part.indexCount,&m.vertex_positions[0].x,m.vertex_positions.size(),sizeof(DirectX::XMFLOAT3),
+            &m.vertex_normals[0].x,sizeof(DirectX::XMFLOAT3),std::array<float,3>{.012f,.012f,.012f}.data(),3,nullptr,
+            size_t(part.indexCount*ratio)/3*3,error,meshopt_SimplifyErrorAbsolute|meshopt_SimplifyPermissive|meshopt_SimplifyPrune|meshopt_SimplifySparse,nullptr);
+        if(!size) {out.assign(from,from+3); size=3;}
+        part.indexOffset=uint32_t(m.indices.size());
+        part.indexCount=uint32_t(size);
+        m.subsets.push_back(part);
+        m.indices.insert(m.indices.end(),out.begin(),out.begin()+size);
+    }
+    m.subsets_per_lod=uint32_t(base.size());
+}
 // Vertices flagged in fixed keep their exact position in every simplified level.
 inline void simplify(SceneMesh &m,float ratio,float error,bool lock,const std::vector<unsigned char> &fixed={}) {
     if(!fixed.empty() && fixed.size()!=m.vertex_positions.size()) throw std::runtime_error("LOD lock mismatch");
@@ -52,6 +71,7 @@ struct Sectors {
             cells[{int(floorf(p.x/span)),int(floorf(p.z/span))}].triangles.push_back(i);
         }
         std::vector<unsigned> remap(src.vertex_positions.size(),~0u);
+        std::vector<Entity> made;
         for(auto &[key,c]:cells) {
             Entity id=scene.Entity_CreateMesh(land?"Rock sector":"Village sector");
             auto &m=*scene.meshes.GetComponent(id);
@@ -77,6 +97,7 @@ struct Sectors {
                         m.vertex_colors.push_back(src.vertex_colors[k]);
                         m.vertex_tangents.push_back(src.vertex_tangents[k]);
                         m.vertex_uvset_0.push_back(src.vertex_uvset_0[k]);
+                        if(!src.vertex_uvset_1.empty()) m.vertex_uvset_1.push_back(src.vertex_uvset_1[k]);
                     }
                     m.indices.push_back(remap[k]);
                 }
@@ -96,9 +117,31 @@ struct Sectors {
                 simplify(m,.085f,.008f,true,fixed);
                 simplify(m,.035f,.013f,true,fixed);
             }
-            m.CreateRenderData();
+            made.push_back(id);
+        }
+        // References stay valid from here on: no more meshes are added.
+        wi::jobsystem::context work;
+        wi::jobsystem::Dispatch(work,uint32_t(made.size()),1,[&](wi::jobsystem::JobArgs args) {
+            if(!land) thin(*scene.meshes.GetComponent(made[args.jobIndex]));
+        });
+        wi::jobsystem::Wait(work);
+        for(auto id:made) {
+            scene.meshes.GetComponent(id)->CreateRenderData();
             auto obj=scene.Entity_CreateObject(land?"Rock sector":"Village sector");
-            scene.objects.GetComponent(obj)->meshID=id;
+            auto &o=*scene.objects.GetComponent(obj);
+            o.meshID=id;
+            // About 1 cm of error from two sector widths on.
+            if(!land) o.lod_bias=.6f;
+            // The picture in the lake has a quarter of the size, so it gets a coarser copy of its own.
+            o.SetNotVisibleInReflections(true);
+            const float bias=o.lod_bias;
+            const auto mirror=scene.Entity_CreateObject(land?"Rock mirror":"Village mirror");
+            auto &m=*scene.objects.GetComponent(mirror);
+            m.meshID=id;
+            m.lod_bias=bias+(land?1.f:2.f);
+            m.SetNotVisibleInMainCamera(true);
+            m.SetCastShadow(false);
+            if(!land) m.draw_distance=1200;
         }
     }
     void create(wi::scene::Scene &s, runtime::Terrain &base,const std::vector<DirectX::XMFLOAT3> &road) {

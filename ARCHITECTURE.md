@@ -21,7 +21,7 @@ Phase 2.7 Tools/foliage.py 自 Assets/Vegetation 製作近景松枝、草葉和�
 ## 比賽資料
 
 Tools/race.py 讀 Circuit.bin 產生 Race.bin：uint32 中心點數與彎道數，float32 起跑里程、兩個分段里程、小地圖西緣、南緣與邊長，接著每個中心點的走線偏移、建議速度、曲率，最後是每個彎的起點、頂點、終點、方向、半徑、角度。同一支程式畫 Minimap.png 與 Boards.png，圖樣在 Boards.png 的位置要和 Game/Raceway.h 的座標一致。
-Tools/car.py 產生 Car.bin（檔頭 CAR2，頂點色的不透明度是該點照得到的天光）與 Car_*.png，Car_print.png 是胎壁小字。Game/Car.h 在載入時簡化成八級網格，六台車與幽靈車共用。Game/Bodywork.hlsli 畫車身表面，Tools/skyline.py 把賽道 96 處的四周景物存成 Skyline.png 供車身倒影，Game/Surround.hlsli 把倒影交給光照。Game/Blur.hlsli 是保護車子的動態模糊。三者由 Tools/bodywork.cmake 放進 Build 內的著色器副本。
+Tools/car.py 產生 Car.bin（檔頭 CAR2，頂點色的不透明度是該點照得到的天光）與 Car_*.png，Car_print.png 是胎壁小字，Car_shade.dds 是車底的暗影。Game/Car.h 在載入時簡化成八級網格，六台車與幽靈車共用。Game/Bodywork.hlsli 畫車身表面，Tools/skyline.py 把賽道 96 處的四周景物存成 Skyline.png 供車身倒影，Game/Surround.hlsli 把倒影交給光照。Game/Blur.hlsli 是保護車子的動態模糊，Game/Focus.hlsli 讀出車子的位置。四者由 Tools/bodywork.cmake 放進 Build 內的著色器副本。
 Game/Race.h 每幀以至少 240 Hz 的小步計算車輛，流程為選單、發車、比賽、結束。Build/records.bin 存計時賽最佳成績、分段、每 10 公尺的時間與幽靈車軌跡。
 Tools/rails.py 讀 Circuit.bin 與 Meadow.bin 產生 Rails.bin，每個中心點兩個位元組，是左右護欄的高度（0 為沒有護欄，255 為全高）。
 Game/Drive.h 的 Solids 是 0.25 公尺的俯視距離格，另存樹幹的圓。Track::rails 是高度從路面算起的障礙，Track::rest 從地面算起，兩者在橋上與隧道上方不同。Race::obstacles 在載入時把建築、岩石與樹填進去。Track::floors 是 0.5 公尺格的地板高度（觀景台、廣場、停車場），Track::stand 取地形與可開上去的地板中較高的一個。Machine::wild 表示車在地形上而不在路面上。
@@ -35,3 +35,9 @@ Game/Pages.h 開啟時收走所有按鍵並暫停比賽。設定項目在 Game/M
 Game/Flags.h 使用引擎的 streamout 頂點緩衝，Main::Render 在畫面繪製前上傳位置、法線與切線。
 Build/Serein/Sound.bin 為 SND1、片段數，接著每段的名稱（12 位元組）、float32 基本音高、uint32 週期數、聲道數、影格數與 int16 取樣，44.1 kHz。引擎片段依音高遞增，基本音高是 V6 單側三缸，每兩轉三拍，Mixer::top 是遊戲轉速上限對應的音高。
 Tools/typeface.py 產生 Serein.ttf（直立）與 SereinSlant.ttf（微斜），只需要 Shapely，TrueType 表格自行寫出。Tools/hud.py 的鍵帽文字讀同一份字型，因此要先產生字型。
+
+## 人物、道具、建築與夜間照明
+
+Tools/figures.py 只在需要新人物時手動執行，從 MakeHuman 產生 Assets/People。Tools/models.py 是建置步驟，把 Assets/People 與 Assets/Props 簡化成四級，寫成 Build/Serein/Kit.bin 與 Kit/*.dds。Tools/slim.cpp 編成 slim.dll，供這兩支程式呼叫 meshoptimizer。Game/Kit.h 載入後以共用網格擺放，遠處自動換粗的一級。人物的衣服顏色由 SurfacePolicy.hlsli 的 PEOP 區塊染色，輕微晃動與歡呼由 Wind.hlsli 的第 6 類計算，90 公尺外停止。
+Game/Carpentry.h 是建築用的幾何工具，Scenery 繼承它。Game/Sectors.h 的 thin 替村落分區做兩級較粗的網格。著色器的 GLAS 區塊畫窗戶、PLAS 區塊打散灰泥牆的重複污漬。
+moods.txt 的 night 是房屋的燈，flood 是賽道的燈（0 到 1）。Lamps.bin 為 LMP1、列數、照射距離、外內錐角，接著每列是燈腳、燈頭、照射點、里程、離路中心距離、種類、燭光。Sun-*.png 紅色版是山影，綠、藍色版是遠處燈光。Game/Lighting.h 每幀調整燈的強度、挑兩盞最近的燈桿投影，並把光暈畫成面向鏡頭的四邊形。車燈由 Race::draw 控制，只有玩家的車燈投影。Tools/bodywork.cmake 另外修正引擎著色器 GetTextureIndex 的型別，讓車燈的光束圖案可用。

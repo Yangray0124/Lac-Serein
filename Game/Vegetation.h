@@ -255,6 +255,7 @@ struct Vegetation {
         }
         for(size_t i=0;i<road.line.size();i+=4) if(road.arc[i]>3835 && road.arc[i]<4075)
             sites.push_back({road.at(i,0,0),10.f}), plots.push_back({road.at(i,0,0),road.right[i],5,8.6f});
+        for(auto &q:Carpentry::floors) plots.push_back({q.at,q.way,q.half,q.deep});
         meadow.create(s,plots);
         shrubs.create(s,[&](Point p) {return occupied(p);});
         ID canopy=material(s,true);

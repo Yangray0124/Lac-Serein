@@ -182,7 +182,7 @@ struct Pages {
     static const std::vector<Use> &driving() {
         static const std::vector<Use> list={
             {{"W","UP"},"Throttle",0},{{"S","DOWN"},"Brake and reverse",0},{{"A","D"},"Steer",0},{{"LEFT","RIGHT"},"Steer",0},{{"SPACE"},"Drift, with the arrows",0},{{"R"},"Back to the track",0},
-            {{"C"},"Next camera",1},{{"V"},"Look back",1},{{"L"},"Racing line",1},{{"T"},"Weather and time of day",1},{{"F1"},"Hide the display",1},
+            {{"C"},"Next camera",1},{{"V"},"Look back",1},{{"L"},"Racing line",1},{{"T"},"Weather and time of day",1},{{"H"},"Headlights",1},{{"F1"},"Hide the display",1},
             {{"ESC","P"},"Pause and this page",2},{{"M"},"Sound on or off",2},{{"ENTER"},"Confirm",2},{{"ALT","ENTER"},"Full screen",2}};
         return list;
     }

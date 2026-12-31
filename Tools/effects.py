@@ -2,6 +2,7 @@
 
 Skid.dds: opacity of a tyre mark, across the tyre from left to right and two metres along it.
 Flame.png: eight flames on black, four in a row, added to the picture. Smoke.png: one ragged puff.
+Halo.png: glow around a lamp. Led.png: glass of a floodlight. Beam.png: how a headlight spreads its light.
 """
 import sys
 from pathlib import Path
@@ -73,8 +74,7 @@ def flames(rng: np.random.Generator, folder: Path) -> None:
         blue = np.exp(-(np.hypot(u, v)/.30)**2)*(.35+.65*a)
         tone += blue[..., None]*np.array([.05, .16, .55], np.float32)*.55
         sheet[k//4*size:(k//4+1)*size, k % 4*size:(k % 4+1)*size] = tone*np.clip((1-np.maximum(np.abs(u), np.abs(v)))/.06, 0, 1)[..., None]
-    shown = np.where(sheet < .0031308, sheet*12.92, 1.055*np.clip(sheet, 1e-6, 1)**(1/2.4)-.055)
-    Image.fromarray((np.clip(shown, 0, 1)*255).round().astype(np.uint8)).save(folder/'Flame.png')
+    Image.fromarray((np.clip(coded(sheet), 0, 1)*255).round().astype(np.uint8)).save(folder/'Flame.png')
 
 
 def smoke(rng: np.random.Generator, folder: Path) -> None:
@@ -89,12 +89,72 @@ def smoke(rng: np.random.Generator, folder: Path) -> None:
     Image.fromarray(picture).save(folder/'Smoke.png')
 
 
+def coded(light: Floats) -> Floats:
+    """Linear light as it is stored in a picture."""
+    return np.where(light < .0031308, light*12.92, 1.055*np.clip(light, 1e-6, 1)**(1/2.4)-.055)
+
+
+def halo(folder: Path) -> None:
+    """Colour and opacity hold the root of the brightness each. Their product has fine steps where the glow fades out."""
+    size = 256
+    v, u = (np.mgrid[0:size, 0:size].astype(np.float32)+.5)/size*2-1
+    r, a = np.hypot(u, v), np.arctan2(v, u)
+    light = np.exp(-(r/.085)**2)+.060*np.exp(-(r/.22)**2)+.0085*np.exp(-(r/.48)**2)
+    # The lens draws six thin rays.
+    light += .055*np.exp(-r/.17)*np.exp(-(np.sin(3*(a+.35))/(.05+.02/np.maximum(r, .02)))**2)
+    light *= np.clip((1-r)/.35, 0, 1)**2
+    root = np.sqrt(np.clip(light, 0, 1))
+    out = np.empty((size, size, 4), np.uint8)
+    out[..., :3] = (coded(root)*255).round().astype(np.uint8)[..., None]
+    out[..., 3] = (root*255).round().astype(np.uint8)
+    Image.fromarray(out).save(folder/'Halo.png')
+
+
+def led(folder: Path) -> None:
+    """Twelve by eight lenses in a grey tray."""
+    wide, high = 384, 256
+    y, x = np.mgrid[0:high, 0:wide].astype(np.float32)+.5
+    cell = 32
+    r = np.hypot(x % cell-cell/2, y % cell-cell/2)/(cell/2)
+    lens = np.clip((.82-r)/.10, 0, 1)
+    tone = .20+lens*(.42+.38*np.exp(-(r/.42)**2))
+    edge = np.minimum(np.minimum(x, wide-x), np.minimum(y, high-y))
+    tone *= np.clip(edge/9, .25, 1)
+    Image.fromarray((np.repeat(tone[..., None], 3, 2)*[250, 252, 255]).clip(0, 255).astype(np.uint8)).save(folder/'Led.png')
+
+
+def beam(folder: Path) -> None:
+    """Seen from the car, 38 degrees from the middle to the border. The road gets even light up to 18 metres and less beyond.
+
+    Above the horizon only little is left, or cars ahead and signs would turn white."""
+    size = 1024
+    v, u = (np.mgrid[0:size, 0:size].astype(np.float32)+.5)/size*2-1
+    side = np.degrees(np.arctan(u*np.tan(np.radians(38))))
+    down = np.degrees(np.arctan(v*np.tan(np.radians(38))))
+    # Race.h puts the lamp 1.5 m above the road, which it meets 18 m ahead at 4.8 degrees. Nearer places need less by the third power.
+    road = np.minimum(1, (4.8/np.maximum(down, .1))**3)
+    cut = np.clip((down+.6)/2.4, 0, 1)
+    cut = cut*cut*(3-2*cut)
+    wide = .50*np.exp(-(side/11)**2)+.50*np.exp(-(np.abs(side)/25)**3)
+    # Far away only the road needs light. What passes beside it meets walls close by, straight on, and would turn them white.
+    aside = 1.5*np.tan(np.radians(np.abs(side)))/np.tan(np.radians(np.maximum(down, .3)))
+    # Two lamps never overlap quite evenly.
+    wide *= 1-.10*np.exp(-(side/1.6)**2)
+    light = wide*(cut*road/np.sqrt(1+(aside/6.5)**4)+.030*np.exp(-(np.minimum(down, 0)/7)**2)*(1-cut))
+    light *= np.clip((1-np.maximum(np.abs(u), np.abs(v)))/.12, 0, 1)*np.clip((1.02-np.hypot(u, v))/.15, 0, 1)
+    light /= light.max()
+    Image.fromarray(np.repeat((coded(light)*255).round().astype(np.uint8)[..., None], 3, 2)).save(folder/'Beam.png')
+
+
 def main(folder: Path) -> None:
     rng = np.random.default_rng(46)
     skid(rng, folder)
     flames(rng, folder)
     smoke(rng, folder)
-    print('Skid.dds, Flame.png, Smoke.png')
+    halo(folder)
+    led(folder)
+    beam(folder)
+    print('Skid.dds, Flame.png, Smoke.png, Halo.png, Led.png, Beam.png')
 
 
 if __name__ == '__main__':

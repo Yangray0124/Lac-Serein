@@ -1,4 +1,4 @@
-#if !defined(UNLIT) && !defined(WATER) && !defined(TRANSPARENT) && !defined(ANISOTROPIC) && !defined(CARTOON) && !defined(CLEARCOAT) && !defined(INTERIORMAPPING) && !defined(PARALLAXOCCLUSIONMAPPING) && !defined(PLANARREFLECTION) && !defined(SHEEN) && !defined(TERRAINBLENDED)
+#if !defined(UNLIT) && !defined(WATER) && !defined(TRANSPARENT) && !defined(ANISOTROPIC) && !defined(CARTOON) && !defined(CLEARCOAT) && !defined(INTERIORMAPPING) && !defined(PLANARREFLECTION) && !defined(SHEEN) && !defined(TERRAINBLENDED)
 // Mood values set by Game/Mood.h: x wetness, y cloud shadow strength, z night.
 float3 rtMood=GetZenithColor();
 // Baked masks cover the 5 km square around the lake. Row 0 is the northern edge.
@@ -15,6 +15,14 @@ bool charted=all(abs(surface.P.xz)<2495);
     // Fresh talus has the pale grey of the scree below it.
     float tone=dot(surface.baseColor.rgb,float3(.30,.52,.18));
     surface.baseColor.rgb=tone*float3(1.36,1.38,1.40)*(1-.35*rtMood.x);
+}
+[branch] if(material.userdata.x==0x50454f50u) {
+    // Shirt and cap are grey in the picture and take the colour of the object. Skin, hair, trousers and shoes keep theirs.
+    // The cells are laid out in Tools/figures.py.
+    float2 cell=uvsets.xy;
+    bool dyed=all(cell<.5) || (cell.x>.875 && cell.y>.75 && cell.y<.875);
+    if(!dyed) surface.baseColor.rgb/=max(input.color.rgb,.02);
+    surface.baseColor.rgb*=1-.25*rtMood.x;
 }
 [branch] if(material.userdata.x==0x4e454544u) {
     // A waxy needle shines on its own. A few metres away they point everywhere, and the crown has no glare.
@@ -119,6 +127,19 @@ bool charted=all(abs(surface.P.xz)<2495);
     surface.baseColor.rgb*=lerp(float3(1,1,1),float3(.80,.86,.62),lichen*.8);
     surface.baseColor.rgb*=1-.38*rtMood.x;
 }
+[branch] if(material.userdata.x==0x504c4153u) {
+    // Render. The scan repeats every 2.4 m, so its large stains give way to broad ones that do not repeat.
+    float3 face=normalize(input.nor);
+    float2 along=normalize(float2(-face.z,face.x)+1e-5), mark=float2(dot(surface.P.xz,along),surface.P.y);
+    float wall=1-smoothstep(.5,.8,abs(face.y)), close_=1-smoothstep(40,150,dist);
+    float3 even=material.textures[BASECOLORMAP].SampleLevel(sampler_objectshader,float4(.5,.5,.5,.5),7).rgb*input.color.rgb;
+    float grain=rtNoise(mark*7.3)*.5+rtNoise(mark*23)*.5;
+    surface.baseColor.rgb=lerp(even,surface.baseColor.rgb,.34)*lerp(1,lerp(.90,1.08,grain),close_);
+    float cloud=.62*rtNoise(mark*.23+3)+.38*rtNoise(mark*.81+11);
+    float drip=.6*rtNoise(mark*float2(2.3,.11))+.4*lerp(.5,rtNoise(mark*float2(8.7,.21)),close_);
+    surface.baseColor.rgb*=lerp(.80,1.08,cloud)*(1-.20*wall*smoothstep(.54,.80,drip));
+    surface.baseColor.rgb*=1-.30*rtMood.x;
+}
 [branch] if(material.userdata.x==0x434f4154u) {
     // Painted sheet and galvanised steel. Dust settles on top and rain leaves faint marks, so no face has one even colour.
     float3 face=normalize(input.nor);
@@ -136,21 +157,142 @@ bool charted=all(abs(surface.P.xz)<2495);
     surfaceMap.g=saturate(surfaceMap.g*lerp(.82,1.22,cloud)+.2*dust);
     surface.baseColor.rgb*=1-.12*rtMood.x;
 }
+// Windows are drawn by a shader of their own, the one for parallax mapping, which nothing else uses. All others would pay for this block.
+#if defined(OBJECTSHADER_USE_TANGENT) && defined(PARALLAXOCCLUSIONMAPPING)
 [branch] if(material.userdata.x==0x474c4153u) {
-    // Recessed curtain plane behind the glass, offset by the view direction.
-    float3 eyeRay=surface.V;
-    float3 back=surface.P-eyeRay*.32/max(.27,abs(dot(surface.N,eyeRay)));
-    float2 pane=uvsets.xy;
-    float drape=1-smoothstep(.17,.29,pane.x+.15*dot(back.xz-surface.P.xz,float2(.74,.67)));
-    float fold=.6+.26*sin((back.x+.63*back.z)*39);
-    float ceiling=smoothstep(1.13,1.24,pane.y);
-    float variation=rtNoise(back.xz*.51+floor(back.y/3));
-    surface.baseColor.rgb=lerp(float3(.018,.028,.043),float3(.17,.112,.068),variation*ceiling);
-    surface.baseColor.rgb=lerp(surface.baseColor.rgb,float3(.51,.43,.34)*fold,drape);
-    // Vertex red holds one random number per pane, so some rooms stay dark.
-    float home=step(.42,input.color.r)*rtMood.z;
-    surface.emissiveColor+=home*float3(1,.53,.21)*lerp(.9,2.6,frac(input.color.r*7.3))*(.35+.65*ceiling+.5*drape*fold);
+    float3 outward=normalize(input.nor);
+    if(dot(outward,surface.V)<0) outward=-outward;
+    // Sheets of glass are never quite flat, so mountains and clouds bend a little in them.
+    float2 bend=float2(rtNoise(surface.P.xy*1.7+surface.P.z)-.5,rtNoise(surface.P.zy*1.9+surface.P.x)-.5);
+    float3 along=normalize(input.tan.xyz-outward*dot(input.tan.xyz,outward)+1e-5);
+    surface.N=normalize(outward+.010*(along*bend.x+float3(0,bend.y,0)));
+    [branch] if(input.color.g>.995) {
+        // Tinted panes of trains and cabins.
+        surface.baseColor.rgb=float3(.016,.020,.024);
+        surface.emissiveColor+=step(.001,rtMood.z)*float3(1,.80,.52)*.9;
+    } else {
+        // The room behind the pane, found by following the view into a box. Carpentry::pane() packs the size of the window
+        // into green and a number of its own into red. The texture coordinates are metres from the upper left corner.
+        uint code=uint(input.color.g*255+.5);
+        float2 size=float2(code>>4,code&15)*.2, pane=uvsets.xy;
+        float seed=input.color.r;
+        float3 luck=frac(seed*float3(7.31,13.7,29.3)+float3(.13,.41,.73));
+        bool office=(code>>4)==15, shop=size.x>2 && !office;
+        if(office) size.x=9.6;
+        float3 ray=float3(dot(-surface.V,along),surface.V.y,max(.03,dot(surface.V,outward)));
+        ray.xy=float2(abs(ray.x)<1e-4?1e-4:ray.x,abs(ray.y)<1e-4?1e-4:ray.y);
+        float wide=max(size.x+1.4,shop?6:3.2+1.6*luck.x), left=-(wide-size.x)*(.25+.5*luck.y), top=-.34, ground=size.y+(size.y<1.7?.86:.30), deep=(shop?4.2:3)+1.6*luck.z;
+        float3 end=float3(ray.x>0?left+wide:left,ray.y>0?ground:top,deep), way=(end-float3(pane,0))/ray;
+        float reach=min(way.x,min(way.y,way.z));
+        float3 at=float3(pane,0)+ray*reach;
+        float close_=1-smoothstep(35,110,dist);
+        // Plaster, pale wood or a painted wall.
+        float3 wall=luck.x>.62?float3(.46,.31,.18):luck.y>.72?float3(.44,.52,.48):float3(.64,.58,.48);
+        float edge=min(min(at.x-left,left+wide-at.x),min(at.y-top,ground-at.y));
+        float3 tone;
+        float through=0;
+        if(reach==way.y) {
+            float plank=frac(at.x/.17);
+            tone=ray.y>0?float3(.27,.16,.085)*(.82+.3*frac(floor(at.x/.17)*.37))*(1-.5*close_*smoothstep(.93,.98,plank)):float3(.68,.66,.61);
+            edge=min(at.x-left,left+wide-at.x);
+        } else {
+            float across=reach==way.z?at.x:at.z;
+            tone=wall;
+            if(office) {
+                // Glass on all sides: the daylight behind the room shows between the mullions.
+                tone=float3(.56,.57,.57);
+                float up=ground-at.y;
+                through=step(.84,up)*step(up,2.12)*step(abs(frac(across/1.6)-.5),.465);
+            }
+            else if(luck.x>.62) tone*=1-.45*close_*smoothstep(.90,.96,frac(at.y/.16));
+            [branch] if(reach==way.z) {
+                float up=ground-at.y, x=at.x-left;
+                if(office) {
+                    // Cabinets below the windows on the far side.
+                    if(up<.82) tone=float3(.30,.31,.32)*(1-.4*step(.47,abs(frac(x/1.02)-.5)));
+                } else if(shop) {
+                    // Shelves full of goods.
+                    float2 cell=floor(float2(x/.13,up/.37));
+                    float3 goods=lerp(float3(.62,.47,.27),float3(.55,.16,.10),frac(cell.x*.618))*.45+.42*frac(sin(dot(cell,float2(12.9898,78.233))+seed*40)*float3(4375.85,2911.3,7331.7));
+                    float2 in_=frac(float2(x/.13,up/.37));
+                    float item=step(.10,in_.x)*step(in_.y,.45+.4*frac(cell.x*.37+cell.y*.71))*step(.06,in_.y);
+                    if(up<2.1 && frac(x/2.3)>.06) tone=lerp(float3(.10,.07,.05),goods,item*lerp(.55,1,close_));
+                } else {
+                    // A cupboard, and a picture above or beside it.
+                    float2 chest=float2(wide*(.08+.42*luck.y),.92+1.05*step(.5,luck.z));
+                    if(x>chest.x && x<chest.x+1.15 && up<chest.y) {
+                        tone=float3(.21,.115,.055)*(.8+.5*luck.x);
+                        float2 leaf=abs(frac(float2((x-chest.x)/.575,up/chest.y))-.5);
+                        tone*=1-.5*close_*step(.462,max(leaf.x,leaf.y));
+                    }
+                    float2 frame=abs(float2(x-wide*(.72-.3*luck.z),up-1.62));
+                    if(frame.x<.31 && frame.y<.23) tone=max(frame.x-.08,frame.y)>.19?float3(.16,.10,.05):lerp(float3(.22,.34,.42),float3(.50,.46,.30),step(at.y,ground-1.6+.05*sin(x*9)));
+                }
+            } else edge=min(edge,deep-at.z);
+        }
+        // Daylight falls off into the room, and corners get less of it.
+        float light=(.62*exp(-.42*at.z)+.10)*lerp(.62,1,smoothstep(0,.55,edge));
+        float3 lampAt=float3(size.x*.5+.5*(luck.y-.5),top+.78,1.5);
+        float glow=.35+1.5/(1+1.6*dot(at-lampAt,at-lampAt));
+        [branch] if(office) {
+            // Strip lights, and desks with screens along the window.
+            if(reach==way.y && ray.y<0 && abs(frac(at.x/2.4)-.5)<.24 && abs(at.z-2)<.12) {tone=1; light=2.2; glow=6;}
+            float2 q=pane+ray.xy*(.75/ray.z);
+            float up=ground-q.y, s=abs(frac(q.x/.92)-.5)*.92;
+            if(.75/ray.z<reach && up<.74) {tone=float3(.30,.30,.29); light=.45; glow=.8; through=0;}
+            if(.75/ray.z<reach && ((up>.86 && up<1.22 && s<.30) || (up>.70 && up<.9 && s<.03))) {tone=.035; light=.6; glow=.5; through=0;}
+            surface.emissiveColor+=through*GetAmbient(-surface.V)*float3(.50,.54,.52);
+            if(through>0) {tone=.02; glow=.1;}
+        }
+        // Table and lamp stand in planes of their own.
+        [branch] if(!shop && !office) {
+            float2 q=pane+ray.xy*(1.15/ray.z);
+            float x=abs(q.x-size.x*(.3+.4*luck.x)), up=ground-q.y;
+            if(1.15/ray.z<reach && ((x<.62 && up>.71 && up<.75) || (x>.54 && x<.59 && up<.75) || (abs(x-.32)<.17 && up<.98 && up>.45 && frac(up*9)>.3))) {tone=float3(.30,.17,.08); light=.30; glow=1;}
+            q=pane+ray.xy*(lampAt.z/ray.z)-lampAt.xy;
+            if(lampAt.z/ray.z<reach) {
+                if(q.y<0 && abs(q.x)<.006) {tone=.05; light=.2; glow=.3;}
+                if(q.y>0 && q.y<.2 && abs(q.x)<.09+.55*q.y) {tone=float3(.78,.68,.50); light=.42; glow=5;}
+            }
+            // Pots with herbs on the sill.
+            q=pane+ray.xy*(.10/ray.z);
+            float pot=size.y-q.y, spot=(frac(q.x/.36+luck.y)-.5)*.36;
+            if(luck.z>.60 && q.x>.12 && q.x<size.x-.12) {
+                float leafy=.17+.10*rtNoise(q*31+seed*50)+.05*sin(floor(q.x/.36+luck.y)*2.7);
+                if(pot<.12 && abs(spot)<.055+.12*pot) {tone=float3(.36,.13,.06); light=.55; glow=.5;}
+                else if(pot<leafy && pot>=.10 && abs(spot)<.13-.5*abs(pot-.17)) {tone=float3(.07,.13,.035)*(.6+.9*rtNoise(q*57)); light=.6; glow=.4;}
+            }
+            // Curtains hang just behind the glass, drawn back to both sides or closed.
+            q=pane+ray.xy*(.13/ray.z);
+            float side=min(q.x,size.x-q.x), open=luck.y>.88?9:size.x*(.11+.12*luck.x)+.03*sin(q.y*2.3+seed*30)-.05*smoothstep(size.y*.45,size.y*.7,q.y);
+            float net=luck.z<.27?step(size.y*.46,q.y):0;
+            float fold=.74+.26*sin(q.x*47+2.2*sin(q.y*1.3+seed*20))*lerp(.3,1,close_);
+            float3 cloth=luck.z>.75?float3(.42,.085,.06):luck.x<.3?float3(.42,.47,.50):float3(.70,.66,.56);
+            float drape=side<open?1:.72*net;
+            float3 hang=side<open?cloth:float3(.74,.73,.69);
+            tone=lerp(tone,hang*fold,drape);
+            light=lerp(light,.82,drape);
+            glow=lerp(glow,1.1,drape);
+        }
+        // Shops and offices are lit by day as well.
+        surface.baseColor.rgb=tone*light*(shop || office?1.35:.92);
+        // Some rooms stay dark at night.
+        float home=shop || office?1:step(.42,seed);
+        surface.emissiveColor+=home*step(.001,rtMood.z)*tone*glow*(shop || office?float3(.46,.41,.33):float3(1,.60,.29))*lerp(1.2,3.6,frac(seed*7.3));
+        // The land around the circuit in the glass, from the closest panorama of Tools/skyline.py.
+        [branch] if(material.textures[SHEENROUGHNESSMAP].IsValid()) {
+            float3 mirror=reflect(-surface.V,surface.N);
+            float up=asin(clamp(mirror.y,-1,1)), v=clamp((up+.2094395)/.9424778,.5/32,1-.5/32), u=atan2(mirror.x,mirror.z)/6.2831853;
+            float place=round(input.color.b*255)*.5;
+            float4 land=material.textures[SHEENROUGHNESSMAP].SampleLevel(sampler_linear_wrap,float4(u,(place+v)/96,u,(place+v)/96),0);
+            land.a*=1-smoothstep(.70,1.05,up);
+            float3 sky=GetAmbient(float3(0,1,0)), sun=GetSunColor()*(1-.7*rtMood.y)/PI;
+            float sunUp=saturate(GetSunDirection().y);
+            rtLandBase=float4(land.rgb*(sun*(.34+.40*sunUp)+sky*.85),land.a);
+        }
+    }
 }
+#endif
 [branch] if (material.userdata.x==0x41535048u) {
     float2 roadP=surface.P.xz;
     float2 roadUV=float2(.81*roadP.x+.586*roadP.y,.81*roadP.y-.586*roadP.x)/4.64;
@@ -166,6 +308,22 @@ bool charted=all(abs(surface.P.xz)<2495);
     surface.baseColor.rgb=max(surface.baseColor.rgb,plain*.74*(1-old));
     surface.baseColor.rgb*=1-.24*patch;
     surfaceMap.g=saturate(surfaceMap.g+.095*(wear-.5)-.07*patch);
+#ifdef OBJECTSHADER_USE_UVSETS
+    // Rubber on the line that everybody drives, see Circuit::wear(). It fills the grain, so the road gets darker and smoother there.
+    // zw holds the metres from the middle of that line and how much has been laid down.
+    [branch] if(material.userdata.y==0) {
+        float aside=uvsets.z+1.2*(rtNoise(roadP/13+3)-.5), off=abs(aside);
+        float streak=lerp(.5,rtNoise(float2(aside*5.3+2*rtNoise(roadP/19),4*rtNoise(roadP/43)))*.6+rtNoise(float2(aside*15+rtNoise(roadP/9),3*rtNoise(roadP/31)))*.4,1-smoothstep(45,150,dist));
+        float wide=off/1.95, rut=(off-.78)/.34;
+        float laid=saturate(uvsets.w*(exp(-wide*wide*wide*wide)*(.50+.70*streak)+.40*exp(-rut*rut)));
+        surface.baseColor.rgb*=lerp(float3(1.10,1.09,1.06),float3(.34,.34,.36),laid);
+        surfaceMap.g=saturate(surfaceMap.g-.24*laid);
+        surface.N=normalize(lerp(surface.N,normalize(input.nor),.45*laid));
+        // Off the line the wind leaves grit and dust, most of it near the edges.
+        float grit=smoothstep(2.4,4.6,off)*smoothstep(.35,.75,rtNoise(roadP/2.7)*.6+rtNoise(roadP/.9)*.4);
+        surface.baseColor.rgb=lerp(surface.baseColor.rgb,float3(.135,.126,.108),.34*grit);
+    }
+#endif
     [branch] if(rtMood.x>0) {
         // Rain fills the wheel tracks and worn patches first.
         float pool=smoothstep(.52,.74,rtNoise(roadP/float2(7.4,5.1))*.72+.28*wear);
@@ -415,6 +573,12 @@ bool charted=all(abs(surface.P.xz)<2495);
     float2 cloudP=(surface.P.xz+surface.P.y*float2(.63,-.41)-GetTime()*float2(6,1.4))/430;
     float overcast=smoothstep(.47,.77,rtNoise(cloudP)*.74+.26*rtNoise(cloudP*3.1));
     sunlit*=1-.52*rtMood.y*overcast;
+    // Lamps beyond the reach of Game/Lighting.h, baked by Tools/daylight.py: first those of the circuit, then those at the houses.
+    [branch] if(charted && rtMood.z>0 && dist>260) {
+        float2 lamps=material.textures[CLEARCOATMAP].SampleLevel(sampler_linear_clamp,reliefUV.xyxy,0).gb;
+        lamps*=lamps*16/PI*smoothstep(260,340,dist);
+        surface.emissiveColor+=surface.baseColor.rgb*(lamps.x*rtMood.z*float3(1,.95,.88)+lamps.y*float3(1,.66,.36));
+    }
     // Shade is lit by the blue sky, so it loses more red than blue.
     surface.baseColor.rgb*=lerp(float3(.13,.17,.25),float3(1,1,1),sunlit);
 }

@@ -4,7 +4,7 @@ A fictional Swiss alpine circuit for Windows x64, to look around or to race on. 
 
 R starts or pauses the 32 m/s camera tour. B toggles motion blur. G toggles the grading LUT. Home shows the panorama, F4 visits the bridge, F8 restores (96,50,-67), F11 faces south from the north shore. F5 adds volumetric clouds over the photographic sky.
 
-T switches to the next mood behind a short fade: clear afternoon, morning mist, golden hour, after the rain, blue hour. Y changes the mood every 75 seconds. Alt+Enter toggles borderless full screen. Pass a mood name to start in it, for example `SereinViewer.exe dx12 golden`. Assets/Sky/moods.txt holds every mood setting, including the wind speed in metres per second. Rebuild after changing a sun, shade or grade line, because Tools/daylight.py bakes them.
+T switches to the next mood behind a short fade: clear afternoon, morning mist, golden hour, after the rain, blue hour, night race. Y changes the mood every 75 seconds. Alt+Enter toggles borderless full screen. Pass a mood name to start in it, for example `SereinViewer.exe dx12 golden`. Assets/Sky/moods.txt holds every mood setting, including the wind speed in metres per second. Rebuild after changing a sun, shade or grade line, because Tools/daylight.py bakes them.
 
 Run python -B Tools/validate_serein.py for offline mesh, route and vegetation checks. Use python -B Tools/plot_serein.py to regenerate Build/Serein/Circuit.png.
 
@@ -23,6 +23,7 @@ Press Enter in the viewer, or start with `SereinViewer.exe dx12 race`. The menu 
 | L | | Racing line on or off. Yellow and red ask for less speed |
 | P or Esc | Start | Pause, with controls, settings and the way out |
 | F1 | | Display on or off |
+| H | | Headlights. By themselves they burn at night, at dusk and in the wet |
 | M | | Sound |
 | T | | Next mood |
 
@@ -30,9 +31,11 @@ With STEERING on ASSISTED the car follows the bends by itself and the keys choos
 
 The guard rail stands only along the lake, above steep ground, on bridges and in the shelters. Everywhere else the car can leave the road and drive over the land until a trunk, a rock, a building or a steep bank stops it. A time trial lap does not count once the car is more than 9.3 m from the middle of the road. A shortcut of over 120 m puts the car back where it left the road, except in free driving, and so does the lake after a moment.
 
-Escape opens the same page everywhere, during the tour, in the race menu and in a race. CONTROLS shows all keys on a keyboard and a gamepad, SETTINGS holds steering, racing line, camera, sound, display, weather, motion blur, picture and window, and QUIT GAME asks once before it closes the program. Arrow keys, mouse and gamepad all work. Settings are kept in Build/settings.txt, except weather, picture and window. PICTURE on SMOOTH renders two thirds of the size like run-performance.cmd, but keeps the density of grass the program was started with.
+Escape opens the same page everywhere, during the tour, in the race menu and in a race. CONTROLS shows all keys on a keyboard and a gamepad, SETTINGS holds steering, racing line, camera, sound, display, weather, headlights, motion blur, picture and window, and QUIT GAME asks once before it closes the program. Arrow keys, mouse and gamepad all work. Settings are kept in Build/settings.txt, except weather, picture and window. PICTURE on SMOOTH renders two thirds of the size like run-performance.cmd, but keeps the density of grass the program was started with.
 
 Engine, wind, tyres, gravel and crowd are [recordings](Assets/Audio/README.md). The engine is by EvanBoyerman under CC BY 4.0, everything else is CC0. The typeface is drawn by Tools/typeface.py.
+
+The weather NIGHT RACE lights the circuit with floodlights, lamps in the stands and at the houses, and headlights on every car. Tools/lamps.py decides where the masts stand.
 
 ## Circuit detail and performance
 
@@ -44,15 +47,16 @@ Run these commands separately from Build after a successful Release build. Each 
 | --- | --- |
 | `SereinViewer.exe dx12 alwaysactive laptest` | Native 1920×1080, lap.csv every 3 metres |
 | `SereinViewer.exe dx12 alwaysactive laptest upscale` | 1280×720 internal, 1920×1080 output, lap.csv |
+| `SereinViewer.exe dx12 alwaysactive laptest quick` | Ten stretches of 270 metres in half a minute, their average frame times in viewer.log. For comparing two versions, not for the record. With `profile` as profile-0 to profile-9.jpg |
 | `SereinViewer.exe dx12 alwaysactive laptest profile` | Per-pass timings in profile-1 to profile-3.jpg, not a benchmark |
 | `SereinViewer.exe dx12 alwaysactive tourtest upscale` | Continuous 32 m/s tour, tour.csv |
-| `SereinViewer.exe dx12 alwaysactive look` | 16 fixed 1920×1080 views as look-day-*.jpg. Add `moods` for all five moods, or view names such as `face wall`, `meadow yard verge` or `shelter cafe shop` for only those |
+| `SereinViewer.exe dx12 alwaysactive look` | 16 fixed 1920×1080 views as look-day-*.jpg. Add `moods` for all moods, or view names such as `face wall`, `meadow yard verge` or `shelter cafe shop` for only those |
 | `SereinViewer.exe dx12 alwaysactive look scan` | Both roadsides every 400 m as scan-120-left.jpg and so on, 48 images |
 | `SereinViewer.exe dx12 alwaysactive survey` | 17 roadside, transport and harbour JPGs |
 | `SereinViewer.exe dx12 alwaysactive boats` | Excursion boat, moored yachts and open water as boats-0 to boats-9.jpg, heading and wave height in viewer.log |
 | `SereinViewer.exe dx12 alwaysactive forestcheck` | Modelled against distant trees from one spot, sunlit and backlit, as six forest-*.jpg |
 | `SereinViewer.exe dx12 alwaysactive specimens` | The eight kinds of tree as specimen-0 to specimen-7.jpg, then 30 stills each in a light breeze and in a storm as wind-*.jpg, with scene times in viewer.log |
-| `SereinViewer.exe dx12 alwaysactive racetest` | A computer-driven race of one lap as race-*.jpg with places and times in viewer.log. Add `quick` for the first bends only, `trial` for the time trial, ghost and all moods as trial-*.jpg, `drift` to drift through three bends by key with flames, sparks and a start at dusk as drift-*.jpg, `car` for close views of the parked car in every mood as car-*.jpg, or `land` to leave the road by key, meet trees, a shortcut and the lake as land-*.jpg. What would be heard goes to race-sound.wav, trial-sound.wav, drift-sound.wav or land-sound.wav |
+| `SereinViewer.exe dx12 alwaysactive racetest` | A computer-driven race of one lap as race-*.jpg with places and times in viewer.log. Add `quick` for the first bends only, `trial` for the time trial, ghost and all moods as trial-*.jpg, `drift` to drift through three bends by key with flames, sparks and a start at dusk as drift-*.jpg, `car` for close views of the parked car in every mood as car-*.jpg, `night` for a race under the floodlights as night-*.jpg, or `land` to leave the road by key, meet trees, a shortcut and the lake as land-*.jpg. What would be heard goes to race-sound.wav, trial-sound.wav, drift-sound.wav or land-sound.wav |
 | `SereinViewer.exe dx12 alwaysactive pages` | Works through the Escape page, the race menu and the settings with made-up keys and clicks, as page-*.jpg with results in viewer.log, and leaves through QUIT GAME |
 | `SereinViewer.exe dx12 alwaysactive shots` | One shot-*.jpg for each line of Build/shots.txt: name, eye x y z, target x y z. Add `faces` to write faces.bin for Tools/overlaps.py |
 | `SereinViewer.exe dx12 alwaysactive review` | 10 landscape and village JPGs |
@@ -65,8 +69,10 @@ From the project root run `python -B Tools/lap_report.py Build/lap.csv` or `pyth
 The project uses [Poly Haven scans](Assets/Serein/README.md) and the meshoptimizer library already bundled with Wicked Engine. No separate asset account is required.
 
 CC0 sources from Poly Haven
-- Skies: [Kloofendal 48d Partly Cloudy](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky), [Kloofendal 28d Misty](https://polyhaven.com/a/kloofendal_28d_misty_puresky), [Table Mountain 2](https://polyhaven.com/a/table_mountain_2_puresky), [Mud Road](https://polyhaven.com/a/mud_road_puresky) and [Belfast Sunset](https://polyhaven.com/a/belfast_sunset_puresky), all Pure Sky HDRs.
+- Skies: [Kloofendal 48d Partly Cloudy](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky), [Kloofendal 28d Misty](https://polyhaven.com/a/kloofendal_28d_misty_puresky), [Table Mountain 2](https://polyhaven.com/a/table_mountain_2_puresky), [Mud Road](https://polyhaven.com/a/mud_road_puresky), [Belfast Sunset](https://polyhaven.com/a/belfast_sunset_puresky) and [Qwantani Moonrise](https://polyhaven.com/a/qwantani_moonrise_puresky), all Pure Sky HDRs.
 - [Asphalt 02](https://polyhaven.com/a/asphalt_02) 1K diffuse, normal GL and ARM.
+
+Tools, furniture, planters and parked cars are [Poly Haven models](Assets/Props/README.md), spectators, mechanics and guests are made from [MakeHuman](Assets/People/README.md). Both are CC0.
 
 Maple, birch and beech leaves are cut from [ambientCG scans](Assets/Leaves/README.md), also CC0. Tree sway follows the frequencies measured by Moore and Maguire (2004), Natural sway frequencies and damping ratios of trees, Trees 18.
 

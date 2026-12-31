@@ -7,6 +7,7 @@ from numpy.typing import NDArray
 from scipy.ndimage import gaussian_filter, map_coordinates
 from PIL import Image
 from rockface import COARSE, resize
+import lamps
 
 Field = NDArray[np.float32]
 SPAN = 5000.0
@@ -66,6 +67,8 @@ def bake(folder: Path, table: Path) -> None:
     mask = np.stack([flow/255, talus/255, canopy, sky], axis=-1)
     Image.fromarray(np.rint(mask*255).astype('u1')).save(folder/'Relief.png', compress_level=3)
 
+    glow = lamps.spill(folder, fine, SPAN)
+
     def light(item: tuple[str, dict[str, list[str]]]) -> str:
         name, mood = item
         bearing, height = np.radians([float(v) for v in mood['sun']])
@@ -74,7 +77,11 @@ def bake(folder: Path, table: Path) -> None:
         rise = horizon(fine, bearing, 72, min(4200, 1020/edge))
         lit = np.clip((edge-rise)/(.045+.10*edge)+.5, 0, 1)
         lit = gaussian_filter(lit*lit*(3-2*lit), .6)
-        Image.fromarray(np.rint((1-depth*(1-lit))*255).astype('u1')).save(folder/f'Sun-{name}.png', compress_level=3)
+        shade = np.rint((1-depth*(1-lit))*255).astype('u1')
+        # After dark green and blue carry the lamps of the circuit and of the houses for the distance.
+        if float(mood.get('night', ['0'])[0]) > 0:
+            shade = np.stack([shade, *np.rint(np.sqrt(np.clip(glow/lamps.FULL, 0, 1))*255).astype('u1')], axis=-1)
+        Image.fromarray(shade).save(folder/f'Sun-{name}.png', compress_level=3)
         # 16^3 display LUT. Tint shadows and highlights apart, then add a mild S curve.
         warm = np.array([float(v) for v in mood['grade'][:3]])
         g, b, r = np.mgrid[0:16, 0:16, 0:16]/15

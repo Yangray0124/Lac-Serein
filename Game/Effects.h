@@ -1,5 +1,6 @@
 #pragma once
 #include "Car.h"
+#include "Lighting.h"
 #include "Mixer.h"
 #include <random>
 
@@ -219,30 +220,37 @@ struct Effects {
             begin(w);
         }
     }
-    // Rubber that earlier races have left where everybody brakes.
+    // Rubber that earlier races have left where everybody brakes and starts.
     void old(const Track &track) {
         std::minstd_rand own(3);
         auto any=[&](float a,float b) {return a+(b-a)*std::uniform_real_distribution<float>(0,1)(own);};
+        auto stripe=[&](float from,float run,float shift,float bend,float dark,bool line) {
+            for(float side:{-.72f,.72f}) {
+                Track_ w;
+                const float half=.17f,strong=dark*any(.7f,1.1f);
+                for(float t=0;t<run;t+=1.5f) {
+                    const float at=from+t,mid=(line?track.value(track.ideal,at):0)+shift+bend*t/run+side;
+                    // Marks of a start are black at once and fade out. Those of braking begin softly.
+                    w.power=strong*(line?ramp(0,6,t)*(1-ramp(run-5,run,t)):1-ramp(run*.25f,run,t));
+                    const P l=track.place(at,mid-half,lift*.8f),r=track.place(at,mid+half,lift*.8f);
+                    if(!w.on) {w.on=true; w.left=l; w.right=r; begin(w); continue;}
+                    auto &c=ring[w.chunk];
+                    vertex(c,w.piece*4+2,l,w.power); vertex(c,w.piece*4+3,r,w.power);
+                    w.left=l; w.right=r;
+                    if(t+1.5f<run) begin(w);
+                }
+            }
+        };
+        // Wheelspin from every place on the grid, see Raceway::grid(). The rear wheels stand five metres behind the line.
+        for(int k=0;k<12;k++) for(int n=0;n<2;n++)
+            stripe(track.start-7-8.f*k-1.7f+any(-.5f,.5f),any(13,27),(k%2?2.6f:-2.6f)+any(-.12f,.12f),any(-.25f,.25f),any(.30f,.55f),false);
         for(float s=0;s<track.length();s+=26) {
             const float slow=track.value(track.pace,s)-track.value(track.pace,s+60);
             if(slow<7) continue;
             const int lines=slow>16?2:1;
             for(int n=0;n<lines;n++) {
                 const float from=s+any(-14,14),run=any(14,46),shift=any(-.9f,.9f),dark=any(.16f,.42f),bend=any(-.35f,.35f);
-                for(float side:{-.72f,.72f}) {
-                    Track_ w;
-                    const float half=.17f,strong=dark*any(.7f,1.1f);
-                    for(float t=0;t<run;t+=1.5f) {
-                        const float at=from+t,mid=track.value(track.ideal,at)+shift+bend*t/run+side;
-                        w.power=strong*ramp(0,6,t)*(1-ramp(run-5,run,t));
-                        const P l=track.place(at,mid-half,lift*.8f),r=track.place(at,mid+half,lift*.8f);
-                        if(!w.on) {w.on=true; w.left=l; w.right=r; begin(w); continue;}
-                        auto &c=ring[w.chunk];
-                        vertex(c,w.piece*4+2,l,w.power); vertex(c,w.piece*4+3,r,w.power);
-                        w.left=l; w.right=r;
-                        if(t+1.5f<run) begin(w);
-                    }
-                }
+                stripe(from,run,shift,bend,dark,true);
             }
         }
     }
@@ -395,19 +403,9 @@ struct Effects {
 
     // Before the frame is drawn. The scene has already swapped the buffers of this frame and the last.
     void upload(const Scene &s) const {
-        auto *device=wi::graphics::GetDevice();
-        using State=wi::graphics::ResourceState;
         wi::graphics::CommandList cmd;
-        auto send=[&](const Mesh &m,const std::vector<Mesh::Vertex_POS32W> &at,const std::vector<uint32_t> *tone) {
-            if(!cmd.IsValid()) cmd=device->BeginCommandList();
-            device->UpdateBuffer(&m.streamoutBuffer,at.data(),cmd,m.so_pos.size,m.so_pos.offset);
-            if(tone) device->UpdateBuffer(&m.generalBuffer,tone->data(),cmd,m.vb_col.size,m.vb_col.offset);
-            const wi::graphics::GPUBarrier ready[]={wi::graphics::GPUBarrier::Buffer(&m.streamoutBuffer,State::COPY_DST,State::SHADER_RESOURCE),
-                wi::graphics::GPUBarrier::Buffer(&m.generalBuffer,State::COPY_DST,State::SHADER_RESOURCE|State::INDEX_BUFFER)};
-            device->Barrier(ready,tone?2:1,cmd);
-        };
-        for(auto &c:ring) if(c.fresh>0) {c.fresh--; send(*s.meshes.GetComponent(c.mesh),c.at,&c.tone);}
-        if(flameFresh>0) {flameFresh--; send(*s.meshes.GetComponent(flameMesh),flameAt,nullptr);}
+        for(auto &c:ring) if(c.fresh>0) {c.fresh--; Lighting::send(*s.meshes.GetComponent(c.mesh),c.at,&c.tone,cmd);}
+        if(flameFresh>0) {flameFresh--; Lighting::send(*s.meshes.GetComponent(flameMesh),flameAt,nullptr,cmd);}
     }
 };
 }

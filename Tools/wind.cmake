@@ -42,8 +42,8 @@ swap(visibility_velocityCS.hlsl 1 "[numthreads(VISIBILITY_BLOCKSIZE * VISIBILITY
 		return false;
 	ShaderMaterial material = load_material(geometry.materialIndex);
 	at = reconstruct_position(uv, texture_depth[pixel]);
-	// Sway beyond 7 m is less than a pixel per frame for blades. Stones only use the wind code to sink.
-	return !material.IsUsingWind() || material.userdata.y == 5 || (material.userdata.y == 4 && distance(at, GetCamera().position) > 7);
+	// Sway beyond 7 m is less than a pixel per frame for blades, and beyond 40 m for boughs and people. Stones only use the wind code to sink.
+	return !material.IsUsingWind() || material.userdata.y == 5 || distance(at, GetCamera().position) > (material.userdata.y == 4 ? 7 : 40);
 }
 
 [numthreads(VISIBILITY_BLOCKSIZE * VISIBILITY_BLOCKSIZE, 1, 1)]")

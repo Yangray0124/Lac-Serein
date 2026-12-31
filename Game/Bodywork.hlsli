@@ -159,13 +159,25 @@
         surfaceMap.b=1; surfaceMap.g=.10; rtCoatBend=0;
     }
     [branch] if(finish==8u) {
-        // Fifteen lamps behind red glass.
+        // Lamps behind red glass: fifteen at the tail, a row on each end plate of the wing.
         float2 led=float2((frac(own.x/.025+.5)-.5)*.025,(frac((own.y-.222)/.018+.5)-.5)*.018);
         float proud=smoothstep(-2.1222,-2.1236,own.z);
         float lit=proud*exp(-dot(led,led)/.000028);
         surface.emissiveColor=surface.emissiveColor*(.04+.07*proud+2.4*lit)+surface.emissiveColor.r*float3(0,.16,.11)*lit*lit;
         surface.baseColor.rgb=float3(.085,.004,.003)*lerp(.4,1,proud);
         surface.N=rim; surfaceMap.g=.16;
+    }
+    [branch] if(finish==10u) {
+        // Pod at the nose: three lamps with polished cups behind clear glass, in a carbon shell.
+        float glass=step(.5,surface.baseColor.r);
+        float2 at=float2(abs(own.x)-.206,own.y-.402);
+        float2 cup=float2(at.x,(frac(at.y/.028+.5)-.5)*.028);
+        float inside=step(abs(at.y),.042), r=length(cup)/.013;
+        float lamp=inside*exp(-r*r*3.2), wall=inside*(1-smoothstep(.85,1.05,r));
+        surface.emissiveColor*=glass*(lamp+.10*wall+.012);
+        surface.baseColor.rgb=lerp(.020,lerp(.03,.55,wall),glass);
+        surfaceMap.g=lerp(.38,.10,glass); surfaceMap.b=lerp(.1,.7*wall,glass);
+        surface.N=rim;
     }
     [branch] if(finish==9u) {
         // Carbon brake disc. It glows from the middle of the ring outwards.

@@ -110,6 +110,19 @@ float3 rtPlantWind(ShaderGeometry mesh,ShaderMaterial material,uint index,float4
         if(weight<=0 || distance(pos,GetCamera().position)>130) return 0;
         return rtBow(pos,weight,time);
     }
+    [branch] if(kind==6) {
+        // People shift their weight. Those who cheer bob up and down. The weight grows with the height, so feet and seats rest.
+        if(weight<=0 || distance(pos,GetCamera().position)>90) return 0;
+        float3 stand=mul(place,float4(0,0,0,1)).xyz;
+        float self=frac(dot(stand.xz,float2(.737,.371))), t=time*(.75+.5*self)+50*self;
+        float3 side=normalize(mul(place,float4(1,0,0,0)).xyz), front=normalize(mul(place,float4(0,0,1,0)).xyz);
+        float3 move=weight*(side*(.040*sin(.61*t)+.018*sin(1.73*t+1))+front*(.030*sin(.47*t+2)));
+        if(material.userdata.z==1) {
+            float hop=abs(sin(3.6*t+6*self));
+            move.y+=weight*.075*hop*saturate(.4+sin(.37*t+3));
+        }
+        return move;
+    }
     if(mesh.vb_uvs<0) return 0;
     float2 code=lerp(mesh.uv_range_min,mesh.uv_range_max,bindless_buffers_float4[descriptor_index(mesh.vb_uvs)][index].zw);
     [branch] if(kind>=4) {

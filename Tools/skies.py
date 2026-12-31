@@ -38,9 +38,12 @@ def dim(source: Path, target: Path, limit: float) -> None:
     rgbe = decode(source.read_bytes())
     exponent = rgbe[..., 3].astype(int)
     peak = rgbe[..., :3].max(-1)*np.exp2(exponent-136.)
-    # Halve through the exponent. Hue stays exact and the disc still reads as the brightest spot.
+    # Everything above the limit gets the limit and keeps its hue, so the disc stays the brightest spot and has no rings.
     over = peak > limit
-    rgbe[..., 3][over] = (exponent-np.ceil(np.log2(np.maximum(peak, limit)/limit)).astype(int))[over]
+    level = int(np.ceil(np.log2(limit)))
+    tone = rgbe[..., :3][over].astype(float)
+    rgbe[..., :3][over] = np.rint(tone/tone.max(-1, keepdims=True)*limit/2.**level*255).astype(np.uint8)
+    rgbe[..., 3][over] = 128+level
     target.parent.mkdir(exist_ok=True)
     with target.open('wb') as out:
         out.write(b'#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y %d +X %d\n' % rgbe.shape[:2])

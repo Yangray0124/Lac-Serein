@@ -1,208 +1,14 @@
 #pragma once
-#include "Circuit.h"
+#include "Carpentry.h"
 #include "Crags.h"
 
 namespace alpine {
-struct Scenery {
-    using P=Circuit::P;
-    using Mesh=Circuit::Mesh;
-    enum Surface { Plain, Boards, Render, Slate, Glass, Cladding, Timber, Concrete, Masonry, Metal, Gravel, Asphalt, Glow, Paving, Path, Paint, Canvas, Leaf };
-    // Width of the scanned wall in metres.
-    static constexpr float formwork=2.71f;
-    // Lamps stay dark by day. Mood.h raises their intensity at night.
+struct Scenery : Carpentry {
+    // Lamps at houses and stations. Lighting.h switches them on at night.
     static inline std::vector<Entity> lamps;
+    // Lamps inside the rockfall gallery.
+    static inline std::vector<Entity> constant;
     static inline std::vector<Entity> shaded;
-    using Batches=std::array<std::vector<uint32_t>,15>;
-    // Boards, Cladding and Timber are cuts of the same planks. Other finishes have a scan each.
-    static int slot(Surface finish) {
-        switch(finish) {
-        case Boards: case Cladding: case Timber: return 0;
-        case Render: return 1; case Slate: return 2; case Glass: return 3; case Concrete: return 4;
-        case Masonry: return 5; case Metal: return 6; case Gravel: return 7; case Asphalt: return 8; case Glow: return 9;
-        case Paving: return 10; case Path: return 11; case Paint: return 12; case Canvas: return 13; case Leaf: return 14;
-        default: throw std::runtime_error("Surface without a material");
-        }
-    }
-    // Width of one repeat in metres.
-    static float tile(Surface finish) {
-        switch(finish) {
-        case Boards: return 2; case Cladding: return 1.35f; case Render: return 2.4f; case Slate: return 3; case Concrete: return formwork;
-        case Masonry: return 2.055f; case Metal: return 2.7f; case Gravel: return 2; case Asphalt: return 3.2f; case Paving: return 1.8f; case Path: return 3; case Canvas: return .45f;
-        default: return 1;
-        }
-    }
-    // A quad whose texture coordinates are given in metres, so long walls run on without a seam. a to b follows u.
-    static void lay(Mesh &m,Batches &parts,Surface finish,P a,P b,P c,P d,float u0,float u1,float u2,float u3,float v0,float v1,float v2,float v3,P tint={1,1,1}) {
-        Circuit::quad(m,a,b,c,d,tint);
-        const float size=tile(finish),u=floorf(std::min({u0,u1,u2,u3})/size),v=floorf(std::min({v0,v1,v2,v3})/size);
-        auto uv=m.vertex_uvset_0.end()-4;
-        uv[0]={u0/size-u,v0/size-v}; uv[1]={u1/size-u,v1/size-v}; uv[2]={u2/size-u,v2/size-v}; uv[3]={u3/size-u,v3/size-v};
-        if(finish==Plain) return;
-        auto &indices=parts[slot(finish)];
-        indices.insert(indices.end(),m.indices.end()-6,m.indices.end());
-        m.indices.resize(m.indices.size()-6);
-    }
-    struct Frame {
-        Mesh &m;
-        P base;
-        float x,z;
-        Batches *parts=nullptr;
-        P pt(float u,float y,float v) const {
-            return {base.x+x*u-z*v,base.y+y,base.z+z*u+x*v};
-        }
-        void panel(P a,P b,P c,P d,P color,Surface finish=Plain) const {
-            if(finish==Plain || !parts) {
-                Circuit::coat(m,a,b,c,d,color);
-                return;
-            }
-            auto length=[](P p,P q) {return sqrtf((p.x-q.x)*(p.x-q.x)+(p.y-q.y)*(p.y-q.y)+(p.z-q.z)*(p.z-q.z));};
-            if(finish==Timber || finish==Paint) {
-                // One piece of sawn wood: the grain follows the long side and no joint crosses it.
-                // The scan is 2 m wide with nine boards.
-                bool turn=length(a,b)>length(a,c);
-                if(turn) std::swap(b,c);
-                float seed=fabsf(sinf(a.x*12.99f+a.y*78.23f+a.z*37.72f)*4375.85f), luck=seed-floorf(seed);
-                float wide=.098f*std::min(1.f,length(a,b)/.2f), from=.066f+.1113f*floorf(luck*8.99f)+(.098f-wide)*fmodf(luck*37,1.f), start=fmodf(luck*91,1.f);
-                // Dark colours stand for wood treated with tar oil.
-                float shade=(color.x<.1f?.42f:.80f)+.20f*fmodf(luck*53,1.f);
-                if(finish==Timber) color={shade,.88f*shade,.72f*shade};
-                Circuit::quad(m,a,b,c,d,color,1,start,start+length(a,c)/2);
-                for(size_t n=m.vertex_uvset_0.size(),k=0;k<4;k++) m.vertex_uvset_0[n-4+k].x=from+(k%2?wide:0);
-                auto &indices=parts->at(slot(finish));
-                indices.insert(indices.end(),m.indices.end()-6,m.indices.end());
-                m.indices.resize(m.indices.size()-6);
-                return;
-            }
-            if(finish==Masonry || finish==Gravel || finish==Asphalt || finish==Paving || finish==Path) {
-                // Project in world metres. Courses stay level and meet at every joint.
-                auto level=[&](P p,P q) {return fabsf(p.y-q.y)/std::max(length(p,q),1e-4f);};
-                if(level(a,b)>level(a,c)) std::swap(b,c);
-                float dx=b.x-a.x,dz=b.z-a.z,l=std::max(hypotf(dx,dz),1e-4f);
-                dx/=l; dz/=l;
-                bool wall=level(a,c)>.35f;
-                auto u=[&](P p) {return p.x*dx+p.z*dz;};
-                auto v=[&](P p) {return wall?p.y:p.z*dx-p.x*dz;};
-                lay(m,*parts,finish,a,b,c,d,u(a),u(b),u(c),u(d),v(a),v(b),v(c),v(d),color);
-                return;
-            }
-            bool boards=finish==Boards || finish==Cladding;
-            float u=length(a,b)/tile(finish),v=length(a,c)/tile(finish);
-            if(boards) color={1,.88f,.72f};
-            if(finish==Concrete) color={1,1,1};
-            // One stable random number per pane decides which rooms are lit. Lamp heads pass white.
-            if(finish==Glass && color.y<.9f) {
-                float seed=sinf(a.x*12.99f+a.y*78.23f+a.z*37.72f)*4375.85f;
-                color.x=seed-floorf(seed);
-            }
-            if(finish==Slate) color=color.x>.16f?P{1,.46f,.29f}:P{.72f,.78f,.89f};
-            if(finish==Slate || finish==Metal) {
-                // Run slates along the ridge with the lap facing downhill, and metal ribs down the slope.
-                Circuit::quad(m,a,c,b,d,color,v,0,u);
-            } else {
-                Circuit::quad(m,a,b,c,d,color,u,v,0);
-                if(length(c,d)<length(a,b)*.25f) {
-                    auto n=m.vertex_uvset_0.size();
-                    m.vertex_uvset_0[n-2].x=u*.498f;
-                    m.vertex_uvset_0[n-1].x=u*.502f;
-                }
-            }
-            auto &indices=parts->at(slot(finish));
-            indices.insert(indices.end(),m.indices.end()-6,m.indices.end());
-            m.indices.resize(m.indices.size()-6);
-        }
-        void box(float u,float y,float v,float w,float h,float depth,P color,Surface finish=Plain) const {
-            // Parts of a building often end in one plane, where the two surfaces would flicker. Every finish gets its own few
-            // millimetres: posts stand out from masonry, masonry from boards.
-            static int turn=0;
-            const bool level=h<std::max(w,depth);
-            const float proud=(finish==Concrete || finish==Paving?2.5f:finish==Masonry?5.f:finish==Paint || finish==Plain?7.5f:finish==Timber?(level?12.5f:10.f):0.f)+.8f*(turn++%3);
-            auto grow=[&](float size) {return std::min(proud*.001f,size*.02f);};
-            float a=u-w/2-grow(w),b=u+w/2+grow(w),c=v-depth/2-grow(depth),d=v+depth/2+grow(depth),t=y+h+grow(h);
-            y-=grow(h);
-            panel(pt(a,y,c),pt(b,y,c),pt(a,t,c),pt(b,t,c),color,finish);
-            panel(pt(b,y,d),pt(a,y,d),pt(b,t,d),pt(a,t,d),color,finish);
-            panel(pt(a,y,d),pt(a,y,c),pt(a,t,d),pt(a,t,c),color,finish);
-            panel(pt(b,y,c),pt(b,y,d),pt(b,t,c),pt(b,t,d),color,finish);
-            panel(pt(a,t,c),pt(b,t,c),pt(a,t,d),pt(b,t,d),color,finish);
-            panel(pt(a,y,d),pt(b,y,d),pt(a,y,c),pt(b,y,c),color,finish);
-        }
-    };
-    // The same place turned a quarter: +u of the result is +v of f.
-    static Frame turned(const Frame &f,float u=0,float v=0) {return {f.m,f.pt(u,0,v),-f.z,f.x,f.parts};}
-    // A square bar between two points of the frame.
-    static void rod(const Frame &f,P a,P b,float r,P color,Surface finish=Plain) {
-        XMVECTOR from=XMLoadFloat3(&a),to=XMLoadFloat3(&b),d=XMVector3Normalize(to-from);
-        XMVECTOR s=XMVector3Normalize(XMVector3Cross(d,fabsf(XMVectorGetY(d))>.9f?XMVectorSet(1,0,0,0):XMVectorSet(0,1,0,0)));
-        XMVECTOR t=XMVector3Cross(d,s);
-        auto edge=[&](int k,XMVECTOR end) {
-            P p;
-            XMStoreFloat3(&p,end+s*(k%4<2?r:-r)+t*((k+1)%4<2?r:-r));
-            return f.pt(p.x,p.y,p.z);
-        };
-        for(int k=0;k<4;k++) f.panel(edge(k,from),edge(k,to),edge(k+1,from),edge(k+1,to),color,finish);
-    }
-    static constexpr P zinc{.21f,.225f,.23f}, sawn{.24f,.118f,.058f}, tarred{.07f,.04f,.03f};
-    // Two roof planes with a boarded underside, barge boards, ridge cap and gutters. The ridge follows v.
-    static void gable(const Frame &f,float wide,float eave,float ridge,float deep,P color,Surface cover) {
-        for(float side:{-1.f,1.f}) {
-            auto at=[&](float u,float y,float v) {return f.pt(side*u,y,v);};
-            f.panel(at(0,ridge,-deep),at(wide,eave,-deep),at(0,ridge,deep),at(wide,eave,deep),color,cover);
-            f.panel(at(0,ridge-.17f,-deep),at(0,ridge-.17f,deep),at(wide,eave-.17f,-deep),at(wide,eave-.17f,deep),sawn,Cladding);
-            f.box(side*wide,eave-.24f,0,.05f,.25f,2*deep,sawn,Timber);
-            for(float end:{-deep,deep}) {
-                f.panel(at(0,ridge+.03f,end*1.004f),at(wide+.02f,eave+.03f,end*1.004f),at(0,ridge-.25f,end*1.004f),at(wide+.02f,eave-.25f,end*1.004f),sawn,Timber);
-                f.panel(at(0,ridge-.25f,end*1.004f),at(wide,eave-.25f,end*1.004f),at(0,ridge-.25f,end*.985f),at(wide,eave-.25f,end*.985f),sawn,Timber);
-            }
-            // Half-round gutter as two folded faces, and a bent ridge sheet.
-            f.panel(at(wide+.03f,eave-.06f,-deep),at(wide+.03f,eave-.06f,deep),at(wide+.09f,eave-.17f,-deep),at(wide+.09f,eave-.17f,deep),zinc);
-            f.panel(at(wide+.09f,eave-.17f,-deep),at(wide+.09f,eave-.17f,deep),at(wide+.17f,eave-.05f,-deep),at(wide+.17f,eave-.05f,deep),zinc);
-            float fall=(ridge-eave)/wide;
-            f.panel(at(0,ridge+.05f,-deep-.02f),at(0,ridge+.05f,deep+.02f),at(.2f,ridge+.05f-.2f*fall,-deep-.02f),at(.2f,ridge+.05f-.2f*fall,deep+.02f),cover==Metal?color:zinc,cover==Metal?Metal:Plain);
-        }
-    }
-    // One roof plane from its high edge at v0 down to v1, on rafters.
-    static void lean(const Frame &f,float u0,float u1,float v0,float y0,float v1,float y1,P color,Surface cover) {
-        auto plane=[&](float drop,P tint,Surface finish,bool across) {
-            P a=f.pt(u0,y0-drop,v0),b=f.pt(u0,y1-drop,v1),c=f.pt(u1,y0-drop,v0),d=f.pt(u1,y1-drop,v1);
-            across?f.panel(a,c,b,d,tint,finish):f.panel(a,b,c,d,tint,finish);
-        };
-        plane(0,color,cover,false);
-        plane(.12f,sawn,Cladding,true);
-        for(float u:{u0,u1}) f.panel(f.pt(u,y0+.03f,v0),f.pt(u,y1+.03f,v1),f.pt(u,y0-.2f,v0),f.pt(u,y1-.2f,v1),sawn,Timber);
-        f.panel(f.pt(u0,y0+.03f,v0),f.pt(u1,y0+.03f,v0),f.pt(u0,y0-.2f,v0),f.pt(u1,y0-.2f,v0),sawn,Timber);
-        f.panel(f.pt(u0,y1+.0f,v1),f.pt(u1,y1+.0f,v1),f.pt(u0,y1-.2f,v1),f.pt(u1,y1-.2f,v1),sawn,Timber);
-        const int count=std::max(2,int((u1-u0)/.85f)+1);
-        for(int j=0;j<count;j++) {
-            float u=u0+.12f+(u1-u0-.24f)*j/(count-1);
-            float in=v0+(v1-v0)*.03f,out=v0+(v1-v0)*.97f,ya=y0+(y1-y0)*.03f-.2f,yb=y0+(y1-y0)*.97f-.2f;
-            rod(f,{u,ya,in},{u,yb,out},.055f,sawn,Timber);
-        }
-        float way=v1>v0?1.f:-1.f;
-        f.panel(f.pt(u0,y1-.05f,v1+.02f*way),f.pt(u1,y1-.05f,v1+.02f*way),f.pt(u0,y1-.16f,v1+.08f*way),f.pt(u1,y1-.16f,v1+.08f*way),zinc);
-        f.panel(f.pt(u0,y1-.16f,v1+.08f*way),f.pt(u1,y1-.16f,v1+.08f*way),f.pt(u0,y1-.04f,v1+.16f*way),f.pt(u1,y1-.04f,v1+.16f*way),zinc);
-    }
-    // A framed window in a wall that faces out along v (way = 1 or -1), centred on u with its sill at y.
-    static void window(const Frame &f,float u,float y,float v,float way,float w,float h,int panes=2,P frame={.80f,.77f,.68f},bool wood=false) {
-        const Surface trim=wood?Timber:Paint;
-        f.box(u,y,v+way*.02f,w,h,.05f,{.06f,.1f,.12f},Glass);
-        for(float side:{-1.f,1.f}) f.box(u+side*w/2,y-.05f,v+way*.05f,.09f,h+.1f,.13f,frame,trim);
-        for(float t:{0.f,1.f}) f.box(u,y-.045f+t*h,v+way*.05f,w+.09f,.09f,.13f,frame,trim);
-        for(int j=1;j<panes;j++) f.box(u-w/2+w*j/panes,y,v+way*.05f,.05f,h,.07f,frame,trim);
-        f.box(u,y-.1f,v+way*.12f,w+.26f,.05f,.24f,zinc);
-    }
-    // A boarded door with frame, cross bracing and iron straps.
-    static void door(const Frame &f,float u,float y,float v,float way,float w,float h,bool braced=true) {
-        const int planks=std::max(3,int(roundf(w/.17f)));
-        for(int j=0;j<planks;j++) f.box(u-w/2+w*(j+.5f)/planks,y,v+way*.046f,w/planks-.008f,h,.07f,tarred,Timber);
-        for(float side:{-1.f,1.f}) f.box(u+side*(w/2+.06f),y,v+way*.05f,.14f,h+.12f,.17f,sawn,Timber);
-        f.box(u,y+h,v+way*.05f,w+.26f,.15f,.19f,sawn,Timber);
-        if(braced) {
-            for(float t:{.12f,.82f}) f.box(u,y+h*t,v+way*.10f,w*.96f,.13f,.05f,sawn,Timber);
-            rod(f,{u-w*.44f,y+h*.17f,v+way*.09f},{u+w*.44f,y+h*.84f,v+way*.09f},.045f,sawn,Timber);
-        }
-        for(float t:{.2f,.78f}) f.box(u-w*.3f,y+h*t,v+way*.12f,w*.36f,.045f,.03f,{.05f,.052f,.055f});
-        f.box(u+w*.4f,y+h*.47f,v+way*.12f,.035f,.16f,.06f,{.05f,.052f,.055f});
-    }
     // Raised capitals made of strokes on a grid four wide and six high.
     static void letters(const Frame &f,const char *text,float u,float y,float v,float high,P color,float way=1) {
         static const std::map<char,std::vector<std::array<int,4>>> strokes={
@@ -281,96 +87,215 @@ struct Scenery {
         for(float side:{-.3f,.3f}) f.box(u+side,y+h+.1f,v,.1f,.24f,.7f,{.86f,.80f,.68f},Render);
         f.box(u,y+h+.34f,v,.9f,.06f,.92f,{.6f,.65f,.7f},Metal);
     }
+    // Four walls with openings around the frame. Each list belongs to one side: +v, -v, +u, -u. The last two count along v.
+    using Holes=std::array<std::vector<Hole>,4>;
+    enum Skin { Plaster, Planked, Logged };
+    static void shell(const Frame &f,float half,float deep,float low,float high,float peak,const Holes &holes,P color,Skin skin) {
+        const Frame g=turned(f);
+        for(int k=0;k<4;k++) {
+            const bool end=k<2;
+            const Frame &h=end?f:g;
+            const float wide=end?half:deep,top=end?peak:0;
+            // In the turned frame +u is +v of f, and +v is -u of f.
+            const float way=k==0 || k==3?1.f:-1.f,v=way*(end?deep:half);
+            if(skin==Logged) {logs(h,-wide,wide,low,high,v,way,holes[k],top); continue;}
+            wall(h,-wide,wide,low,high,v,way,holes[k],color,skin==Planked?Boards:Render,top);
+            if(skin==Planked) battens(h,-wide,wide,low,high,v,way,holes[k],Boards,top);
+        }
+        if(skin==Logged) {
+            // The logs cross at the corners, one row of ends after the other.
+            const int rows=std::max(1,int(roundf((high-low)/.205f)));
+            const float step=(high-low)/rows;
+            for(int k=0;k<rows;k++) for(float a:{-1.f,1.f}) for(float b:{-1.f,1.f}) {
+                const float y=low+step*(k+.5f);
+                if(k%2) beam(f,{a*(half-.05f),y,b*(deep-.055f)},{a*(half+.19f),y,b*(deep-.055f)},{0,0,.085f},{0,step*.47f,0},sawn,Timber);
+                else beam(f,{a*(half-.055f),y,b*(deep-.05f)},{a*(half-.055f),y,b*(deep+.19f)},{.085f,0,0},{0,step*.47f,0},sawn,Timber);
+            }
+        } else if(skin==Planked) for(float a:{-1.f,1.f}) for(float b:{-1.f,1.f})
+            for(int k=0;k<2;k++) f.box(a*(half+(k?-.055f:.012f)),low,b*(deep+(k?.012f:-.055f)),k?.15f:.035f,high-low,k?.035f:.15f,sawn,Timber);
+    }
+    // Hinged shutters with sloping louvres, folded back against the wall.
+    static void shutters(const Frame &f,float u,float y,float v,float way,float w,float h,P color) {
+        for(float side:{-1.f,1.f}) {
+            const float mid=u+side*(w/2+.115f+.23f),z=v+way*.040f;
+            for(float e:{-.19f,.19f}) f.box(mid+e,y,z,.065f,h,.036f,color,Paint);
+            for(float q:{0.f,h*.5f-.035f,h-.075f}) f.box(mid,y+q,z,.315f,.075f,.034f,color,Paint);
+            for(float part:{0.f,1.f}) {
+                const float low=y+.085f+part*(h*.5f-.035f),high=low+h*.5f-.135f;
+                const int n=std::max(2,int((high-low)/.058f));
+                for(int k=0;k<n;k++) {
+                    const float a=low+(high-low)*k/n,b=a+(high-low)/n*1.15f;
+                    face(f,{mid-.158f,a,z+way*.014f},{mid+.158f,a,z+way*.014f},{mid-.158f,b,z-way*.010f},{mid+.158f,b,z-way*.010f},{0,.45f,way},{0,.45f,way},color,Paint);
+                }
+            }
+            for(float q:{.16f,h-.20f}) f.box(u+side*(w/2+.105f),y+q,v+way*.055f,.09f,.035f,.02f,{.05f,.052f,.055f});
+        }
+    }
     static void chalet(const Frame &f,int id) {
         P wood{.19f,.073f,.028f},trim{.069f,.031f,.016f},plaster{.72f,.64f,.49f};
         P shutter=id%3==0?P{.12f,.24f,.14f}:id%3==1?P{.36f,.075f,.038f}:P{.21f,.106f,.052f};
         P roof=id%3==0?P{.24f,.066f,.038f}:P{.08f,.094f,.11f};
-        float w=4.8f+.43f*(id%4), eaves=5.65f+.24f*(id%3);
-        f.box(0,-.8f,0,w*2,3.65f,7.6f,plaster,Render);
-        f.box(0,2.85f,0,w*2,eaves-2.85f,7.6f,wood,Boards);
+        const float w=4.8f+.43f*(id%4), eaves=5.65f+.24f*(id%3);
+        const bool logged=id%2==0;
+        Holes lower,upper;
+        for(int k=0;k<2;k++) {
+            for(int j=-1;j<=1;j++) {
+                if(j) lower[k].push_back({j*w*.61f,.94f,1.16f,1.25f,.17f});
+                upper[k].push_back({j*w*.61f,3.69f,1.16f,1.25f,.09f});
+            }
+            lower[k].push_back({0,0,1.21f,2.15f,.20f});
+            upper[k].push_back({0,eaves+.36f,.86f,.75f,.09f});
+            for(float z:{-2.15f,0.f,2.15f}) {
+                lower[2+k].push_back({z,1.02f,1.04f,1.22f,.17f});
+                upper[2+k].push_back({z,3.73f,1.04f,1.22f,.09f});
+            }
+        }
+        shell(f,w,3.8f,-.8f,2.85f,0,lower,plaster,Plaster);
+        shell(f,w,3.8f,2.85f,eaves,eaves+2.35f,upper,wood,logged?Logged:Planked);
+        const Frame g=turned(f);
+        const float stand=logged?.035f:0;
+        // A beam lies on the plastered wall where the wood begins.
         for(float side:{-1.f,1.f}) {
-            float v=side*3.8f;
-            f.panel(f.pt(-w,eaves,v),f.pt(w,eaves,v),f.pt(-.02f,eaves+2.35f,v),f.pt(.02f,eaves+2.35f,v),wood,Boards);
+            f.box(0,2.77f,side*3.8f,2*w+.13f,.17f,.13f,trim,Timber);
+            g.box(0,2.77f,side*w,7.6f,.17f,.13f,trim,Timber);
+        }
+        for(float side:{-1.f,1.f}) {
+            const float v=side*3.8f;
             for(int j=-1;j<=1;j++) for(int floor=0;floor<2;floor++) {
-                float u=j*w*.61f,y=.84f+floor*2.75f;
-                if(!j && !floor) {door(f,0,0,v,side,1.21f,2.15f);continue;}
-                f.box(u,y,v,1.35f,1.48f,.15f,plaster,Paint);
-                f.box(u,y+.1f,v+side*.09f,1.16f,1.25f,.06f,{.05f,.105f,.13f},Glass);
-                f.box(u,y+.1f,v+side*.13f,.06f,1.25f,.04f,plaster,Paint);
-                f.box(u,y+.91f,v+side*.13f,1.17f,.052f,.04f,plaster,Paint);
-                f.box(u,y-.08f,v+side*.14f,1.5f,.095f,.36f,trim,Timber);
-                for(int k:{-1,1}) {
-                    f.box(u+.91f*k,y,v+side*.02f,.42f,1.46f,.1f,shutter,Paint);
-                    for(int slat=0;slat<9;slat++) f.box(u+.91f*k,y+.13f+slat*.142f,v+side*.08f,.32f,.052f,.045f,shutter,Paint);
+                const float u=j*w*.61f,y=.94f+floor*2.75f;
+                if(!j && !floor) {door(f,0,0,v-side*.15f,side,1.21f,2.15f); continue;}
+                window(f,u,y,v+side*(floor?stand:0),side,1.16f,1.25f,2,{.80f,.77f,.68f},false,floor?.08f+stand:.14f);
+                shutters(f,u,y-.02f,v+side*(floor?stand:0),side,1.16f,1.29f,shutter);
+            }
+            for(float z:{-2.15f,0.f,2.15f}) for(float y:{1.02f,3.73f}) window(g,z,y,side*(w+(y>2?stand:0)),side,1.04f,1.22f,2,sawn,true,y>2?.08f+stand:.14f);
+            window(f,0,eaves+.36f,v+side*stand,side,.86f,.75f,2,sawn,true,.08f+stand);
+            for(int j=-1;j<=1;j++) flowers(f,j*w*.59f,3.62f,side*5.11f,1.56f,side);
+            // Balcony: joists out of the wall, a floor of boards, turned balusters below a handrail.
+            for(int i=-3;i<=3;i++) beam(f,{w*i*.30f,2.80f,side*3.7f},{w*i*.30f,2.80f,side*4.96f},{.055f,0,0},{0,.075f,0},sawn,Timber);
+            for(int i=0;i<8;i++) f.box(0,2.885f,side*(3.93f+.15f*i),w*1.86f,.04f,.143f,trim,Timber);
+            f.box(0,2.76f,side*5.01f,w*1.88f,.20f,.045f,wood,Timber);
+            f.box(0,3.83f,side*4.94f,w*1.88f,.065f,.16f,wood,Timber);
+            f.box(0,3.03f,side*4.94f,w*1.86f,.07f,.07f,wood,Timber);
+            const int posts=int(w*1.8f/.17f);
+            for(int i=0;i<=posts;i++) {
+                // Flat boards with a waist, as they are sawn in the valley.
+                const float u=-w*.91f+w*1.82f*i/posts;
+                constexpr float y[]={3.08f,3.25f,3.42f,3.60f,3.84f},half[]={.060f,.060f,.032f,.060f,.060f};
+                for(int k=0;k<4;k++) {
+                    for(float e:{-1.f,1.f}) f.panel(f.pt(u-half[k],y[k],side*4.94f+e*.013f),f.pt(u+half[k],y[k],side*4.94f+e*.013f),f.pt(u-half[k+1],y[k+1],side*4.94f+e*.013f),f.pt(u+half[k+1],y[k+1],side*4.94f+e*.013f),sawn,Timber);
+                    for(float e:{-1.f,1.f}) f.panel(f.pt(u+e*half[k],y[k],side*4.94f-.013f),f.pt(u+e*half[k],y[k],side*4.94f+.013f),f.pt(u+e*half[k+1],y[k+1],side*4.94f-.013f),f.pt(u+e*half[k+1],y[k+1],side*4.94f+.013f),sawn,Timber);
                 }
             }
-            // Recessed side lights, projecting sills and timber framing.
-            for(float z:{-2.15f,0.f,2.15f}) for(float y:{.93f,3.64f}) {
-                f.box(side*w,y,z,.17f,1.42f,1.23f,trim,Timber);
-                f.box(side*(w+.1f),y+.09f,z,.06f,1.22f,1.04f,{.075f,.15f,.18f},Glass);
-                f.box(side*(w+.15f),y+.09f,z,.06f,1.22f,.055f,plaster,Paint);
-                f.box(side*(w+.09f),y-.06f,z,.36f,.12f,1.42f,wood,Timber);
+            for(int i=-1;i<=1;i++) {
+                rod(f,{w*i*.90f,2.05f,side*3.85f},{w*i*.90f,2.74f,side*4.75f},.065f,wood,Timber);
+                f.box(w*i*.925f,2.76f,side*4.94f,.11f,1.13f,.11f,wood,Timber);
             }
-            for(float z:{-3.72f,3.72f}) f.box(side*w,0,z,.24f,eaves,.24f,trim,Timber);
-            f.box(0,eaves+.27f,v,1.04f,.92f,.14f,trim,Timber);
-            f.box(0,eaves+.36f,v+side*.08f,.86f,.75f,.06f,{.08f,.16f,.2f},Glass);
-            for(int j=-1;j<=1;j++) {
-                float u=j*w*.59f;
-                flowers(f,u,3.62f,side*5.11f,1.56f,side);
-            }
-            f.box(0,2.78f,side*4.37f,w*1.86f,.18f,1.25f,trim,Timber);
-            f.box(0,3.8f,side*4.94f,w*1.86f,.1f,.13f,wood,Timber);
-            for(int i=-13;i<=13;i++) f.box(w*i*.07f,2.95f,side*4.94f,.14f,.86f,.085f,wood,Timber);
-            for(int i=-1;i<=1;i++) rod(f,{w*i*.88f,2.2f,side*3.85f},{w*i*.88f,2.8f,side*4.85f},.07f,wood,Timber);
         }
         for(float side:{-1.f,1.f}) {
-            f.box(side*(w+.13f),-.2f,3.41f,.105f,eaves-.15f,.105f,{.15f,.17f,.16f});
-            f.box(side*(w+.53f),eaves-.46f,3.41f,.9f,.12f,.105f,zinc);
-            f.box(0,-.68f,side*4.2f,1.95f,.81f,.85f,{1,1,1},Concrete);
-            f.box(0,-.68f,side*4.95f,2.08f,.62f,.66f,{1,1,1},Concrete);
+            downpipe(f,side*(w+1.03f),3.41f,-side*.93f,eaves-.40f,.05f);
+            // Two worn steps in front of the doors.
+            f.box(0,-.68f,side*4.28f,1.95f,.68f+.0f,.85f,{1,1,1},Concrete);
+            f.box(0,-.68f,side*4.90f,2.12f,.52f,.62f,{1,1,1},Concrete);
         }
         gable(f,w+.94f,eaves-.28f,eaves+2.45f,4.82f,roof,Slate);
-        f.box(0,-1.3f,0,w*2+.12f,1.72f,7.72f,{1,1,1},Masonry);
+        f.box(0,-1.3f,0,w*2+.12f,1.62f,7.72f,{1,1,1},Masonry);
         chimney(f,-2.4f,1.3f,eaves,2.64f);
+        // What stands around a house that people live in.
+        setDown(f,"painted_wooden_bench",-w*.61f,4.18f,0,1);
+        setDown(f,id%4<2?"planter_box_02":"planter_box_01",w*.61f,4.16f,0,1);
+        if(id%3==0) setDown(f,"wine_barrel_01",w+.55f,-2.9f,1,0);
+        if(id%3==1) setDown(f,"wooden_ladder",w+.62f,1.05f,1,0,1.25f);
+        if(id%3==2) f.prop("garden_hose_wall_mounted_01",{w+.12f,.95f,1.08f},1,0);
+        if(id%2) setDown(f,"watering_can_metal_01",w*.61f+.92f,4.30f,.6f,1,1.25f);
+        f.prop("industrial_wall_lamp",{.98f,2.14f,3.86f},0,1);
+        setDown(f,"metal_trash_can",-w-.62f,-2.9f,-1,.2f);
     }
     // Three-storey lakeside inn with a continuous balcony and striped awning.
     static void inn(const Frame &f,int id) {
-        P cream{.87f,.76f,.57f}, beam{.13f,.061f,.023f}, glass{.075f,.143f,.18f};
+        P cream{.87f,.76f,.57f}, beam_{.13f,.061f,.023f};
         P fabric=id%2?P{.42f,.041f,.021f}:P{.03f,.22f,.15f};
-        f.box(0,-1.3f,0,11,10.2f,7.8f,cream,Render);
+        Holes holes;
+        for(int k=0;k<2;k++) for(int floor=0;floor<3;floor++) {
+            for(int i=-2;i<=2;i++) holes[k].push_back({i*2.14f,3.f*floor+.26f,1.43f,2.f,.17f});
+            for(float v:{-2.5f,0.f,2.5f}) holes[2+k].push_back({v,3.f*floor+.76f,1.32f,1.48f,.17f});
+        }
+        shell(f,5.5f,3.9f,-1.3f,8.9f,0,holes,cream,Plaster);
+        const Frame g=turned(f);
         for(float side:{-1.f,1.f}) {
-            float z=3.9f*side;
-            f.panel(f.pt(-5.5f,8.9f,z),f.pt(5.5f,8.9f,z),f.pt(-.01f,11.3f,z),f.pt(.01f,11.3f,z),beam,Boards);
+            const float z=3.9f*side;
+            wall(f,-5.5f,5.5f,8.9f,8.901f,z,side,{},beam_,Boards,11.3f);
+            battens(f,-5.5f,5.5f,8.9f,8.901f,z,side,{},Boards,11.3f);
+            f.box(0,8.80f,z+side*.02f,11.1f,.20f,.12f,beam_,Timber);
             for(int floor=0;floor<3;floor++) {
-                float y=3.f*floor;
+                const float y=3.f*floor;
                 for(int i=-2;i<=2;i++) {
-                    float x=i*2.14f;
-                    f.box(x,y+.15f,z,1.62f,2.24f,.19f,beam,Timber);
-                    f.box(x,y+.26f,z+.11f*side,1.43f,2,.06f,glass,Glass);
-                    f.box(x,y+.26f,z+.16f*side,.07f,2,.045f,cream,Paint);
+                    const float x=i*2.14f;
+                    window(f,x,y+.26f,z,side,1.43f,2.f,2,beam_,true,.14f);
                     if(floor && i%2==0) flowers(f,x,y+.98f,5.2f*side,1.5f,side);
                 }
                 for(float v:{-2.5f,0.f,2.5f}) {
-                    f.box(5.5f*side,y+.65f,v,.17f,1.7f,1.54f,beam,Timber);
-                    f.box(5.59f*side,y+.76f,v,.08f,1.48f,1.32f,glass,Glass);
+                    window(g,v,y+.76f,5.5f*side,side,1.32f,1.48f,2,beam_,true,.14f);
+                    shutters(g,v,y+.74f,5.5f*side,side,1.32f,1.52f,fabric);
                 }
+                // A plaster band between the storeys.
+                if(floor) g.box(0,y-.10f,side*5.5f,7.86f,.16f,.09f,{.93f,.86f,.72f},Render);
                 if(!floor) continue;
-                f.box(0,y-.16f,side*4.48f,11,.18f,1.29f,beam,Timber);
-                f.box(0,y+.96f,side*5.08f,11,.1f,.12f,beam,Timber);
-                for(int i=-18;i<=18;i++) f.box(.30f*i,y,side*5.08f,.11f,1,.088f,beam,Timber);
-                for(int i=-2;i<=2;i++) rod(f,{i*2.6f,y-.85f,side*3.9f},{i*2.6f,y-.12f,side*5},.075f,beam,Timber);
+                for(int i=-5;i<=5;i++) beam(f,{1.06f*i,y-.13f,side*3.8f},{1.06f*i,y-.13f,side*5.06f},{.06f,0,0},{0,.075f,0},sawn,Timber);
+                for(int i=0;i<8;i++) f.box(0,y-.05f,side*(3.98f+.155f*i),11,.045f,.148f,beam_,Timber);
+                f.box(0,y+.96f,side*5.08f,11.06f,.07f,.16f,beam_,Timber);
+                f.box(0,y+.09f,side*5.08f,11,.07f,.07f,beam_,Timber);
+                for(int i=-22;i<=22;i++) f.box(.245f*i,y+.12f,side*5.08f,.085f,.86f,.030f,beam_,Timber);
+                for(int i=-2;i<=2;i++) {
+                    rod(f,{i*2.6f,y-.85f,side*3.9f},{i*2.6f,y-.20f,side*4.9f},.065f,beam_,Timber);
+                    f.box(i*2.6f,y-.18f,side*5.08f,.11f,1.2f,.11f,beam_,Timber);
+                }
             }
+            // Awning on arms. Its cloth hangs in a slight bow with a loose edge in front.
             for(int i=0;i<22;i++) {
-                float x=-5.5f+.5f*i;
-                f.panel(f.pt(x,2.82f,z),f.pt(x+.5f,2.82f,z),f.pt(x,2.25f,6*side),
-                        f.pt(x+.5f,2.25f,6*side),i%2?cream:fabric,Canvas);
+                const float x=-5.5f+.5f*i;
+                const P tone=i%2?cream:fabric;
+                auto bow=[&](float t) {return P{0,2.82f-.57f*t-.07f*sinf(3.14159f*t),z+side*2.1f*t};};
+                for(int k=0;k<4;k++) {
+                    const P a=bow(k*.25f),b=bow(k*.25f+.25f);
+                    f.panel(f.pt(x,a.y,a.z),f.pt(x+.5f,a.y,a.z),f.pt(x,b.y,b.z),f.pt(x+.5f,b.y,b.z),tone,Canvas);
+                }
+                const P e=bow(1);
+                f.panel(f.pt(x,e.y,e.z),f.pt(x+.5f,e.y,e.z),f.pt(x+.03f,e.y-.19f,e.z+side*.01f),f.pt(x+.47f,e.y-.19f,e.z+side*.01f),tone,Canvas);
             }
+            rod(f,{-5.5f,2.25f,z+side*2.1f},{5.5f,2.25f,z+side*2.1f},.026f,{.80f,.80f,.78f});
+            for(float u:{-5.2f,-1.73f,1.73f,5.2f}) rod(f,{u,2.72f,z+side*.08f},{u,2.22f,z+side*2.06f},.018f,{.80f,.80f,.78f});
+            f.box(0,2.80f,z+side*.08f,11.05f,.12f,.14f,{.80f,.80f,.78f});
         }
         gable(f,6.3f,8.64f,11.4f,4.95f,{.25f,.1f,.05f},Slate);
-        f.box(0,-1.8f,0,11.14f,2.02f,7.94f,{1,1,1},Masonry);
+        for(float side:{-1.f,1.f}) downpipe(f,side*6.39f,3.35f,-side*.79f,8.52f,.1f);
+        f.box(0,-1.8f,0,11.14f,1.96f,7.94f,{1,1,1},Masonry);
         chimney(f,2.6f,1.85f,9,2.6f);
+        // A deck on posts on every side where the ground leaves room for one, with tables below the awning.
+        for(float side:{-1.f,1.f}) {
+            float high=-9;
+            for(int i=0;i<=8;i++) for(int j=0;j<=4;j++) {const P p=f.pt(-5.6f+1.4f*i,0,side*(3.95f+.8f*j)); high=std::max(high,land(p.x,p.z)-f.base.y);}
+            if(high>.45f) continue;
+            const float level=std::max(high+.05f,.10f);
+            for(int i=0;i<22;i++) f.box(0,level-.035f,side*(4.03f+.147f*i),11.3f,.035f,.139f,sawn,Timber);
+            for(int i=-4;i<=4;i++) beam(f,{1.36f*i,level-.13f,side*3.95f},{1.36f*i,level-.13f,side*7.17f},{.05f,0,0},{0,.09f,0},sawn,Timber);
+            f.box(0,level-.25f,side*7.20f,11.36f,.25f,.045f,beam_,Timber);
+            for(float e:{-5.66f,5.66f}) f.box(e,level-.25f,side*5.57f,.045f,.25f,3.2f,beam_,Timber);
+            for(int i=-3;i<=3;i++) {
+                const float u=1.85f*i;
+                f.box(u,-1.6f,side*7.10f,.13f,level+1.6f-.04f,.13f,beam_,Timber);
+                if(abs(i)<1) continue;
+                // A low railing with the way out in the middle.
+                f.box(u,level,side*7.10f,.09f,.92f,.09f,beam_,Timber);
+            }
+            for(float e:{-1.f,1.f}) for(float y:{.42f,.66f,.90f}) f.box(e*3.72f,level+y,side*7.10f,3.84f,.05f,y>.8f?.12f:.05f,beam_,Timber);
+            for(int k=0;k<4;k++) bistro(f,-4.1f+2.75f*k,level,side*5.55f,.25f*sinf(k*7.f+id),(id*5+k*3+(side>0?1:0))%4);
+            for(float u:{-5.1f,5.1f}) f.prop("planter_box_03",{u,level,side*4.35f},0,side,.8f);
+            const P mid=f.pt(0,0,side*5.57f);
+            floors.push_back({mid,{-f.z,0,f.x},5.75f,1.75f});
+        }
     }
     static void create(wi::scene::Scene &scene,const Circuit &route) {
+        for(int k=0;k<96;k++) views.push_back(route.line[size_t(k)*route.line.size()/96]);
         auto mat=scene.Entity_CreateMaterial("Lakeside");
         Circuit::finish(*scene.materials.GetComponent(mat),.82f);
         shaded.push_back(mat);
@@ -412,28 +337,54 @@ struct Scenery {
             if(id%11==2) inn(f,id);
             else if(id%3==1) chalet(f,id);
             else {
-                bool chapel=id==0 || id==45;
-                float e=chapel?5.8f:3.45f+.31f*(id%4);
-                P roof=id%5?slate:P{.32f,.105f,.054f};
-                f.box(0,-1.15f,0,9,e+1.15f,6.8f,chapel?cream:timber,chapel?Render:Boards);
-                for(float side:{-1.f,1.f}) {
-                    float v=3.4f*side;
-                    f.panel(f.pt(-4.5f,e,v),f.pt(4.5f,e,v),f.pt(-.01f,e+2.05f,v),f.pt(.01f,e+2.05f,v),chapel?cream:timber,chapel?Render:Boards);
+                const bool chapel=id==0 || id==45;
+                const float e=chapel?5.8f:3.45f+.31f*(id%4);
+                const P roof=id%5?slate:P{.32f,.105f,.054f};
+                Holes holes;
+                for(int k=0;k<2;k++) {
+                    for(float u:{-3.f,3.f}) holes[k].push_back(chapel?Hole{u,1.35f,.82f,1.9f,.26f}:Hole{u,1.24f,.86f,1.05f,.09f});
                     if(chapel) {
-                        door(f,0,0,v,side,1.7f,2.62f,false);
-                        for(float u:{-3.f,3.f}) window(f,u,1.35f,v,side,.82f,1.9f,2);
+                        holes[k].push_back({0,0,1.7f,2.62f,.26f});
+                        for(float z:{-1.9f,0.f,1.9f}) if(!k || z<-1.f || z>1.f) holes[2+k].push_back({z,1.6f,.78f,2.3f,.26f});
+                    } else {
+                        holes[k].push_back({0,0,2.65f,2.62f,.10f});
+                        holes[k].push_back({0,e+.22f,.95f,1.02f,.10f});
+                        holes[2+k].push_back({1.4f,1.3f,.8f,.8f,.09f});
+                    }
+                }
+                if(chapel) holes[2].clear();
+                const Skin skin=chapel?Plaster:id%3==2?Logged:Planked;
+                shell(f,4.5f,3.4f,chapel?-1.15f:.28f,e,e+2.05f,holes,chapel?cream:timber,skin);
+                const Frame g=turned(f);
+                const float stand=skin==Logged?.035f:0;
+                for(float side:{-1.f,1.f}) {
+                    const float v=3.4f*side;
+                    if(chapel) {
+                        // Tall panes in deep plaster reveals and an oak door below a stone lintel.
+                        for(float leaf:{-.425f,.425f}) door(f,leaf,0,v-side*.24f,side,.83f,2.62f,false,leaf>0?1:-1,.01f);
+                        f.box(0,2.62f,v+side*.02f,2.16f,.26f,.14f,{1,1,1},Concrete);
+                        for(float u:{-.96f,.96f}) f.box(u,0,v+side*.02f,.22f,2.62f,.12f,{1,1,1},Concrete);
+                        for(float u:{-3.f,3.f}) window(f,u,1.35f,v,side,.82f,1.9f,2,{.72f,.70f,.64f},false,.24f);
+                        f.box(0,-.5f,v+side*.62f,2.6f,.48f,1.1f,{1,1,1},Concrete);
+                        if(side<0) continue;
+                        // The side away from the tower.
+                        for(float z:{-1.9f,1.9f}) window(g,z,1.6f,4.5f,1,.78f,2.3f,2,{.72f,.70f,.64f},false,.24f);
                         continue;
                     }
                     // Two leaves with a hayloft hatch above, and corner posts.
-                    for(float leaf:{-.735f,.735f}) door(f,leaf,0,v,side,1.18f,2.62f);
-                    door(f,0,e+.22f,v,side,.95f,1.02f);
-                    for(float u:{-3.f,3.f}) window(f,u,1.24f,v,side,.86f,1.05f,2,sawn,true);
-                    f.box(0,e-.07f,v+side*.04f,9.1f,.2f,.13f,timber,Timber);
-                    for(float u:{-4.46f,4.46f}) f.box(u,.3f,v,.2f,e-.3f,.2f,timber,Timber);
-                    for(int j=-3;j<=3;++j) f.box(4.5f*side,.3f,float(j),.12f,e-.3f,.1f,timber,Timber);
+                    for(float leaf:{-.665f,.665f}) door(f,leaf,0,v-side*.085f,side,1.20f,2.62f,true,leaf>0?1:-1,.065f);
+                    door(f,0,e+.22f,v-side*.08f,side,.95f,1.02f);
+                    for(float u:{-3.f,3.f}) window(f,u,1.24f,v+side*stand,side,.86f,1.05f,2,sawn,true,.08f+stand);
+                    window(g,1.4f,1.3f,side*(4.5f+stand),side,.8f,.8f,2,sawn,true,.08f+stand);
+                    f.box(0,e-.07f,v+side*.04f,9.1f,.2f,.13f+2*stand,timber,Timber);
+                    // Hay ladder and tools lean on the long side.
+                    if(side>0 && id%3) setDown(f,"wooden_ladder",-5.15f,-.4f,-1,0,1.35f);
+                    if(side>0 && id%2) setDown(f,"wine_barrel_01",-5.1f,-2.6f,-1,0);
+                    if(side>0 && id%5<3) setDown(f,"wooden_crate_01",1.9f,3.95f,.2f,1);
                 }
                 gable(f,5.2f,e-.29f,e+2.13f,4.15f,roof,Slate);
-                f.box(0,-1.75f,0,9.14f,2.1f,6.94f,{1,1,1},Masonry);
+                for(float side:{-1.f,1.f}) downpipe(f,side*5.29f,3.05f,-side*.70f,e-.41f,.05f);
+                f.box(0,-1.75f,0,9.14f,2.05f,6.94f,{1,1,1},Masonry);
                 if(!chapel && id%2) chimney(f,2.1f,1,e+.4f,2.1f);
                 if(chapel) {
                     f.box(3.9f,-1,0,3.45f,13,3.45f,cream,Render);
@@ -522,9 +473,27 @@ struct Scenery {
                     if(side>0 && (fabsf(route.arc[i]-900)<23 || fabsf(route.arc[i]-8970)<23 || fabsf(route.arc[i]-1920)<36)) continue;
                     auto f=frame(7.35f*side);
                     if(i<92 || i>=route.line.size()-92 || (route.arc[i]>3835 && route.arc[i]<4075)) continue;
-                    f.box(0,-.65f,0,.105f,1.56f,.15f,white);
-                    f.box(0,.64f,0,.12f,.22f,.16f,black);
-                    f.box(0,.71f,0,.131f,.06f,.114f,side>0?white:red);
+                    // A hollow post with a rounded back and a slanted top, the band and the reflector set into it.
+                    const float in=-side;
+                    std::vector<XMFLOAT2> rim;
+                    for(int k=0;k<7;k++) {const float a=3.14159265f*k/6; rim.push_back({.060f*cosf(a),-in*(.030f+.050f*sinf(a))});}
+                    rim.push_back({-.060f,in*.045f}); rim.push_back({.060f,in*.045f});
+                    auto band=[&](float low,float high,float grow,P tone,bool top) {
+                        for(size_t k=0;k<rim.size();k++) {
+                            const auto a=rim[k],b=rim[(k+1)%rim.size()];
+                            const P na{a.x,0,a.y},nb{b.x,0,b.y};
+                            const bool flat=k>=6;
+                            const P side_=flat?unit({b.y-a.y,0,a.x-b.x}):P{},out=flat && dot(side_,na)<0?P{-side_.x,0,-side_.z}:side_;
+                            // The top falls towards the back.
+                            auto cap=[&](XMFLOAT2 p) {return high+(top?in*p.y*.35f:0);};
+                            face(f,{a.x*grow,low,a.y*grow},{a.x*grow,cap(a),a.y*grow},{b.x*grow,low,b.y*grow},{b.x*grow,cap(b),b.y*grow},flat?out:na,flat?out:nb,tone,Plain);
+                            if(top) f.panel(f.pt(a.x,cap(a),a.y),f.pt(b.x,cap(b),b.y),f.pt(0,high,0),f.pt(0,high,0),tone);
+                        }
+                    };
+                    band(-.4f,.92f,1,white,true);
+                    band(.62f,.85f,1.03f,black,false);
+                    // Amber or white glass in a small frame, on the side that faces the traffic.
+                    for(float e:{-1.f,1.f}) f.box(e*.062f,.665f,in*.008f,.012f,.13f,.052f,e>0==side>0?white:P{.80f,.36f,.03f});
                 }
             }
             if(i>=24 && i+24<route.line.size() && route.arc[i]>nextSign) {
@@ -534,10 +503,18 @@ struct Scenery {
                     nextSign=route.arc[i]+31;
                     float sign=turn>0?1.f:-1.f;
                     auto f=frame(-8.5f*sign);
-                    f.box(0,-.8f,0,.084f,2.2f,.084f,black);
-                    f.box(0,1.35f,0,.075f,.82f,1.16f,white);
+                    // A folded sheet on a galvanised tube in a concrete socket, held by two clamps.
+                    rod(f,{0,-.6f,0},{0,2.24f,0},.038f,zinc);
+                    lathe(f,0,0,{{.16f,-.5f},{.16f,.03f},{.13f,.06f},{.04f,.07f}},{.36f,.36f,.34f},Plain,14);
+                    lathe(f,0,0,{{.040f,2.24f},{.040f,2.25f},{0,2.265f}},black,Plain,9);
+                    f.box(.042f,1.35f,0,.012f,.82f,1.16f,white);
+                    for(float y:{1.35f,2.155f}) f.box(.030f,y,0,.030f,.018f,1.16f,zinc);
+                    for(float e:{-.572f,.572f}) f.box(.030f,1.35f,e,.030f,.82f,.018f,zinc);
+                    for(float y:{1.52f,1.98f}) {f.box(0,y,0,.092f,.045f,.098f,zinc); for(float e:{-.065f,.065f}) rod(f,{-.03f,y+.022f,e},{.036f,y+.022f,e},.008f,zinc);}
+                    // The other side warns those who come the other way.
+                    f.box(-.046f,1.35f,0,.012f,.82f,1.16f,white);
                     for(float dir:{-1.f,1.f}) for(float y:{-.36f,.36f}) {
-                        float u=dir*.046f;
+                        float u=dir*.0555f;
                         f.panel(f.pt(u,1.76f,-.09f*sign),f.pt(u,1.76f,.34f*sign),
                                 f.pt(u,1.76f+y,-.48f*sign),f.pt(u,1.76f+y,-.05f*sign),red);
                     }
@@ -547,10 +524,13 @@ struct Scenery {
                 nextLamp+=30;
                 if(i>=90 && i<route.line.size()-90) continue;
                 auto f=frame(6.55f);
-                f.box(0,0,0,.15f,6.25f,.15f,black);
-                f.box(0,6.1f,-.8f,.14f,.15f,1.75f,black);
-                f.box(0,6.f,-1.56f,.39f,.16f,.9f,{1,1,1},Glass);
-                lamp(f.pt(0,5.6f,-1.56f),24);
+                // A tapered mast with its door and a bowed arm.
+                for(int k=0;k<3;k++) rod(f,{0,2.05f*k,0},{0,2.05f*(k+1),0},.085f-.012f*k,black);
+                lathe(f,0,0,{{.17f,-.05f},{.17f,.03f},{.12f,.06f},{.10f,.30f},{.086f,.32f}},black,Plain,14);
+                f.box(0,.72f,-.075f,.10f,.40f,.030f,black);
+                rod(f,{0,6.12f,0},{0,6.24f,-.55f},.042f,black);
+                rod(f,{0,6.24f,-.55f},{0,6.20f,-1.66f},.038f,black);
+                // Raceway.h adds the lamp, which is in Serein/Lamps.bin.
             }
         }
         furnish(scene,m,mat,batches,1.35f);
@@ -595,7 +575,15 @@ struct Scenery {
                 surface.userdata.y=1;
                 continue;
             }
-            if(i==3) {surface.SetRoughness(.24f);surface.userdata.x=0x474c4153u;continue;}
+            if(i==3) {
+                // GLAS. The shader finds the panorama of the land in this slot. The one for sheen holds Relief.png, see Mood.h.
+                surface.SetRoughness(.05f);
+                surface.SetReflectance(.075f);
+                surface.shaderType=Mat::SHADERTYPE_PBR_PARALLAXOCCLUSIONMAPPING;
+                surface.userdata.x=0x474c4153u;
+                Circuit::map(surface,Mat::SHEENROUGHNESSMAP,"Skyline.png");
+                continue;
+            }
             std::string prefix=*names[i]?std::string(names[i])+"_":"";
             Circuit::map(surface,Mat::BASECOLORMAP,prefix+(i==8?"diff.jpg":"Diffuse.jpg"));
             // Painted wood shows the grain of the planks below.
@@ -609,7 +597,7 @@ struct Scenery {
             if(i==12) {surface.SetRoughness(.72f); surface.SetNormalMapStrength(.6f);}
             if(i==0) surface.SetBaseColor({stain,stain*.92f,stain*.80f,1});
             // The scans are dark. These bring them to dry limestone, painted sheet and ballast. Sheet takes its paint from the vertex colour.
-            if(i==1) surface.SetBaseColor({2.05f,2.3f,2.8f,1});
+            if(i==1) {surface.SetBaseColor({2.05f,2.3f,2.8f,1}); surface.userdata.x=0x504c4153u;} // PLAS
             if(i==5) {
                 surface.SetBaseColor({4.5f,5.1f,6.1f,1});
                 surface.SetNormalMapStrength(1.1f);

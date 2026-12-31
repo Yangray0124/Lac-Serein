@@ -1,5 +1,6 @@
 #pragma once
 #include "Sectors.h"
+#include "Drive.h"
 #include <array>
 #include <fstream>
 #include <tuple>
@@ -15,6 +16,31 @@ struct Circuit {
     std::vector<std::array<uint8_t,2>> rail;
     float travel=0;
     bool touring=false;
+    // The line everybody drives, in metres right of the centre, and how much rubber lies on it, from 0 to 1.
+    std::vector<float> ideal,rubber;
+    void wear() {
+        Track track;
+        track.load(line,right,arc,"Serein/Race.bin");
+        const int n=track.count();
+        std::vector<float> hard(n);
+        for(int i=0;i<n;i++) {
+            // Tyres leave the most where they brake and turn.
+            const float v=track.pace[i],next=track.value(track.pace,arc[i]+12),before=track.value(track.pace,arc[i]-12);
+            hard[i]=.40f+.60f*ramp(5,30,hypotf(v*v*track.bend[i],v*(next-before)/24));
+        }
+        ideal=track.ideal;
+        rubber.resize(n);
+        for(int i=0;i<n;i++) {
+            float sum=0;
+            for(int k=-16;k<=16;k++) sum+=hard[track.wrap(i+k)];
+            rubber[i]=sum/33;
+        }
+    }
+    // Share of the paint that tyres have worn off or blackened at this distance from the centre.
+    float worn(size_t i,float side) const {
+        const float off=(side-ideal[i%ideal.size()])/1.75f;
+        return rubber[i%rubber.size()]*expf(-off*off*off*off);
+    }
     static void map(wi::scene::MaterialComponent &mat,int slot,const std::string &name) {
         auto &tex=mat.textures[slot];
         tex.name="Serein/"+name;
@@ -125,6 +151,7 @@ struct Circuit {
         tar.SetRoughness(.94f);
         tar.SetUseVertexColors(true);
         tar.userdata.x=0x41535048u; // ASPH, secondary wear projection
+        wear();
         auto trim=s.Entity_CreateMaterial("Markings and concrete");
         auto gravel=s.Entity_CreateMaterial("Shoulder"),cast=s.Entity_CreateMaterial("Bridge concrete");
         shaded={road,trim,gravel,cast};
@@ -149,6 +176,8 @@ struct Circuit {
         m.subsets[2].materialID=gravel;
         m.subsets[3].materialID=cast;
         std::array<std::vector<uint32_t>,2> scanned;
+        // For the road: distance from the racing line and rubber on it, see SurfacePolicy.hlsli.
+        std::vector<XMFLOAT2> driven;
         // Wrap a whole number of repeats around the lap. Rebase V per segment
         // for half precision UVs while keeping adjacent endpoints continuous.
         float repeats=roundf(arc.back()/3.38f);
@@ -167,6 +196,8 @@ struct Circuit {
                     float shade=.68f+.043f*wash+.042f*sinf(p.z*.036f-p.x*.042f)
                                 -rut*(.069f+.03f*sinf(.12f*p.x+.31f*p.z));
                     m.vertex_colors[idx]=wi::Color::fromFloat3({shade,shade,shade*.985f}).rgba;
+                    const size_t row=(i+k/2)%count;
+                    driven.push_back({x-ideal[row],rubber[row]});
                     m.vertex_uvset_0[idx]={x*.316f+.24f*wash+.062f*sinf(p.z*.92f+p.x*.4f),
                         d*repeats/arc.back()-origin+.21f*sinf(p.x*.42f-p.z*.21f)+.083f*x};
                 }
@@ -204,11 +235,13 @@ struct Circuit {
                     auto p=at(i,offset,.018f),q=at(i+1,offset,.018f);
                     return P{p.x+(q.x-p.x)*t,p.y+(q.y-p.y)*t,p.z+(q.z-p.z)*t};
                 };
-                coat(m,edge(a,-.07f),edge(a,.07f),edge(b,-.07f),edge(b,.07f),white);
+                const float left=1-.60f*worn(i,0);
+                coat(m,edge(a,-.07f),edge(a,.07f),edge(b,-.07f),edge(b,.07f),{white.x*left,white.y*left,white.z*left});
             }
             for(int sgn:{-1,1}) {
                 float side=float(sgn);
-                strip(side*5.34f,side*5.51f,.02f,.02f,white);
+                const float left=1-.60f*worn(i,side*5.1f);
+                strip(side*5.34f,side*5.51f,.02f,.02f,{white.x*left,white.y*left,white.z*left});
                 // Sloped aggregate shoulder with a separate dark drainage channel.
                 bed(bridge,side*6,side*6.6f,0,-.028f,.3f,bridge?.95f:.9f);
                 bed(1,side*6.6f,side*6.85f,-.028f,-.04f,.9f,bridge?.95f:.52f);
@@ -260,6 +293,8 @@ struct Circuit {
             m.subsets[2+k].indexCount=uint32_t(scanned[k].size());
             m.indices.insert(m.indices.end(),scanned[k].begin(),scanned[k].end());
         }
+        driven.resize(m.vertex_positions.size());
+        m.vertex_uvset_1=std::move(driven);
         Sectors{}.split(s,m,280,false);
     }
     std::vector<wi::ecs::Entity> shaded;

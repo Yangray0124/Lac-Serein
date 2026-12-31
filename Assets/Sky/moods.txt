@@ -1,6 +1,7 @@
 # One block per mood. Read by Game/Mood.h at start-up and by Tools/daylight.py when baking.
 # sun: compass bearing and height in degrees. disc: horizontal position of the sun in the photograph, 0 to 1.
 # fog: start in metres, density per metre, heights where it begins and has gone. haze: its colour, close to the sky just above the horizon.
+# flood: strength of the lamps along the circuit, from 0 to 1. night: lamps and windows of the houses.
 # shade: depth of baked mountain shadows. drift: strength of moving cloud shadows. wind: mean speed in metres per second.
 mood day
 label Clear afternoon
@@ -85,3 +86,22 @@ shade .20
 drift .1
 wind 2.5
 night 1
+flood .22
+
+mood night
+label Night race
+sky qwantani_moonrise_puresky_4k.hdr
+disc .6000
+sun 196 24
+light .42 .62 1 .26
+skylight .050
+ambient .0095 .0135 .0240
+fog 90 .00026 10 3500
+haze .0095 .0140 .0260
+key .068
+grade -.020 .000 .040 .16
+shade .55
+drift .1
+wind 3
+night 1
+flood 1

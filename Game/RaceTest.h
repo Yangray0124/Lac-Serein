@@ -10,6 +10,7 @@ namespace alpine {
 //   racetest trial    time trial: two laps, ghost, reset, pause, saved record and every mood
 //   racetest drift    keys only: drifts through three bends, flames, sparks, a night start, and the numbers of every drift
 //   racetest car      the parked car from close by, in the sun, at dusk and in the rain
+//   racetest night    a start in the dark from every camera, the lamps of the cars from close by, and the switch for them
 //   racetest land     keys only: a touch of the wheel, across the meadow and back, into the wood, a shortcut and the lake
 // "quick" ends the race after the first bends. Stretches between two pictures run faster than real time.
 struct RaceTest {
@@ -31,6 +32,7 @@ struct RaceTest {
         if(wi::arguments::HasArgument("land")) {tape="land-sound.wav"; land(race,s,input,log); return;}
         if(wi::arguments::HasArgument("drift")) {tape="drift-sound.wav"; drift(race,s,input,log,moods,mood); return;}
         if(wi::arguments::HasArgument("car")) {tape="car-sound.wav"; portrait(race,s,moods,mood); return;}
+        if(wi::arguments::HasArgument("night")) {tape="night-sound.wav"; night(race,s,input,log); return;}
         if(!wi::arguments::HasArgument("trial")) {
             race.mode=Race::Duel;
             race.begin(s);
@@ -128,6 +130,39 @@ struct RaceTest {
         steps.push_back({"drift-fast",[mood] {mood(0);},36.4f,14});
         steps.push_back({"drift-sparks",[&race,burn] {race.fx.scratch=.5f; burn(.8f);},37.4f,8});
         steps.push_back({"drift-marks",[&race,&input] {input.keys['V']=false; race.view=Race::Far_;},38.3f,14});
+    }
+    // The word night on the command line has already chosen the weather.
+    void night(Race &race,wi::scene::Scene &s,runtime::Input &input,std::ostream &log) {
+        race.mode=Race::Duel;
+        race.begin(s);
+        auto view=[&race](Race::View v) {return [&race,v] {race.view=v; race.still={};};};
+        auto from=[&race](Race::Still at) {return [&race,at] {race.still=at;};};
+        steps.push_back({"night-grid",from({{3.4f,1.2f,6.5f},{-.6f,.4f,-1.5f},48}),1.2f,60});
+        steps.push_back({"night-front",from({{1.5f,.85f,4.6f},{.1f,.42f,1.2f},38}),1.6f,30});
+        steps.push_back({"night-tail",from({{-1.5f,1.0f,-4.4f},{0,.5f,-1.5f},42}),2.0f,30});
+        steps.push_back({"night-start",view(Race::Chase),7.5f,14});
+        steps.push_back({"night-chase",view(Race::Chase),14,14});
+        steps.push_back({"night-far",view(Race::Far_),18,14});
+        steps.push_back({"night-helmet",view(Race::Helmet),23,14});
+        steps.push_back({"night-roll",view(Race::Roll),27,14});
+        steps.push_back({"night-side",view(Race::Trackside),32,14});
+        steps.push_back({"night-back",[&race,&input] {race.view=Race::Chase; input.keys['V']=true;},36,14});
+        steps.push_back({"night-off",[&race,&input,&log] {
+            input.keys['V']=false;
+            const bool before=race.lit();
+            input.taps['H']=true;
+            log<<"headlights by themselves "<<(before?"on":"off, FAILED")<<std::endl;
+        },40,14});
+        steps.push_back({"night-on",[&race,&input,&log] {
+            log<<"headlights after the key H "<<(race.lit()?"on, FAILED":"off")<<std::endl;
+            input.taps['H']=true;
+        },44,14});
+        steps.push_back({"night-gallery",[&race,&log] {
+            log<<"headlights after the key H again "<<(race.lit()?"on":"off, FAILED")<<std::endl;
+            race.me().car.put(race.track,3900,-2,40);
+        },46,14});
+        steps.push_back({"night-lake",[&race] {race.me().car.put(race.track,6300,-2,40);},48,14});
+        steps.push_back({"night-shop",[&race] {race.me().car.put(race.track,8900,-2,40);},50,14});
     }
     void portrait(Race &race,wi::scene::Scene &s,Moods &moods,std::function<void(size_t)> mood) {
         race.automatic=false; race.shown=2;

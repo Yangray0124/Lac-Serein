@@ -1,7 +1,9 @@
 #pragma once
 #include "Flags.h"
 #include "Drive.h"
+#include "Lighting.h"
 #include "Car.h"
+#include "Kit.h"
 
 namespace alpine {
 // Everything a race brings to the road: gantry, grid, kerbs, boards, barriers, stands with people and the service park.
@@ -23,8 +25,11 @@ struct Raceway {
     Batches parts;
     // Printed faces share one picture and are drawn last.
     std::vector<uint32_t> printed;
+    // Glasses of the floodlights.
+    std::vector<uint32_t> bright;
     const Circuit *road=nullptr;
     std::vector<Entity> lamps;
+    Scene *scene=nullptr;
 
     static Art sponsor(int k) {k=(k%8+8)%8; return {float(k%2*1024+3),float(k/2*256+3),float(k%2*1024+1021),float(k/2*256+253)};}
     static P mix(P a,P b,float t) {return {a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t};}
@@ -79,10 +84,14 @@ struct Raceway {
                 return h;
             };
             const float a=rise(i),b=rise(i+1);
-            const P tone=i%2?P{.52f,.035f,.022f}:P{.70f,.69f,.64f};
+            const P clean=i%2?P{.52f,.035f,.022f}:P{.70f,.69f,.64f};
             constexpr float x[]={5.53f,5.72f,6.12f,6.33f,6.34f},y[]={.024f,.036f,.036f,.020f,-.05f};
             for(int k=0;k<4;k++) {
                 auto up=[&](int j,float h) {return j<4?.020f+(y[j]-.020f)*h:y[j];};
+                // Wheels that cut the corner blacken the paint, unevenly from block to block.
+                const float off=std::max(0.f,fabsf(side*(x[k]+x[k+1])*.5f-road->ideal[i])-.95f)/.75f,luck=fabsf(sinf(i*12.99f+k*78.23f+side)*4375.85f);
+                const float left=1-.72f*road->rubber[i]*expf(-off*off)*(.45f+.55f*(luck-floorf(luck)));
+                const P tone{clean.x*left,clean.y*left,clean.z*left};
                 Circuit::coat(m,road->at(i,side*x[k],up(k,a)),road->at(i,side*x[k+1],up(k+1,a)),road->at(i+1,side*x[k],up(k,b)),road->at(i+1,side*x[k+1],up(k+1,b)),tone);
             }
         }
@@ -109,6 +118,9 @@ struct Raceway {
             truss(f,{-.45f,.1f,v},{-.45f,7.9f,v},{.9f,0,0},{0,0,.9f},8);
         }
         truss(f,{-.45f,6.5f,-8.75f},{-.45f,6.5f,9.85f},{.9f,0,0},{0,1.3f,0},18);
+        // Four lamps below the girder for the line and the first places of the grid.
+        for(float v:{-6.f,-3.6f,4.6f,7.f}) floodlight(f,-.3f,6.28f,v,v<0?1.f:-1.f,.6f,.4f,.2f);
+        for(float v:{-4.8f,5.8f}) Lighting::add(s,f.pt(-.3f,6.1f,v),f.pt(3.f,0,v*.5f),520,30,78,50,.40f);
         // Chequered flags over both towers, at the line itself.
         for(float v:{-8.3f,9.4f}) {
             const P top=f.pt(0,0,v);
@@ -171,14 +183,59 @@ struct Raceway {
         int k=0;
         for(float s=from+2;s<to-1.9f;s+=4,k++) {
             Frame f=at(s,v);
-            f.box(0,-.45f,0,3.96f,.66f,.60f,pale,Scenery::Concrete);
-            f.box(0,.18f,0,3.96f,.72f,.26f,pale,Scenery::Concrete);
-            if(k%3!=2) board(f,0,.14f,-.19f,2.9f,.70f,-1,sponsor(k*5/3+k/9),false);
+            Scenery::sweep(f,-1.975f,1.975f,{{-.30f,-.45f},{-.30f,.085f},{-.285f,.10f},{-.165f,.33f},{-.115f,.86f},{-.095f,.885f},{.095f,.885f},{.115f,.86f},{.165f,.33f},{.285f,.10f},{.30f,.085f},{.30f,-.45f}},pale,Scenery::Concrete);
+            // Lifting eyes, a steel tie to the next block and the notch for the fork.
+            for(float u:{-1.2f,1.2f}) {
+                for(float e:{-.05f,.05f}) Scenery::rod(f,{u+e,.87f,0},{u+e*.6f,.95f,0},.008f,steel);
+                Scenery::rod(f,{u-.03f,.95f,0},{u+.03f,.95f,0},.008f,steel);
+            }
+            f.box(1.98f,.40f,0,.030f,.34f,.20f,steel);
+            if(k%3!=2) board(f,0,.31f,-.205f,2.34f,.565f,-1,sponsor(k*5/3+k/9),false);
             if(!fence) continue;
-            f.box(-1.98f,.88f,.02f,.09f,2.5f,.09f,steel);
-            Scenery::rod(f,{-1.98f,3.36f,.02f},{-1.98f,3.75f,-.42f},.04f,steel);
+            Scenery::rod(f,{-1.98f,.86f,.02f},{-1.98f,3.36f,.02f},.040f,steel);
+            f.box(-1.98f,.885f,.02f,.18f,.02f,.18f,steel);
+            Scenery::rod(f,{-1.98f,3.36f,.02f},{-1.98f,3.75f,-.42f},.034f,steel);
             for(int j=0;j<8;j++) Scenery::rod(f,{-1.98f,1.12f+.3f*j,.02f},{1.98f,1.12f+.3f*j,.02f},.008f,steel);
             for(int j=1;j<8;j++) Scenery::rod(f,{-1.98f+.495f*j,.9f,.02f},{-1.98f+.495f*j,3.24f,.02f},.005f,steel);
+        }
+    }
+    // A flat LED floodlight on a bracket. It leans so that its glass looks down and to the side given by way.
+    void floodlight(const Frame &f,float u,float y,float v,float way,float wide=.72f,float deep=.46f,float lean=.42f) {
+        const float c=cosf(lean),s=sinf(lean);
+        // Along the depth of the housing and out of its back.
+        auto p=[&](float a,float b,float h) {return f.pt(u+a*wide/2,y+(b*deep/2*s+h*c),v+way*(b*deep/2*c-h*s));};
+        const P body{.10f,.105f,.11f};
+        constexpr float top=.10f;
+        f.panel(p(-1,-1,top),p(1,-1,top),p(-1,1,top),p(1,1,top),body);
+        for(float e:{-1.f,1.f}) {
+            f.panel(p(e,-1,0),p(e,1,0),p(e,-1,top),p(e,1,top),body);
+            f.panel(p(-1,e,0),p(1,e,0),p(-1,e,top),p(1,e,top),body);
+        }
+        for(int k=0;k<5;k++) {
+            const float a=-.8f+.4f*k;
+            f.panel(p(a,-.8f,top),p(a,.8f,top),p(a,-.7f,top+.05f),p(a,.7f,top+.05f),steel);
+        }
+        Circuit::quad(m,p(-1,-1,0),p(1,-1,0),p(-1,1,0),p(1,1,0),{1,1,1});
+        bright.insert(bright.end(),m.indices.end()-6,m.indices.end());
+        m.indices.resize(m.indices.size()-6);
+    }
+    // Floodlights around the whole circuit. Tools/lamps.py has found their places.
+    void masts() {
+        float cone[3];
+        for(auto &r:Lighting::read(cone)) {
+            Frame f=at(r.s,r.side);
+            if(r.kind==Lighting::Bridge) {floodlight(f,0,6.02f,-1.62f,-1,.42f,.86f,.12f); continue;}
+            const float in=r.side>0?-1.f:1.f,foot=r.foot.y-f.base.y,top=r.head.y-f.base.y,reach=hypotf(r.head.x-r.foot.x,r.head.z-r.foot.z)*in;
+            f.box(0,foot-.9f,0,.62f,1.12f,.62f,pale,Scenery::Concrete);
+            f.box(0,foot+.2f,0,.36f,.05f,.36f,steel);
+            const float tall=top-.35f-foot;
+            for(int k=0;k<3;k++) Scenery::rod(f,{0,foot+.2f+(tall-.2f)*k/3,0},{0,foot+.2f+(tall-.2f)*(k+1)/3,0},.090f-.016f*k,steel);
+            f.box(0,foot+1.05f,in*.085f,.13f,.42f,.05f,dark);
+            // A bowed arm carries the cross-bar with two lamps.
+            Scenery::rod(f,{0,foot+tall-.05f,0},{0,top+.10f,reach*.45f},.050f,steel);
+            Scenery::rod(f,{0,top+.10f,reach*.45f},{0,top+.18f,reach},.045f,steel);
+            f.box(0,top+.14f,reach,1.75f,.07f,.07f,steel);
+            for(float u:{-.47f,.47f}) floodlight(f,u,top,reach+in*.04f,in);
         }
     }
     void stand(float s,int number) {
@@ -199,13 +256,15 @@ struct Raceway {
             const P a=f.pt(-half,y,v),b=f.pt(half,y,v),c=f.pt(-half,y,v+run),d=f.pt(half,y,v+run);
             Scenery::lay(m,parts,Scenery::Concrete,a,b,c,d,0,2*half,0,2*half,v,v,v+run,v+run,{.96f,.96f,.96f});
             if(r) Scenery::lay(m,parts,Scenery::Concrete,f.pt(-half,y-rise,v),f.pt(half,y-rise,v),a,b,0,2*half,0,2*half,y-rise,y-rise,y,y,{.96f,.96f,.96f});
-            // Benches between the aisles, in the colours of the blocks.
+            // Beams on brackets carry the seat shells between the aisles. crowd() sets those.
             for(int block=0;block<4;block++) {
                 const float u=-half+6.25f+12.5f*block;
-                const P tone=(block+number)%2?P{.07f,.22f,.46f}:P{.62f,.61f,.57f};
-                f.box(u,y+.36f,v+.60f,11.1f,.05f,.34f,tone);
-                f.box(u,y+.36f,v+.79f,11.1f,.34f,.04f,tone);
-                for(int k=0;k<5;k++) f.box(u-5.2f+2.6f*k,y,v+.62f,.05f,.37f,.26f,steel);
+                for(float w:{.50f,.62f}) Scenery::rod(f,{u-5.45f,y+.385f,v+w},{u+5.45f,y+.385f,v+w},.022f,steel);
+                for(int k=0;k<8;k++) {
+                    const float q=u-5.2f+1.486f*k;
+                    f.box(q,y+.32f,v+.60f,.05f,.05f,.34f,steel);
+                    f.box(q,y+.14f,v+.80f,.05f,.23f,.05f,steel);
+                }
             }
             for(float u:{-12.5f,0.f,12.5f}) f.box(u,y,v+.21f,1.1f,.21f,.42f,pale,Scenery::Concrete);
             for(float side:{-half,half}) f.panel(f.pt(side,-1,v),f.pt(side,-1,v+run),f.pt(side,y+.9f,v),f.pt(side,y+.9f+rise,v+run),sheet,Scenery::Metal);
@@ -220,99 +279,124 @@ struct Raceway {
             Scenery::rod(f,{u,top+.9f,back+.1f},{u,roof(16.5f)-.7f,16.5f},.055f,steel);
         }
         for(float lift:{0.f,-.10f}) f.panel(f.pt(-half-.8f,roof(back+1)+lift,back+1),f.pt(half+.8f,roof(back+1)+lift,back+1),f.pt(-half-.8f,roof(11)+lift,11),f.pt(half+.8f,roof(11)+lift,11),{.44f,.46f,.48f},Scenery::Metal);
+        // Lamps below the roof, for the seats and the front of the stand.
+        for(int k=0;k<6;k++) floodlight(f,-half+4.2f+8.32f*k,roof(13.4f)-.62f,13.4f,1,1.1f,.30f,.55f);
+        for(float u:{-16.6f,0.f,16.6f}) Lighting::add(*scene,f.pt(u,roof(13.4f)-.9f,13.4f),f.pt(u,base+rise*5,first+run*5),330,24,78,48,.32f);
         for(int k=0;k<12;k++) board(f,-half+2.1f+4.17f*k,roof(11)-.55f,10.96f,4.08f,1.0f,-1,k%4==1?sponsor(6):k%4==3?sponsor(7):sponsor(number+k/2),false);
     }
-    // A figure of rounded sections. Seated people face -v; standing ones do as well.
-    static void person(Mesh &m,Batches &parts,const Frame &f,float u,float y,float v,uint32_t seed,bool seated,bool cheer) {
-        auto random=[&] {seed=seed*1664525u+1013904223u; return float(seed>>8)/16777216.f;};
-        static constexpr P shirts[]={{.62f,.05f,.04f},{.04f,.12f,.38f},{.72f,.70f,.66f},{.05f,.06f,.07f},{.75f,.45f,.05f},{.05f,.28f,.17f},{.33f,.36f,.40f},{.56f,.20f,.05f},{.20f,.40f,.58f},{.70f,.66f,.50f}};
-        static constexpr P skins[]={{.56f,.33f,.22f},{.62f,.40f,.28f},{.36f,.19f,.11f},{.20f,.10f,.06f},{.50f,.29f,.17f}};
-        static constexpr P hairs[]={{.03f,.02f,.015f},{.12f,.06f,.03f},{.32f,.20f,.08f},{.25f,.25f,.26f},{.60f,.05f,.04f},{.65f,.64f,.60f}};
-        const P shirt=shirts[int(random()*10)%10],skin=skins[int(random()*5)%5],hair=hairs[int(random()*6)%6];
-        const P cloth=random()<.6f?P{.04f,.055f,.09f}:P{.20f,.17f,.13f};
-        const float size=.92f+.16f*random(),lean=.10f*(random()-.5f),turn=.5f*(random()-.5f);
-        auto ring=[&](P c,float rx,float rz,int k,int n) {
-            const float a=6.2831853f*k/n;
-            return P{c.x+rx*cosf(a),c.y,c.z+rz*sinf(a)};
-        };
-        auto tube=[&](std::initializer_list<std::array<float,4>> rows,P at,float shift,P tone,int n) {
-            const std::array<float,4> *last=nullptr;
-            for(auto &row:rows) {
-                if(last) for(int k=0;k<n;k++) {
-                    auto p=[&](const std::array<float,4> &r,int j) {return ring({at.x+shift*r[0],at.y+r[0]*size,at.z+r[3]},r[1]*size,r[2]*size,j,n);};
-                    const P a=p(*last,k),b=p(*last,k+1),c=p(row,k),d=p(row,k+1);
-                    Scenery::lay(m,parts,Scenery::Canvas,f.pt(a.x,a.y,a.z),f.pt(b.x,b.y,b.z),f.pt(c.x,c.y,c.z),f.pt(d.x,d.y,d.z),0,.1f,0,.1f,(*last)[0],(*last)[0],row[0],row[0],tone);
-                    // Round shading instead of flat facets.
-                    for(int j=0;j<4;j++) {
-                        const float t=6.2831853f*(k+j%2)/n;
-                        P normal{f.x*cosf(t)-f.z*sinf(t),.18f,f.z*cosf(t)+f.x*sinf(t)};
-                        const float l=sqrtf(normal.x*normal.x+normal.y*normal.y+normal.z*normal.z);
-                        m.vertex_normals[m.vertex_normals.size()-4+j]={normal.x/l,normal.y/l,normal.z/l};
-                    }
-                }
-                last=&row;
+    // Shirts and caps of people who follow no team.
+    static constexpr P casual[]={{.62f,.05f,.04f},{.05f,.13f,.42f},{.92f,.90f,.86f},{.06f,.065f,.075f},{.80f,.50f,.07f},{.06f,.32f,.20f},{.40f,.43f,.47f},{.60f,.24f,.07f},{.26f,.48f,.66f},{.80f,.76f,.60f},{.36f,.09f,.20f},{.30f,.33f,.20f}};
+    // One moulded seat shell of the row, seen from the front: pan, back and rolled rim.
+    static Entity bench(Scene &s,const std::string &name) {
+        static std::map<std::string,Entity> made;
+        auto &id=made[name];
+        if(id) return id;
+        static constexpr float v[]={-.215f,-.190f,-.165f,-.03f,.085f,.150f,.195f,.225f,.240f,.262f,.268f},y[]={-.055f,-.012f,.004f,-.008f,.000f,.030f,.110f,.240f,.330f,.334f,.310f};
+        static constexpr float x[]={-.225f,-.214f,-.150f,.0f,.150f,.214f,.225f},lift[]={.004f,.026f,.004f,-.004f,.004f,.026f,.004f};
+        constexpr int rows=11,cols=7;
+        Mesh m;
+        for(int k=0;k<21;k++) {
+            auto at=[&](int i,int j) {
+                // Below the back the raised edge points up, on the back it points forward.
+                const float t=std::clamp((i-3)/3.f,0.f,1.f),narrow=1-.10f*std::max(0,i-6)/4;
+                return P{-5.2f+.52f*k+x[j]*narrow,y[i]+lift[j]*(1-t),v[i]-lift[j]*t};
+            };
+            const uint32_t first=uint32_t(m.vertex_positions.size());
+            for(int i=0;i<rows;i++) for(int j=0;j<cols;j++) {
+                const P a=at(std::max(i-1,0),j),b=at(std::min(i+1,rows-1),j),c=at(i,std::max(j-1,0)),d=at(i,std::min(j+1,cols-1));
+                P n;
+                XMStoreFloat3(&n,XMVector3Normalize(XMVector3Cross(XMLoadFloat3(&b)-XMLoadFloat3(&a),XMLoadFloat3(&d)-XMLoadFloat3(&c))));
+                m.vertex_positions.push_back(at(i,j));
+                m.vertex_normals.push_back(n);
+                m.vertex_uvset_0.push_back({(x[j]+.52f*k)/1.2f,(v[i]+y[i])/1.2f});
             }
-        };
-        const float hip=y+(seated?.44f:.84f*size);
-        const P at{u,hip,v};
-        tube({{0,.165f,.115f,0},{.20f,.150f,.105f,0},{.42f,.200f,.120f,0},{.53f,.165f,.095f,0},{.58f,.055f,.055f,0}},at,lean,shirt,6);
-        const P neck{u+lean*.6f+.02f*turn,hip+.58f*size,v};
-        tube({{0,.050f,.052f,0},{.06f,.075f,.085f,-.01f},{.14f,.080f,.095f,-.01f},{.17f,.082f,.100f,0}},neck,0,skin,6);
-        tube({{.15f,.086f,.104f,.01f},{.215f,.070f,.085f,.01f},{.24f,.010f,.012f,.01f}},neck,0,hair,6);
-        for(float side:{-1.f,1.f}) {
-            if(seated) {
-                Scenery::rod(f,{u+side*.09f,hip+.05f,v},{u+side*.11f,hip+.07f,v-.40f},.068f,cloth,Scenery::Canvas);
-                Scenery::rod(f,{u+side*.11f,hip+.08f,v-.40f},{u+side*.11f,y,v-.44f},.052f,cloth,Scenery::Canvas);
-            } else Scenery::rod(f,{u+side*.09f,hip+.05f,v},{u+side*(.11f+.05f*random()),y,v+.05f*(random()-.5f)},.070f,cloth,Scenery::Canvas);
-            const P shoulder{u+side*.19f*size+lean*.5f,hip+.50f*size,v};
-            const P elbow=cheer?P{shoulder.x+side*.10f,shoulder.y+.24f,v-.10f}:P{shoulder.x+side*.05f,shoulder.y-.27f,v-.06f};
-            const P hand=cheer?P{elbow.x-side*.02f,elbow.y+.27f,v-.12f}:P{elbow.x-side*.10f,elbow.y-.06f,v-.30f};
-            Scenery::rod(f,shoulder,elbow,.045f,shirt,Scenery::Canvas);
-            Scenery::rod(f,elbow,hand,.034f,skin,Scenery::Canvas);
+            for(int i=0;i+1<rows;i++) for(int j=0;j+1<cols;j++) {
+                const uint32_t q=first+i*cols+j;
+                m.indices.insert(m.indices.end(),{q,q+1,q+cols,q+cols,q+1,q+cols+1});
+            }
         }
+        const auto mat=s.Entity_CreateMaterial("Seat shells");
+        auto &look=*s.materials.GetComponent(mat);
+        Circuit::map(look,wi::scene::MaterialComponent::BASECOLORMAP,"Paint_Diffuse.jpg");
+        look.SetBaseColor({2,2,2,1});
+        look.SetRoughness(.46f);
+        look.SetReflectance(.035f);
+        look.SetDoubleSided(true);
+        Scenery::shaded.push_back(mat);
+        m.SetDoubleSided(true);
+        m.subsets.resize(1);
+        m.subsets[0].indexCount=uint32_t(m.indices.size());
+        m.subsets[0].materialID=mat;
+        thin(m);
+        id=s.Entity_CreateMesh(name);
+        auto &out=*s.meshes.GetComponent(id);
+        out=std::move(m);
+        out.CreateRenderData();
+        return id;
     }
     void crowd(Scene &s,int number) {
-        Mesh people;
-        Batches cloth;
-        const Frame f=at(stands[number]),g{people,f.base,f.x,f.z,&cloth};
+        const Frame f=at(stands[number]);
         uint32_t seed=77u+number*991u;
         auto random=[&] {seed=seed*1664525u+1013904223u; return float(seed>>8)/16777216.f;};
+        const Entity shells=bench(s,"Seat row");
+        std::string last[3];
         for(int r=0;r<13;r++) for(int block=0;block<4;block++) {
+            const float middle=-25+6.25f+12.5f*block;
+            // The seats have the colours of the blocks.
+            const auto row=s.Entity_CreateObject("Seats");
+            auto &tr=*s.transforms.GetComponent(row);
+            tr.RotateRollPitchYaw(P{0,f.yaw(0,1),0});
+            tr.Translate(f.pt(middle,1.1f+.42f*r+.43f,12.2f+.84f*r+.55f));
+            auto &o=*s.objects.GetComponent(row);
+            o.meshID=shells;
+            o.color=(block+number)%2?XMFLOAT4{.07f,.22f,.46f,1}:XMFLOAT4{.72f,.71f,.67f,1};
+            o.cascadeMask=1;
             // Fuller in the middle rows, with gaps where groups have left.
             const float full=.80f-.04f*std::abs(r-6)-.10f*(block==0 || block==3);
+            // Neighbours often came together and support one team.
+            int team=int(random()*Garage::teams);
             for(int k=0;k<21;k++) {
+                if(random()<.24f) team=int(random()*Garage::teams);
                 if(random()>full) continue;
-                const float u=-25+6.25f+12.5f*block-5.2f+.52f*k+.08f*(random()-.5f);
-                const bool up=random()<.13f;
-                person(people,cloth,g,u,1.1f+.42f*r,12.2f+.84f*r+(up?.28f:.58f),uint32_t(random()*1e9f),!up,random()<(up?.55f:.10f));
+                const bool up=random()<.12f;
+                const float q=random();
+                const char *pose=up?(q<.6f?"jubilee":"salute"):q<.38f?"rest":q<.68f?"watch":q<.84f?"fold":q<.94f?"clap":"shout";
+                auto &people=Kit::cast[pose];
+                if(people.empty()) throw std::runtime_error("No people in Serein/Kit.bin");
+                std::string who;
+                for(int n=0;n<6;n++) {
+                    who=people[size_t(random()*people.size())%people.size()];
+                    if(who!=last[0] && who!=last[1] && who!=last[2]) break;
+                }
+                last[2]=last[1]; last[1]=last[0]; last[0]=who;
+                P tone=random()<.42f?Garage::liveries[team].paint:casual[size_t(random()*12)%12];
+                const float wash=.75f+.35f*random();
+                tone={std::clamp(tone.x*wash,.03f,1.f),std::clamp(tone.y*wash,.03f,1.f),std::clamp(tone.z*wash,.03f,1.f)};
+                const P place=f.pt(middle-5.2f+.52f*k+.05f*(random()-.5f),1.1f+.42f*r+(up?.012f:.435f),12.2f+.84f*r+(up?.24f:.53f));
+                // Everyone looks up the road to the cars that come.
+                const auto id=Kit::put(s,who+"-"+pose,place,f.yaw(.30f+.5f*(random()-.5f),-1),who=="tim"?1.f:.95f+.10f*random(),tone,430+450*random(),"Crowd");
+                s.objects.GetComponent(id)->SetCastShadow(false);
             }
         }
-        finish(s,people,cloth,"Raceway crowd");
     }
-    static void finish(Scene &s,Mesh &people,Batches &cloth,const char *name) {
-        static Entity mat=0;
-        if(!mat) {
-            mat=s.Entity_CreateMaterial("Clothes");
-            Circuit::finish(*s.materials.GetComponent(mat),.9f);
-        }
-        const auto id=Scenery::solid(s,people,mat,cloth,name);
-        auto &o=*s.objects.GetComponent(id);
-        o.draw_distance=900;
-        o.SetCastShadow(false);
-    }
+    // A stack of slicks on their rims.
     static void tyres(const Frame &f,float u,float y,float v,int count) {
-        for(int k=0;k<count;k++) for(int j=0;j<12;j++) {
-            const float low=y+.37f*k,high=low+.35f;
-            auto rim=[&](int i,float r,float h) {const float a=i*.5235988f; return f.pt(u+r*cosf(a),h,v+r*sinf(a));};
-            const P rubber{.022f,.022f,.023f},ring{.55f,.38f,.03f};
-            f.panel(rim(j,.36f,low),rim(j+1,.36f,low),rim(j,.36f,high),rim(j+1,.36f,high),rubber);
-            f.panel(rim(j,.36f,high),rim(j+1,.36f,high),rim(j,.27f,high),rim(j+1,.27f,high),rubber);
-            f.panel(rim(j,.27f,high+.002f),rim(j+1,.27f,high+.002f),rim(j,.245f,high),rim(j+1,.245f,high),ring);
-            f.panel(rim(j,.245f,high),rim(j+1,.245f,high),f.pt(u,high-.12f,v),f.pt(u,high-.12f,v),{.07f,.07f,.075f});
+        constexpr P rubber{.024f,.024f,.025f},alloy{.30f,.31f,.32f};
+        for(int k=0;k<count;k++) {
+            const float low=y+.372f*k,du=.018f*((k*7)%3-1),dv=.018f*((k*5)%3-1);
+            Scenery::lathe(f,u+du,v+dv,{{.225f,low+.02f},{.262f,low+.004f},{.315f,low+.002f},{.343f,low+.018f},{.357f,low+.050f},{.360f,low+.10f},{.360f,low+.265f},{.357f,low+.315f},{.343f,low+.347f},{.315f,low+.363f},{.262f,low+.361f},{.232f,low+.345f}},rubber,Scenery::Plain,28);
+            // Painted ring that names the compound.
+            Scenery::lathe(f,u+du,v+dv,{{.312f,low+.3645f},{.288f,low+.3650f}},{.62f,.42f,.03f},Scenery::Plain,28);
+            // Rim, dished centre and hub.
+            Scenery::lathe(f,u+du,v+dv,{{.236f,low+.352f},{.228f,low+.358f},{.218f,low+.350f},{.205f,low+.255f},{.075f,low+.235f},{.062f,low+.275f},{.034f,low+.278f},{.030f,low+.24f},{0,low+.24f}},alloy,Scenery::Plain,20);
+            for(int j=0;j<10;j++) {
+                const float a=.6283185f*j;
+                Scenery::rod(f,{u+du+.07f*cosf(a),low+.262f,v+dv+.07f*sinf(a)},{u+du+.212f*cosf(a+.12f),low+.325f,v+dv+.212f*sinf(a+.12f)},.013f,alloy);
+            }
         }
     }
-    // One canopy per team with tool chests, tyres and two mechanics.
-    void tent(Scene &s,int team,Mesh &people,Batches &cloth) {
+    // One canopy per team with its tools, tyres and three mechanics.
+    void tent(Scene &s,int team) {
         const float where=tents+pitch*team;
         Frame f=at(where,12.4f);
         const auto &look=Garage::liveries[team];
@@ -338,39 +422,213 @@ struct Raceway {
             }
         }
         board(f,0,.5f,2.45f,5.6f,1.4f,-1,sponsor(team),false);
-        f.box(-3.1f,.02f,1.7f,1.5f,.98f,.62f,look.accent);
-        for(int k=0;k<4;k++) f.box(-3.1f,.14f+.22f*k,1.38f,1.36f,.17f,.03f,{.05f,.05f,.055f});
-        f.box(2.9f,.02f,1.6f,1.7f,.84f,.7f,dark);
-        f.box(2.9f,.86f,1.6f,1.8f,.05f,.8f,steel);
-        f.box(2.6f,.92f,1.75f,.62f,.40f,.05f,{.02f,.05f,.07f});
-        for(int k=0;k<3;k++) tyres(f,-1.3f+.85f*k,.02f,1.5f,2+k%2);
-        const Frame g{people,f.base,f.x,f.z,&cloth};
-        person(people,cloth,g,-1.9f,.02f,-1.1f,uint32_t(901+team*37),false,false);
-        person(people,cloth,g,1.5f+.3f*(team%3),.02f,-1.7f,uint32_t(77+team*91),false,false);
-    }
-    void control() {
-        Frame f=at(tower,15.4f);
-        f.box(0,-1.2f,0,10,1.5f,6.4f,pale,Scenery::Concrete);
-        for(int floor=0;floor<3;floor++) {
-            const float y=.3f+3.1f*floor;
-            f.box(0,y,0,9.6f,3.1f,6,{1,1,1},floor?Scenery::Cladding:Scenery::Render);
-            f.box(0,y+2.94f,0,10.4f,.22f,6.9f,pale,Scenery::Concrete);
-            for(int k=0;k<4;k++) Scenery::window(f,-3.5f+2.33f*k,y+.85f,-3.02f,-1,1.9f,1.55f,2,steel);
-            for(float side:{-1.f,1.f}) {
-                const Frame g=Scenery::turned(f,0,0);
-                for(float v:{-1.5f,1.5f}) Scenery::window(g,v,y+.85f,side*-4.82f,-side,1.7f,1.55f,2,steel);
-            }
+        // The frame of the canopy: eaves, hips and a mast to the ridge.
+        for(float v:{-2.62f,2.62f}) Scenery::rod(f,{-4.1f,2.66f,v},{4.1f,2.66f,v},.022f,pale);
+        for(float u:{-4.1f,4.1f}) {
+            Scenery::rod(f,{u,2.66f,-2.62f},{u,2.66f,2.62f},.022f,pale);
+            for(float v:{-2.62f,2.62f}) Scenery::rod(f,{u,2.66f,v},{0,3.94f,0},.018f,pale);
         }
-        // Lookout with a railing on the roof.
-        const float top=9.75f;
-        for(int k=0;k<=8;k++) for(float v:{-3.3f,3.3f}) f.box(-5+1.25f*k,top,v,.05f,1.05f,.05f,steel);
-        for(float v:{-3.3f,3.3f}) for(float y:{.4f,.72f,1.05f}) Scenery::rod(f,{-5,top+y,v},{5,top+y,v},.022f,steel);
-        for(float u:{-5.f,5.f}) for(float y:{.4f,.72f,1.05f}) Scenery::rod(f,{u,top+y,-3.3f},{u,top+y,3.3f},.022f,steel);
-        f.box(2.6f,top,1,2.8f,2.1f,2.6f,{.40f,.43f,.46f},Scenery::Metal);
-        Scenery::rod(f,{-3.4f,top,1.8f},{-3.4f,top+5.5f,1.8f},.05f,steel);
-        for(int k=0;k<4;k++) Scenery::rod(f,{-3.9f,top+2.6f+.7f*k,1.8f},{-2.9f,top+2.6f+.7f*k,1.8f},.02f,steel);
-        board(f,0,6.28f+2.9f-.1f,-3.52f,8,1.0f,-1,{3,1474,1021,1598},false);
-        Scenery::door(f,-3.9f,.3f,3.0f,1,1.1f,2.2f,false);
+        // A bar of light below the ridge.
+        Scenery::rod(f,{-2.f,3.05f,0},{2.f,3.05f,0},.03f,steel);
+        for(float u:{-1.9f,1.9f}) Scenery::rod(f,{u,3.05f,0},{u*.9f,3.34f,0},.008f,steel);
+        floodlight(f,0,2.92f,0,1,2.4f,.16f,0);
+        Lighting::add(s,f.pt(0,2.7f,0),f.pt(0,0,0),62,12,80,60,.16f);
+        // Workbench: steel legs, wooden top, drawers in the colour of the team.
+        for(float u:{2.05f,3.75f}) for(float v:{1.32f,1.90f}) f.box(u,.02f,v,.06f,.82f,.06f,steel);
+        f.box(2.9f,.84f,1.61f,1.86f,.05f,.74f,{1,1,1},Scenery::Timber);
+        f.box(2.9f,.22f,1.61f,1.70f,.03f,.60f,steel);
+        for(int k=0;k<3;k++) {
+            f.box(3.42f,.86f-.20f*(k+1),1.60f,.60f,.17f,.58f,look.accent);
+            Scenery::rod(f,{3.27f,.80f-.20f*k,1.29f},{3.57f,.80f-.20f*k,1.29f},.009f,pale);
+        }
+        f.prop("classic_laptop",{2.55f,.892f,1.62f},.15f,-1,.72f);
+        f.prop("metal_tool_chest",{3.42f,.892f,1.66f},-.1f,-1,.62f);
+        f.prop("tool_cart",{-3.05f,.02f,1.55f},.08f,-1);
+        f.prop(team%2?"plastic_crate_01":"cardboard_box_01",{2.35f,.255f,1.6f},1,.2f);
+        f.prop("metal_jerrycan",{-2.12f,.02f,1.95f},.2f,-1);
+        if(team%3!=1) f.prop("metal_jerrycan",{-1.92f,.02f,1.72f},-.7f,-1);
+        f.prop("korean_fire_extinguisher_01",{-3.72f,.02f,-2.2f},-.3f,-1,.9f);
+        if(team%2) f.prop("hand_truck",{3.55f,.02f,-.65f},-1,.3f);
+        else f.prop("steel_frame_shelves_01",{3.72f,.02f,-.1f},-1,0,.82f);
+        f.prop("plastic_monobloc_chair_01",{-2.9f,.02f,-.55f+.2f*(team%3)},.9f,-.6f);
+        if(team%3) f.prop("plastic_monobloc_chair_01",{-3.35f,.02f,.35f},1,.25f);
+        f.prop("portable_generator",{-3.4f,.0f,3.45f},.1f,1);
+        f.prop(team%2?"wooden_crate_01":"plastic_crate_01",{1.4f,.02f,2.05f},.1f,-1);
+        // An air hose from the generator to the stacks.
+        const P hose[]={{-3.1f,.05f,3.2f},{-2.4f,.04f,2.95f},{-1.75f,.05f,2.6f},{-1.70f,.05f,1.0f},{-1.2f,.045f,.55f},{-.45f,.045f,.62f},{.10f,.045f,.25f}};
+        for(int k=0;k<6;k++) for(int j=0;j<5;j++) {
+            auto bend=[&](float t) {
+                const P &a=hose[std::max(k-1,0)],&b=hose[k],&c=hose[k+1],&d=hose[std::min(k+2,6)];
+                auto one=[&](float a,float b,float c,float d) {return .5f*(2*b+(c-a)*t+(2*a-5*b+4*c-d)*t*t+(3*b-a-3*c+d)*t*t*t);};
+                return P{one(a.x,b.x,c.x,d.x),one(a.y,b.y,c.y,d.y),one(a.z,b.z,c.z,d.z)};
+            };
+            Scenery::rod(f,bend(j*.2f),bend(j*.2f+.2f),.012f,red);
+        }
+        for(int k=0;k<3;k++) tyres(f,-1.3f+.85f*k,.02f,1.5f,2+(k+team)%3);
+        // Three of the crew. One works at the bench, the others watch the road or talk.
+        auto crew=[&](int k,const char *pose,P at,float u,float v) {
+            auto &people=Kit::cast[pose];
+            const auto who=people.at(size_t(team+k)%people.size());
+            P tone=look.paint;
+            tone={std::clamp(tone.x,.03f,1.f),std::clamp(tone.y,.03f,1.f),std::clamp(tone.z,.03f,1.f)};
+            Kit::put(s,who+"-"+pose,f.pt(at.x,at.y,at.z),f.yaw(u,v),1,tone,420);
+        };
+        crew(0,"work",{2.75f,.02f,.98f},-.1f,1);
+        crew(1,team%2?"stand":"hips",{-1.9f+.3f*(team%3),.02f,-1.35f},.45f,-1);
+        crew(0,team%2?"hips":"stand",{1.0f+.3f*(team%3),.02f,-1.75f},.6f,-.8f);
+    }
+    // Race control: rendered ground floor, steel cladding above it and a glazed room with a gallery on top.
+    void control() {
+        using S=Scenery;
+        const Frame f=at(tower,15.4f),g=S::turned(f);
+        constexpr float half=4.8f,deep=3.f;
+        const P frame{.055f,.06f,.066f},sheet{.50f,.53f,.55f};
+        f.box(0,-1.2f,0,10,1.5f,6.4f,pale,S::Concrete);
+        for(int floor=0;floor<2;floor++) {
+            const float y=.3f+3.1f*floor;
+            std::vector<S::Hole> road_,back,ends[2];
+            for(int k=0;k<4;k++) {
+                if(!floor && !k) {road_.push_back({-3.3f,y,2.5f,2.45f,.18f}); continue;}
+                road_.push_back({-3.5f+2.33f*k+(floor?0:.12f),y+.85f,1.9f,1.55f,.18f});
+            }
+            for(float u:{-2.4f,.2f,2.8f}) back.push_back({u,y+.95f,1.5f,1.2f,.18f});
+            for(int e=0;e<2;e++) for(float v:{-1.5f,1.5f}) ends[e].push_back({v,y+.85f,1.7f,1.55f,.18f});
+            const auto skin=floor?S::Metal:S::Render;
+            const P tone=floor?sheet:P{.90f,.88f,.82f};
+            if(floor) {
+                // Ribbed sheet runs upright, so it is laid as strips between the openings.
+                auto ribbed=[&](const Frame &h,float wide,float v,float way,const std::vector<S::Hole> &holes) {
+                    std::vector<float> cuts{y,y+3.1f};
+                    for(auto &q:holes) for(float c:{q.y,q.y+q.h}) cuts.push_back(c);
+                    std::sort(cuts.begin(),cuts.end());
+                    for(size_t i=0;i+1<cuts.size();i++) if(cuts[i+1]-cuts[i]>.01f) for(auto [a,b]:S::solidParts(-wide,wide,cuts[i],cuts[i+1],holes))
+                        S::face(h,{a,cuts[i],v},{b,cuts[i],v},{a,cuts[i+1],v},{b,cuts[i+1],v},{0,0,way},{0,0,way},tone,S::Metal);
+                    for(auto &q:holes) S::wall(h,0,0,0,0,v,way,{q},frame,S::Render);
+                };
+                ribbed(f,half,-deep,-1,road_); ribbed(f,half,deep,1,back);
+                for(int e=0;e<2;e++) ribbed(g,deep,e?-half:half,e?-1.f:1.f,ends[e]);
+            } else {
+                S::wall(f,-half,half,y,y+3.1f,-deep,-1,road_,tone,skin); S::wall(f,-half,half,y,y+3.1f,deep,1,back,tone,skin);
+                for(int e=0;e<2;e++) S::wall(g,-deep,deep,y,y+3.1f,e?-half:half,e?-1.f:1.f,ends[e],tone,skin);
+            }
+            for(auto &q:road_) if(floor || q.u>-3) S::window(f,q.u,q.y,-deep,-1,q.w,q.h,2,frame,false,.15f);
+            for(auto &q:back) S::window(f,q.u,q.y,deep,1,q.w,q.h,2,frame,false,.15f);
+            for(int e=0;e<2;e++) for(auto &q:ends[e]) S::window(g,q.u,q.y,e?-half:half,e?-1.f:1.f,q.w,q.h,2,frame,false,.15f);
+            // Slab between the floors with a steel edge, and corner posts.
+            f.box(0,y+2.94f,0,10.0f,.24f,6.4f,pale,S::Concrete);
+            for(float a:{-1.f,1.f}) for(float b:{-1.f,1.f}) f.box(a*(half+.015f),y,b*(deep+.015f),.16f,2.95f,.16f,floor?frame:P{.80f,.78f,.72f},floor?S::Plain:S::Concrete);
+        }
+        // Roller door of the medical car.
+        for(int j=0;j<20;j++) {
+            const float y=.32f+j*.122f;
+            S::face(f,{-4.55f,y,-2.84f},{-2.05f,y,-2.84f},{-4.55f,y+.060f,-2.865f},{-2.05f,y+.060f,-2.865f},{0,-.5f,-1},{0,0,-1},{.62f,.63f,.62f},S::Plain);
+            S::face(f,{-4.55f,y+.060f,-2.865f},{-2.05f,y+.060f,-2.865f},{-4.55f,y+.122f,-2.84f},{-2.05f,y+.122f,-2.84f},{0,0,-1},{0,.5f,-1},{.62f,.63f,.62f},S::Plain);
+        }
+        f.box(-3.3f,.30f,-2.87f,2.5f,.10f,.05f,red);
+        // The upper room: panes from desk height to the ceiling that lean out, so they do not mirror the lamps inside.
+        const float y=6.5f;
+        auto lean=[&](float t) {return .10f+.42f*t;};
+        for(float side:{-1.f,1.f}) {
+            for(int k=0;k<6;k++) {
+                const float a=-half+1.6f*k,b=a+1.6f;
+                auto p=[&](float u,float t) {const float w=u/half; return P{w*(half+lean(t)),y+.82f+1.98f*t,side*(deep+lean(t))};};
+                const P q[4]={p(a,0),p(b,0),p(a,1),p(b,1)};
+                glazing(f,q[side<0?0:1],q[side<0?1:0],q[side<0?2:3],q[side<0?3:2],1.6f,2.04f,k+(side>0?6:0));
+                S::rod(f,p(a,0),p(a,1),.042f,frame);
+                if(k==5) S::rod(f,p(b,0),p(b,1),.055f,frame);
+            }
+            for(int k=0;k<4;k++) {
+                const float a=-deep+1.5f*k,b=a+1.5f;
+                auto p=[&](float v,float t) {const float w=v/deep; return P{side*(half+lean(t)),y+.82f+1.98f*t,w*(deep+lean(t))};};
+                const P q[4]={p(a,0),p(b,0),p(a,1),p(b,1)};
+                glazing(f,q[side>0?0:1],q[side>0?1:0],q[side>0?2:3],q[side>0?3:2],1.5f,2.04f,k+(side>0?16:12));
+                if(k) S::rod(f,p(a,0),p(a,1),.042f,frame);
+            }
+            f.box(0,y,side*(deep+.03f),2*half+.24f,.84f,.12f,sheet,S::Metal);
+            g.box(0,y,side*(half+.03f),2*deep+.24f,.84f,.12f,sheet,S::Metal);
+            S::rod(f,{-half-.1f,y+.83f,side*(deep+.1f)},{half+.1f,y+.83f,side*(deep+.1f)},.045f,frame);
+            S::rod(f,{side*(half+.1f),y+.83f,-deep-.1f},{side*(half+.1f),y+.83f,deep+.1f},.045f,frame);
+        }
+        // Gallery of steel grating around the front, on brackets.
+        for(int k=0;k<=6;k++) {
+            const float u=-4.8f+1.6f*k;
+            S::beam(f,{u,y-.10f,-3.0f},{u,y-.10f,-4.55f},{.04f,0,0},{0,.07f,0},steel,S::Plain);
+            S::rod(f,{u,y-1.0f,-3.05f},{u,y-.15f,-4.3f},.030f,steel);
+            S::rod(f,{u,y-.05f,-4.5f},{u,y+1.08f,-4.5f},.024f,steel);
+        }
+        for(int k=0;k<33;k++) f.box(-4.8f+.3f*k,y-.035f,-3.84f,.022f,.035f,1.36f,steel);
+        for(int k=0;k<8;k++) f.box(0,y-.030f,-3.2f-.18f*k,9.7f,.028f,.010f,steel);
+        for(float q:{.36f,.72f,1.08f}) {
+            S::rod(f,{-4.8f,y+q,-4.5f},{4.8f,y+q,-4.5f},q>1?.024f:.012f,steel);
+            for(float u:{-4.8f,4.8f}) S::rod(f,{u,y+q,-4.5f},{u,y+q,-3.2f},q>1?.024f:.012f,steel);
+        }
+        // Roof with a wide edge, its railing, and everything that stands on such roofs.
+        const float top=9.52f;
+        f.box(0,top-.22f,0,11.3f,.30f,7.7f,{.70f,.71f,.70f},S::Metal);
+        f.box(0,top+.08f,0,10.9f,.05f,7.3f,{1,1,1},S::Gravel);
+        for(float e:{-1.f,1.f}) {
+            f.box(0,top-.22f,e*3.86f,11.4f,.42f,.06f,frame);
+            f.box(e*5.66f,top-.22f,0,.06f,.42f,7.7f,frame);
+            for(float q:{.45f,.78f,1.10f}) {
+                S::rod(f,{-5.5f,top+q,e*3.7f},{5.5f,top+q,e*3.7f},q>1?.022f:.012f,steel);
+                S::rod(f,{e*5.5f,top+q,-3.7f},{e*5.5f,top+q,3.7f},q>1?.022f:.012f,steel);
+            }
+            for(int k=0;k<=8;k++) S::rod(f,{-5.5f+1.375f*k,top+.1f,e*3.7f},{-5.5f+1.375f*k,top+1.10f,e*3.7f},.022f,steel);
+            for(float v:{-1.2f,1.2f}) S::rod(f,{e*5.5f,top+.1f,v},{e*5.5f,top+1.10f,v},.022f,steel);
+        }
+        f.prop("exterior_aircon_unit",{2.2f,top+.46f,1.5f},0,-1,1.1f); f.prop("exterior_aircon_unit",{3.5f,top+.46f,1.5f},0,-1,1.1f);
+        f.prop("utility_box_02",{-1.4f,top+.12f,2.3f},0,-1);
+        for(float u:{-4.6f,4.6f}) f.prop("security_camera_01",{u,6.02f,-3.25f},u>0?.6f:-.6f,-1);
+        f.prop("industrial_wall_lamp",{-1.72f,2.62f,-3.03f},0,-1);
+        f.prop("metal_trash_can",{4.4f,.30f,-3.55f},0,-1);
+        truss(f,{-3.6f,top+.1f,1.6f},{-3.6f,top+6.1f,1.6f},{.34f,0,0},{0,0,.34f},9);
+        for(int k=0;k<4;k++) S::rod(f,{-4.1f,top+3.0f+.7f*k,1.77f},{-2.75f,top+3.0f+.7f*k,1.77f},.016f,steel);
+        for(int k=0;k<3;k++) S::rod(f,{-3.6f+.17f*k,top+6.1f,1.77f},{-3.6f+.17f*k,top+7.2f+.4f*k,1.77f},.010f,white);
+        // A dish that looks up over the lake.
+        {
+            const P c{.6f,top+1.15f,2.4f},axis=S::unit({.25f,.55f,-.8f}),s=S::unit(S::cross({0,1,0},axis)),t=S::cross(axis,s);
+            auto dish=[&](int k,float r) {const float a=.3926991f*k; return S::sum(S::sum(S::sum(c,s,r*cosf(a)),t,r*sinf(a)),axis,.42f*r*r);};
+            for(int k=0;k<16;k++) for(int q=0;q<3;q++) {
+                const float r0=.2f*q+.001f,r1=.2f*(q+1);
+                S::face(f,dish(k,r0),dish(k+1,r0),dish(k,r1),dish(k+1,r1),axis,axis,white,S::Plain);
+            }
+            S::rod(f,{c.x,top+.1f,c.z},{c.x,c.y,c.z},.04f,steel);
+            for(int k=0;k<3;k++) S::rod(f,dish(k*5,.55f),S::sum(c,axis,.62f),.010f,steel);
+            S::lathe(f,S::sum(c,axis,.62f).x,S::sum(c,axis,.62f).z,{{0,c.y+axis.y*.62f-.05f},{.045f,c.y+axis.y*.62f-.03f},{.045f,c.y+axis.y*.62f+.04f},{0,c.y+axis.y*.62f+.05f}},dark,S::Plain,10);
+        }
+        board(f,0,top+.18f,-3.95f,8,1.0f,-1,{3,1474,1021,1598},false);
+        for(float u:{-3.5f,0.f,3.5f}) S::rod(f,{u,top+.7f,-3.92f},{u,top+.1f,-3.2f},.025f,steel);
+        // Outside stair to the second floor, on the side away from the stands.
+        const float x=-half-1.05f;
+        for(int k=0;k<17;k++) f.box(x,.30f+.182f*(k+1)-.03f,2.7f-.27f*k,.95f,.035f,.26f,steel);
+        for(float e:{-.50f,.50f}) {
+            S::beam(f,{x+e,.36f,2.95f},{x+e,3.36f,-1.75f},{.018f,0,0},{0,.10f,.05f},steel,S::Plain);
+            for(int k=0;k<6;k++) {
+                const float t=k/5.f;
+                S::rod(f,{x+e,.42f+3.f*t,2.85f-4.45f*t},{x+e,1.42f+3.f*t,2.85f-4.45f*t},.018f,steel);
+            }
+            S::rod(f,{x+e,1.42f,2.85f},{x+e,4.42f,-1.6f},.022f,steel);
+            S::rod(f,{x+e,.92f,2.85f},{x+e,3.92f,-1.6f},.012f,steel);
+        }
+        f.box(x,3.36f,-2.3f,1.1f,.05f,1.2f,steel);
+        for(float v:{-1.8f,-2.85f}) for(float e:{-.5f,.5f}) S::rod(f,{x+e,-.4f,v},{x+e,3.36f,v},.045f,steel);
+        S::rod(f,{x-.5f,4.42f,-1.6f},{x-.5f,4.42f,-2.88f},.022f,steel); S::rod(f,{x-.5f,4.42f,-2.88f},{x+.5f,4.42f,-2.88f},.022f,steel);
+        S::door(f,3.9f,.3f,deep,1,1.1f,2.2f,false);
+    }
+    // One leaning pane, drawn like Carpentry::pane(). The corners are given as seen from outside.
+    void glazing(const Frame &f,P a,P b,P c,P d,float wide,float high,int k) {
+        auto w=[&](P p) {return f.pt(p.x,p.y,p.z);};
+        // Full green is kept for the panes of trains and cabins.
+        const int code=15*16+std::clamp(int(roundf(high/.2f)),1,12);
+        const float seed=.1f*(k/6)+.45f;
+        Circuit::quad(m,w(a),w(b),w(c),w(d),{seed,(code+.2f)/255.f,(Scenery::station(w(a))+.2f)/255.f});
+        auto uv=m.vertex_uvset_0.end()-4;
+        // All panes of one front look into the same room.
+        const float from=wide*(k<12?5-k%6:k%4);
+        uv[0]={from,high}; uv[1]={from+wide,high}; uv[2]={from,0}; uv[3]={from+wide,0};
+        auto &indices=parts[Scenery::slot(Scenery::Glass)];
+        indices.insert(indices.end(),m.indices.end()-6,m.indices.end());
+        m.indices.resize(m.indices.size()-6);
     }
     void flags(const Track &track) {
         // A line of poles between the rail and the lake. The cloth stands in the wind from the lake.
@@ -472,19 +730,18 @@ struct Raceway {
     }
     void create(Scene &s,const Circuit &route,const Track &track) {
         road=&route;
+        scene=&s;
         kerbs(track);
         grid(track);
         gantry(s,track);
         for(int k=0;k<3;k++) {stand(stands[k],k); crowd(s,k);}
         control();
         barrier(196,506,8.62f,true);
-        Mesh people;
-        Batches cloth;
-        for(int k=0;k<6;k++) tent(s,k,people,cloth);
-        finish(s,people,cloth,"Raceway crew");
+        for(int k=0;k<6;k++) tent(s,k);
         flags(track);
         arch(track.split[0],1); arch(track.split[1],2);
         corners(track);
+        masts();
 
         auto mat=s.Entity_CreateMaterial("Race equipment");
         Circuit::finish(*s.materials.GetComponent(mat),.72f);
@@ -497,14 +754,29 @@ struct Raceway {
         art.SetReflectance(.035f);
         art.SetDoubleSided(true);
         Scenery::shaded.push_back(sheetMat);
-        auto &part=m.subsets.emplace_back();
-        part.indexOffset=uint32_t(m.indices.size());
-        part.indexCount=uint32_t(printed.size());
-        part.materialID=sheetMat;
-        m.indices.insert(m.indices.end(),printed.begin(),printed.end());
+        // Boards are lit from inside after dark.
+        Circuit::map(art,wi::scene::MaterialComponent::EMISSIVEMAP,"Boards.png");
+        art.SetEmissiveColor({1,1,1,0});
+        Lighting::panes.push_back({sheetMat,.34f});
+        auto glassMat=s.Entity_CreateMaterial("Floodlight glass");
+        auto &glass=*s.materials.GetComponent(glassMat);
+        Circuit::map(glass,wi::scene::MaterialComponent::BASECOLORMAP,"Led.png");
+        Circuit::map(glass,wi::scene::MaterialComponent::EMISSIVEMAP,"Led.png");
+        glass.SetRoughness(.2f);
+        glass.SetDoubleSided(true);
+        glass.SetEmissiveColor({1,.93f,.82f,0});
+        Lighting::panes.push_back({glassMat,30.f});
+        for(auto [id,list]:{std::pair{sheetMat,&printed},std::pair{glassMat,&bright}}) {
+            auto &part=m.subsets.emplace_back();
+            part.indexOffset=uint32_t(m.indices.size());
+            part.indexCount=uint32_t(list->size());
+            part.materialID=id;
+            m.indices.insert(m.indices.end(),list->begin(),list->end());
+        }
         Sectors{}.split(s,m,280,false);
         m=Mesh{};
         printed.clear();
+        bright.clear();
     }
 };
 }

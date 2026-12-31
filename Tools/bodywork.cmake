@@ -1,5 +1,5 @@
 # Give cars the surfaces of Game/Bodywork.hlsli and the motion blur of Game/Blur.hlsli. Only the shader copies in Build are changed.
-foreach(file Surround Bodywork Blur)
+foreach(file Surround Bodywork Blur Focus)
     file(COPY "${game}/${file}.hlsli" DESTINATION "${dir}")
 endforeach()
 function(swap file count from to)
@@ -24,6 +24,8 @@ swap(lightingHF.hlsli 1 "envColor += cubemap.SampleLevel(sampler_linear_clamp, s
 swap(SurfaceObject.hlsli 1 "#include \"SurfacePolicy.hlsli\"" "#include \"SurfacePolicy.hlsli\"\n#include \"Bodywork.hlsli\"")
 swap(SurfaceObject.hlsli 1 "surface.clearcoat.N = normalize(surface.clearcoat.N);"
     "surface.clearcoat.N = normalize(surface.clearcoat.N + rtCoatBend);\n\tsurface.clearcoat.roughness += .3 * rtCoatDirt;\n\tsurface.clearcoat.factor *= rtCoatShare;")
+# Pictures in front of lamps have numbers that need more than 16 bits. The headlights stayed dark.
+swap(ShaderInterop_Renderer.h 1 "inline min16uint GetTextureIndex()" "inline uint GetTextureIndex()")
 # A wheel at speed looks the same from frame to frame. Antialiasing must not follow its rotation, or the tyre smears into the road.
 swap(visibility_velocityCS.hlsl 1 "bool still_position(PrimitiveID prim, uint2 pixel" "float3 rolling_position(PrimitiveID prim, uint2 pixel, float2 uv, float3 pre)
 {
@@ -41,3 +43,14 @@ bool still_position(PrimitiveID prim, uint2 pixel")
 swap(visibility_velocityCS.hlsl 1 "pre = surface.pre;" "pre = rolling_position(prim, pixel, uv, surface.pre);")
 swap(motionblurCS.hlsl 1 "	const float strength = motionblur_strength;" "#include \"Blur.hlsli\"\n#if 0")
 swap(motionblurCS.hlsl 1 "	//color = float4(sum.www, 1);" "#endif // Blur.hlsli")
+# A road that a car hid one frame ago must not keep its colours, or a pale copy of the tail lamp follows every car. The engine allows
+# a metre of difference in depth, which is more than there is between a tail and the road. This asks where the road itself was before.
+# Only close to the player's car (see Blur.hlsli): among leaves and blades it would throw away too much and make them flicker.
+swap(temporalaaCS.hlsl 1 "	if (length(velocity) > 0.01 && abs(depth_current - depth_history) > 1)" "	const float3 rtHere = reconstruct_position(uv, texture_depth[DTid.xy]), rtCar = rtFocus().xyz;
+	const float4 rtBefore = mul(GetCamera().previous_view_projection, float4(rtHere, 1));
+	const bool rtStill = length(clipspace_to_uv(rtBefore.xy / rtBefore.w) - uv - velocity) < 0.0015;
+	const bool rtHidden = rtStill && abs(rtHere.y - rtCar.y) < 0.6 && distance(rtHere.xz, rtCar.xz) < 12 && depth_history < rtBefore.w - max(0.2, 0.015 * rtBefore.w);
+	if (rtHidden || length(velocity) > 0.01 && abs(depth_current - depth_history) > 1)")
+foreach(file motionblurCS temporalaaCS)
+    swap(${file}.hlsl 1 "#include \"globals.hlsli\"" "#include \"globals.hlsli\"\n#include \"Focus.hlsli\"")
+endforeach()

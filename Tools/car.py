@@ -1,6 +1,6 @@
 """Splits the local racing car model into moving groups with a few textured finishes. The model itself stays untouched.
 
-Usage: car.py V27-Twin.glb folder. Writes Car.bin, the finish maps and the print on the tyres. Local axes: +x right, +y up, +z nose, metres.
+Usage: car.py V27-Twin.glb folder. Writes Car.bin, the finish maps, the print on the tyres and the shade below the car. Local axes: +x right, +y up, +z nose, metres.
 The opacity of the vertex colours holds how much daylight reaches the point."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -13,12 +13,15 @@ from numpy.typing import NDArray
 from scipy.spatial import cKDTree
 from PIL import Image, ImageDraw, ImageFont
 from scipy.ndimage import gaussian_filter, gaussian_filter1d
+from cutout import halve, write_dds
 
 Field = NDArray[np.float64]
 RADIUS, AXLE = .36, 1.68
+# Metres across and along that the shade below the car covers, as in Garage::add().
+SHADE = (3.2, 6.4)
 # Finish: name, metres per repeat of its maps.
-FINISHES = (('paint', .5), ('accent', .5), ('decal', .5), ('carbon', .032), ('metal', .25), ('matt', .25), ('rubber', .5655), ('glow', 1.0), ('lamp', 1.0), ('disc', .25))
-PAINT, ACCENT, DECAL, CARBON, METAL, MATT, RUBBER, GLOW, LAMP, DISC = range(10)
+FINISHES = (('paint', .5), ('accent', .5), ('decal', .5), ('carbon', .032), ('metal', .25), ('matt', .25), ('rubber', .5655), ('glow', 1.0), ('lamp', 1.0), ('disc', .25), ('head', 1.0))
+PAINT, ACCENT, DECAL, CARBON, METAL, MATT, RUBBER, GLOW, LAMP, DISC, HEAD = range(11)
 # Finish and linear colour of every material in the model. Paint and accent take the colour of the team.
 TABLE: dict[str, tuple[int, tuple[float, float, float]]] = {
     'Midnight Cobalt': (PAINT, (1, 1, 1)), 'Pacific': (PAINT, (1, 1, 1)),
@@ -141,6 +144,60 @@ def tailpipe(old: Field) -> tuple[Field, Field, NDArray[np.int64]]:
     return q, m, faces
 
 
+def fittings() -> list[tuple[int, Field, Field, Field, NDArray[np.int64]]]:
+    """Lights for the night in the axes of the game: a pod on each side of the nose and a strip on each end plate of the rear wing.
+
+    Finish, positions, normals, colours, triangles. White marks the glass of a pod, which Game/Bodywork.hlsli fills with lamps."""
+    out = []
+    for side in (-1., 1.):
+        # Rings along the pod: metres from the front, share of the full radius, glass or shell. The tail runs into the nose cone.
+        rings = [(.000, .02, 1), (.003, .45, 1), (.009, .72, 1), (.018, .88, 1), (.018, .88, 0), (.018, .99, 0), (.024, 1.05, 0), (.032, 1.04, 0), (.050, 1.02, 0), (.10, .97, 0), (.16, .80, 0), (.22, .52, 0), (.27, .22, 0), (.29, .02, 0)]
+        turn = np.linspace(0, 2*np.pi, 33)
+        p, tone = [], []
+        for back, r, glass in rings:
+            pull = max(0., back-.05)*.16
+            p.append(np.column_stack((side*(.206-pull)+.040*r*np.cos(turn), .402-pull*.3+.050*r*np.sin(turn), np.full(33, 2.150-back))))
+            tone.append(np.full((33, 3), 1. if glass else .02))
+        q, faces = np.concatenate(p), []
+        for k in range(len(rings)-1):
+            if k == 3:
+                continue
+            a = k*33+np.arange(32)
+            faces += [np.column_stack((a, a+1, a+33)), np.column_stack((a+1, a+34, a+33))]
+        t = np.concatenate(faces)
+        n = np.zeros_like(q)
+        flat = np.cross(q[t[:, 1]]-q[t[:, 0]], q[t[:, 2]]-q[t[:, 0]])
+        middle = np.array([side*.206, .402, 0])
+        # Outwards is away from the axis of the pod, or ahead on the glass.
+        way = q[t].mean(1)-middle
+        way[:, 2] = 0
+        turned = (flat*(way+[0, 0, .02])).sum(1) < 0
+        flat[turned] *= -1
+        for k in range(3):
+            np.add.at(n, t[:, k], flat)
+        seam = np.arange(len(rings))*33
+        n[seam] += n[seam+32]
+        n[seam+32] = n[seam]
+        out.append((HEAD, q, n/np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None], np.concatenate(tone), t))
+        # Strip behind the end plate, with short edges.
+        x0, x1, y0, y1, z0, z1 = side*.525-.010, side*.525+.010, .660, .912, -2.306, -2.3205
+        corner = np.array([[x, y, z] for z in (z0, z1) for y in (y0, y1) for x in (x0, x1)])
+        q, n, t = [], [], []
+        for ids, face in (((4, 5, 6, 7), (0, 0, -1)), ((0, 4, 2, 6), (-1, 0, 0)), ((1, 5, 3, 7), (1, 0, 0)), ((2, 3, 6, 7), (0, 1, 0)), ((0, 1, 4, 5), (0, -1, 0))):
+            k = 4*len(q)
+            q.append(corner[list(ids)])
+            n.append(np.tile(np.array(face, float), (4, 1)))
+            t.append([[k, k+1, k+2], [k+1, k+3, k+2]])
+        out.append((LAMP, np.concatenate(q), np.concatenate(n), np.full((20, 3), TABLE['Brake'][1]), np.concatenate(t)))
+    # Triangles turn like those of the model once it is in the axes of the game.
+    done = []
+    for finish, q, n, color, t in out:
+        area = (np.cross(q[t[:, 1]]-q[t[:, 0]], q[t[:, 2]]-q[t[:, 0]])*n[t].sum(1)).sum(1)
+        t = np.where((area < 0)[:, None], t[:, ::-1], t)
+        done.append((finish, q, n, color, t))
+    return done
+
+
 def split(p: Field, n: Field, t: NDArray[np.int64], limit: float) -> tuple[Field, Field, NDArray[np.int64]]:
     """Halves every edge longer than the limit until none is left, so that large flat faces can hold shade."""
     for _ in range(8):
@@ -188,9 +245,9 @@ def thin(p: NDArray[np.float32]) -> NDArray[np.float32]:
     return p[np.unique((i[:, 0] << 26)+(i[:, 1] << 13)+i[:, 2], return_index=True)[1]]
 
 
-def daylight(p: Field, n: Field, blockers: NDArray[np.float32], road: bool) -> Field:
+def daylight(p: Field, n: Field, blockers: NDArray[np.float32], road: bool, count: int = 96) -> Field:
     """Share of the light from all around that reaches each vertex past the car. The road sends back a part of it."""
-    count, cell = 96, .008
+    cell = .008
     k = np.arange(count)+.5
     y, a = 1-2*k/count, k*np.pi*(1+5**.5)
     way = np.column_stack((np.sqrt(1-y*y)*np.cos(a), y, np.sqrt(1-y*y)*np.sin(a)))
@@ -225,6 +282,29 @@ def daylight(p: Field, n: Field, blockers: NDArray[np.float32], road: bool) -> F
     with ThreadPoolExecutor(6) as pool:
         rays = list(pool.map(ray, way))
     return np.clip(sum(r[0] for r in rays)/np.maximum(sum(r[1] for r in rays), 1e-6), 0, 1)
+
+
+def shade_below(folder: Path, blockers: NDArray[np.float32]) -> None:
+    """Car_shade.dds: opacity of the soft shade on the ground below the car. It covers SHADE metres, nose at the top, left side on the left."""
+    wide, high = 128, 256
+    x = ((np.arange(wide)+.5)/wide-.5)*SHADE[0]
+    z = (.5-(np.arange(high)+.5)/high)*SHADE[1]
+    p = np.column_stack((np.tile(x, high), np.zeros(wide*high), np.repeat(z, wide)))
+    light = daylight(p, np.tile([0., 1., 0.], (len(p), 1)), blockers, False, 360).reshape(high, wide)
+    dark = gaussian_filter(1-light, .8)
+    # Around the car the sun still reaches the road, so the outskirts stay lighter than under a grey sky.
+    dark = dark**1.25*.95
+    border = np.minimum(np.minimum(np.arange(wide), np.arange(wide)[::-1])[None, :], np.minimum(np.arange(high), np.arange(high)[::-1])[:, None])
+    dark = (dark*np.clip(border/8, 0, 1))[..., None]
+    if not .7 < dark.max() <= 1 or dark[high//2, wide//2, 0] < .6:
+        raise ValueError(f'Unexpected shade below the car: {dark.max():.2f}')
+    mips = []
+    while True:
+        mips.append(np.round(np.dstack((np.zeros(dark.shape[:2]+(3,)), dark))*255).astype(np.uint8))
+        if min(dark.shape[:2]) <= 4:
+            break
+        dark = halve(dark)
+    write_dds(folder/'Car_shade.dds', mips)
 
 
 def print_(folder: Path) -> None:
@@ -375,6 +455,9 @@ def main(source: Path, folder: Path) -> None:
         color = np.repeat(np.array([tint], float), len(flat), 0)
         piles.setdefault((where, finish), []).append((flat[:, :3], flat[:, 3:6], flat[:, 6:], color, back.reshape(-1, 3)))
         kept += len(t)
+    for finish, q, n, color, t in fittings():
+        piles.setdefault((0, finish), []).append((q, n, np.zeros((len(q), 2)), color, t))
+        kept += len(t)
     if not piped:
         raise ValueError('The exhaust pipe is missing')
     everything = thin(np.concatenate([w for _, w in walls]))
@@ -416,6 +499,7 @@ def main(source: Path, folder: Path) -> None:
         raise ValueError(f'Unexpected car: {low} to {high}, triangles {counts}')
     surfaces(folder)
     print_(folder)
+    shade_below(folder, everything)
     print('Car %.2f x %.2f x %.2f m, %d triangles kept, %d dropped' % (*(high-low), kept, dropped))
     print('  '+', '.join('%s %d' % pair for pair in zip(GROUPS, counts)))
     print('  daylight '+', '.join('%s %.2f' % (g, shade[k].mean()) for k, g in enumerate(GROUPS))+', %d points' % len(everything))

@@ -147,7 +147,9 @@ def stops(road: Field) -> list[tuple[Field, Field, float, float, float]]:
 
 
 # Race equipment on the start straight: metres along the road from and to, metres to its right from and to. See Game/Raceway.h.
-STANDS = ((208., 266., 8., 25.), (264., 322., 8., 25.), (320., 402., 8., 25.), (400., 508., 8., 16.))
+# The road climbs by 4 % here, so every tent of the service park has a level of its own.
+TENTS = tuple(414.+15*k for k in range(6))
+STANDS = ((208., 266., 8., 25.), (264., 322., 8., 25.), (320., 382., 8., 25.), (380., 406.5, 8., 22.))+tuple((s-7.5, s+7.5, 8., 16.5) for s in TENTS)
 
 
 def stands(road: Field) -> list[tuple[Field, Field, float, float, float]]:
@@ -159,6 +161,18 @@ def stands(road: Field) -> list[tuple[Field, Field, float, float, float]]:
         t = road[i+1, ::2]-road[i-1, ::2]
         t /= np.linalg.norm(t)
         out.append((road[i, ::2]+np.array([t[1], -t[0]])*(near+far)/2, t, (high-low)/2, (far-near)/2, float(road[i, 1])))
+    return out
+
+
+def tents(road: Field) -> list[tuple[Field, Field, float, float, float]]:
+    """Paving below the tents of the service park, in the same form as pads()."""
+    run = np.r_[0, np.cumsum(np.linalg.norm(np.diff(road[:, ::2], axis=0), axis=1))]
+    out = []
+    for s in TENTS:
+        i = int(np.searchsorted(run, s))
+        t = road[i+1, ::2]-road[i-1, ::2]
+        t /= np.linalg.norm(t)
+        out.append((road[i, ::2]+np.array([t[1], -t[0]])*12.4, t, 4.3, 2.8, float(road[i, 1])))
     return out
 
 
@@ -232,8 +246,8 @@ def shape(x: Field, y: Field, z: Field, road: Field, posts: Field) -> Field:
         top = road[near, 1]+(court[4]-road[near, 1])*ease((away-7)/9.2)
         fill = np.minimum(top-.12-np.maximum(gap[ids]-.9, 0)*.42, y[ids]+3)
         y[ids] = np.where(gap[ids] < .05, np.minimum(y[ids], top-.3), np.where(away > 6.4, np.clip(y[ids], fill, top-.12+np.maximum(gap[ids]-.5, 0)*.6), y[ids]))
-    # Bus shelters stand level with the verge.
-    for stop in stops(road):
+    # Bus shelters and the tents of the service park stand level with the verge.
+    for stop in stops(road)+tents(road):
         gap = outside(q, stop)
         ids = np.flatnonzero(gap < 9)
         near = cKDTree(road[:, ::2]).query(q[ids])[1]
@@ -282,6 +296,8 @@ def bare(q: Field, ground: Field, road: Field) -> NDArray[np.bool_]:
     # Grass stays short of the seats and the tents.
     for place in stands(road):
         out |= outside(q, place) < -2.6
+    for tent in tents(road):
+        out |= outside(q, tent) < .15
     return out | (yard(q, road)[0] < .3)
 
 
@@ -338,7 +354,7 @@ def sites(road: Field, posts: Field, pos: Field, faces: NDArray[np.int64]) -> li
     boxes[0] = (np.minimum(boxes[0][0], edge.min(0)-3), np.maximum(boxes[0][1], edge.max(0)+3))
     boxes += [(a+u*row[0]-15, a+u*row[0]+15) for row in posts[1:-1]]
     boxes += [(court[0]-28, court[0]+28) for court in courts(road)]
-    boxes += [(stop[0]-12, stop[0]+12) for stop in stops(road)]
+    boxes += [(stop[0]-12, stop[0]+12) for stop in stops(road)+tents(road)]
     out = []
     for low, high in boxes:
         low = np.floor(low)

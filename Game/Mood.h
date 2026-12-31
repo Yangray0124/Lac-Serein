@@ -10,7 +10,7 @@ namespace alpine {
 struct Mood {
     using F3=DirectX::XMFLOAT3;
     std::string name,label,sky;
-    float disc=0,bearing=0,elevation=45,intensity=5,skylight=1,key=.19f,shade=.7f,drift=.5f,wet=0,night=0,shafts=0,wind=4;
+    float disc=0,bearing=0,elevation=45,intensity=5,skylight=1,key=.19f,shade=.7f,drift=.5f,wet=0,night=0,flood=0,shafts=0,wind=4;
     float fogStart=150,fogDensity=.0001f,fogLow=60,fogHigh=1400;
     F3 light{1,1,1},ambient{.15f,.18f,.23f},haze{-1,-1,-1};
 };
@@ -19,7 +19,6 @@ struct Moods {
     std::vector<Mood> list;
     size_t current=0;
     wi::ecs::Entity sun{};
-    std::vector<wi::ecs::Entity> lamps;
     // Every material that samples the baked masks.
     std::vector<wi::ecs::Entity> shaded;
     wi::Resource relief,rock,blocks;
@@ -53,6 +52,7 @@ struct Moods {
             else if(key=="drift") row>>m.drift;
             else if(key=="wet") row>>m.wet;
             else if(key=="night") row>>m.night;
+            else if(key=="flood") row>>m.flood;
             else if(key=="shafts") row>>m.shafts;
             else if(key=="wind") row>>m.wind;
             else if(key=="grade") {float skip;for(int i=0;i<4;i++) row>>skip;}
@@ -118,8 +118,8 @@ struct Moods {
         sky.fogHeightStart=m.fogLow; sky.fogHeightEnd=m.fogHigh;
         sky.SetOverrideFogColor(m.haze.x>=0);
         if(m.haze.x>=0) sky.horizon=m.haze;
-        // The photographic sky never reads zenith. SurfacePolicy.hlsli gets wetness, cloud drift and night from it.
-        sky.zenith={m.wet,m.drift,m.night};
+        // The photographic sky never reads zenith. SurfacePolicy.hlsli gets wetness, cloud drift and the strength of the lamps from it.
+        sky.zenith={m.wet,m.drift,std::max(m.flood,m.night*.01f)};
         sky.windSpeed=m.wind;
         auto &tr=*s.transforms.GetComponent(sun);
         tr.ClearTransform();
@@ -128,7 +128,8 @@ struct Moods {
         auto &light=*s.lights.GetComponent(sun);
         light.color=m.light;
         light.intensity=m.intensity;
-        for(auto id:lamps) s.lights.GetComponent(id)->intensity=m.night*46;
+        // Under the floodlights moonlight hardly shows, so two maps are enough for its shadows.
+        light.cascade_distances=m.flood>.5f?std::vector<float>{60,720}:std::vector<float>{34,170,720};
         path.setEyeAdaptionKey(m.key);
         path.setLightShaftsEnabled(m.shafts>0);
         path.setLightShaftsStrength(m.shafts);

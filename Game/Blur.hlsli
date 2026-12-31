@@ -1,10 +1,10 @@
 // Motion blur for driving, in place of the middle part of motionblurCS.hlsl.
-// Game/Race.h leaves the place of the car in the unused colour of the rain: x, height, z and the way it points.
+// The place of the car comes from Focus.hlsli.
 // The car and the ground around it stay sharp. The streaks grow with the distance from it and are full at the sides.
 // The engine mixes everything near a fast pixel into slow ones as well. Here a pixel spreads only as far as it moves itself.
 	const float share=motionblur_strength/128;
 	const float2 size=postprocess.resolution;
-	const float4 car=GetWeather().rain_color;
+	const float4 car=rtFocus();
 	float2 heading;
 	sincos(car.w,heading.x,heading.y);
 #define RT_FREE(uv_,out_) { \

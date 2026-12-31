@@ -11,7 +11,7 @@ struct Garage {
     using Mat=wi::scene::MaterialComponent;
     using Scene=wi::scene::Scene;
     enum Group { Body, Helm, WheelFL, WheelFR, WheelRL, WheelRR, HubFL, HubFR, Driver, Groups };
-    enum Finish { Paint, Accent, Decal, Carbon, Metal, Matt, Rubber, Glow, Lamp, Disc, Finishes };
+    enum Finish { Paint, Accent, Decal, Carbon, Metal, Matt, Rubber, Glow, Lamp, Disc, Head, Finishes };
     struct Livery { const char *name; P paint,accent; };
     static constexpr Livery liveries[]={
         {"COBALT",{.006f,.060f,.40f},{1,.60f,.03f}}, {"ROSSO",{.46f,.008f,.007f},{.80f,.76f,.66f}},
@@ -19,10 +19,12 @@ struct Garage {
         {"SUNSET",{.80f,.17f,.008f},{.010f,.035f,.12f}}, {"GRAPHITE",{.022f,.024f,.028f},{.02f,.55f,.42f}}};
     static constexpr int teams=int(std::size(liveries));
     struct Part { Entity mesh; int group,tint; float extent; std::vector<uint8_t> light; };
-    struct Car { std::vector<Entity> objects; };
+    // ground is the soft shade on the road below the car.
+    struct Car { std::vector<Entity> objects; Entity ground{}; bool shown=false; };
     std::vector<Part> parts;
     std::vector<Car> cars;
     std::vector<Entity> materials;
+    Entity shade{};
     size_t triangles=0,file=0;
 
     static P pivot(int group) {
@@ -92,9 +94,9 @@ struct Garage {
         }
     }
     void load(Scene &s) {
-        const char *names[Finishes]={"paint","paint","paint","carbon","metal","matt","rubber","matt","matt","matt"};
+        const char *names[Finishes]={"paint","paint","paint","carbon","metal","matt","rubber","matt","matt","matt","matt"};
         for(int k=0;k<Finishes;k++) {
-            auto id=s.Entity_CreateMaterial(std::string("Car ")+(k==Glow?"glow":k==Lamp?"lamp":k==Disc?"disc":k==Decal?"decal":k==Accent?"accent":names[k]));
+            auto id=s.Entity_CreateMaterial(std::string("Car ")+(k==Glow?"glow":k==Lamp?"lamp":k==Disc?"disc":k==Head?"headlamp":k==Decal?"decal":k==Accent?"accent":names[k]));
             auto &mat=*s.materials.GetComponent(id);
             Circuit::map(mat,Mat::BASECOLORMAP,std::string("Car_")+names[k]+".png");
             Circuit::map(mat,Mat::NORMALMAP,std::string("Car_")+names[k]+"_n.png");
@@ -113,6 +115,7 @@ struct Garage {
             Circuit::map(mat,Mat::SHEENCOLORMAP,"Skyline.png");
             if(k==Rubber) Circuit::map(mat,Mat::SHEENROUGHNESSMAP,"Car_print.png");
             if(k==Disc) mat.SetEmissiveColor({1,.10f,.008f,1.7f});
+            if(k==Head) mat.SetEmissiveColor({1,.97,.93f,26});
             if(k==Glow) mat.SetEmissiveColor({.05f,.75f,.45f,1.6f});
             if(k==Lamp) mat.SetEmissiveColor({1,.012f,.004f,2.2f});
             materials.push_back(id);
@@ -139,7 +142,7 @@ struct Garage {
             p.light.resize(head[2]);
             for(size_t i=0;i<p.color.size();i++) {p.light[i]=uint8_t(p.color[i]>>24); p.color[i]|=0xff000000u;}
             file+=head[3]/3;
-            const int group=int(head[0]),finish=int(head[1]),tint=finish==Paint?1:finish==Accent?2:finish==Lamp?3:0;
+            const int group=int(head[0]),finish=int(head[1]),tint=finish==Paint?1:finish==Accent?2:finish==Lamp?3:finish==Head?4:0;
             auto &lot=lots[{group,tint}];
             lot.group=group; lot.tint=tint;
             const P c=pivot(group);
@@ -171,6 +174,25 @@ struct Garage {
             for(uint32_t k=0;k<m.subsets_per_lod;k++) triangles+=m.subsets[k].indexCount/3;
             parts.push_back({id,lot.group,lot.tint,lot.extent,std::move(lot.light)});
         }
+        // Without direct sun nothing else ties the car to the road. Tools/car.py works out how much of the sky each spot below it still sees.
+        const auto skin=s.Entity_CreateMaterial("Shade below cars");
+        auto &mat=*s.materials.GetComponent(skin);
+        mat.shaderType=Mat::SHADERTYPE_UNLIT;
+        mat.userBlendMode=wi::enums::BLENDMODE_ALPHA;
+        Circuit::map(mat,Mat::BASECOLORMAP,"Car_shade.dds");
+        mat.SetBaseColor({0,0,0,1});
+        mat.SetDoubleSided(true);
+        shade=s.Entity_CreateMesh("Shade below cars");
+        auto &m=*s.meshes.GetComponent(shade);
+        constexpr float w=1.6f,l=3.2f;
+        m.vertex_positions={{-w,0,l},{w,0,l},{-w,0,-l},{w,0,-l}};
+        m.vertex_normals.assign(4,{0,1,0});
+        m.vertex_uvset_0={{0,0},{1,0},{0,1},{1,1}};
+        m.indices={0,1,2,2,1,3};
+        auto &part=m.subsets.emplace_back();
+        part.materialID=skin; part.indexCount=6;
+        m.SetQuantizedPositionsDisabled(true);
+        m.CreateRenderData();
     }
     int add(Scene &s,int team,bool ghost=false) {
         Car car;
@@ -185,6 +207,11 @@ struct Garage {
             o.CreateRenderData();
             car.objects.push_back(id);
         }
+        car.ground=s.Entity_CreateObject("Shade below cars");
+        auto &o=*s.objects.GetComponent(car.ground);
+        o.meshID=shade; o.draw_distance=350;
+        o.SetCastShadow(false); o.SetNotVisibleInReflections(true);
+        if(ghost) o.color.w=0;
         cars.push_back(car);
         dress(s,int(cars.size())-1,team,ghost?.45f:1);
         return int(cars.size())-1;
@@ -204,17 +231,25 @@ struct Garage {
             mat.SetDirty();
         }
     }
-    void show(Scene &s,int index,bool visible) const {
-        for(auto id:cars[index].objects) s.objects.GetComponent(id)->SetRenderable(visible);
+    void show(Scene &s,int index,bool visible) {
+        cars[index].shown=visible;
+        for(size_t k=0;k<parts.size();k++) s.objects.GetComponent(cars[index].objects[k])->SetRenderable(visible && parts[k].tint!=4);
+        auto &below=*s.objects.GetComponent(cars[index].ground);
+        below.SetRenderable(visible && below.color.w>0);
     }
     // Placement on the road plus the lean of the body on its springs.
-    struct Pose { double x=0,z=0; float y=0,yaw=0,roadPitch=0,roadRoll=0,pitch=0,roll=0,angle=0,spin[4]{}; bool braking=false; float heat=0,nod=0,lean=0; };
+    struct Pose { double x=0,z=0; float y=0,yaw=0,roadPitch=0,roadRoll=0,pitch=0,roll=0,angle=0,spin[4]{}; bool braking=false,beams=false; float heat=0,nod=0,lean=0,rest=0; };
+    // Middle of a headlamp and of a tail lamp, on the right-hand side.
+    static constexpr P headlamp{.206f,.402f,2.17f},tail{0,.255f,-2.15f},strip{.525f,.79f,-2.35f};
+
     static Pose pose(const Machine &m) {
         Pose p{m.x,m.z,m.y,m.yaw,m.roadPitch,m.roadRoll,m.pitch,m.roll,m.angle};
         for(int k=0;k<4;k++) p.spin[k]=m.spin[k];
         p.braking=m.brake>.05f || m.held;
         // Discs glow above six hundred degrees. The head of the driver follows the forces.
         p.heat=powf(std::clamp((m.heat-.30f)/.60f,0.f,1.f),1.6f);
+        // The shade below the car fades in the air and in grass, which hides the ground anyway.
+        p.rest=std::clamp(1-m.gap/.35f,0.f,1.f)*(1-.6f*m.grass);
         p.nod=std::clamp(m.ax*.0022f,-.07f,.03f); p.lean=std::clamp(m.ay*.0040f,-.11f,.11f);
         return p;
     }
@@ -229,6 +264,13 @@ struct Garage {
         const XMVECTOR road=XMQuaternionRotationRollPitchYaw(-p.roadPitch,p.yaw,-p.roadRoll);
         const XMVECTOR body=XMQuaternionMultiply(XMQuaternionRotationRollPitchYaw(-p.pitch,0,p.roll),road);
         const XMVECTOR at=XMVectorSet(float(p.x),p.y,float(p.z),0);
+        if(auto &below=*s.objects.GetComponent(cars[index].ground); below.IsRenderable()) {
+            below.color.w=std::max(p.rest,.01f);
+            auto &tr=*s.transforms.GetComponent(cars[index].ground);
+            XMStoreFloat4(&tr.rotation_local,road);
+            XMStoreFloat3(&tr.translation_local,at+XMVector3Rotate(XMVectorSet(0,.026f,0,0),road));
+            tr.SetDirty();
+        }
         for(size_t k=0;k<parts.size();k++) {
             const int g=parts[k].group;
             const P c=pivot(g);
@@ -247,7 +289,10 @@ struct Garage {
             XMStoreFloat3(&tr.translation_local,where);
             tr.SetDirty();
             if(g>=WheelFL && g<=WheelRR && parts[k].tint==0) s.objects.GetComponent(id)->emissiveColor={p.heat,p.heat,p.heat,1};
-            if(parts[k].tint==3) {const float on=p.braking?1.f:.06f; s.objects.GetComponent(id)->emissiveColor={on,on,on,1};}
+            // The tail lamps glow whenever the headlights burn.
+            if(parts[k].tint==3) {const float on=p.braking?1.f:p.beams?.30f:.06f; s.objects.GetComponent(id)->emissiveColor={on,on,on,1};}
+            // The lamp pods are only fitted for the dark.
+            if(parts[k].tint==4) s.objects.GetComponent(id)->SetRenderable(cars[index].shown && p.beams);
         }
     }
 };

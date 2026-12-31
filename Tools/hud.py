@@ -251,6 +251,7 @@ def icons() -> dict[str, Image.Image]:
     out['sound'] = make(lambda line, arc, fill: (fill((5, 18), (13, 18), (24, 8), (24, 40), (13, 30), (5, 30)), arc(24, 24, 9, -48, 48), arc(24, 24, 17, -48, 48)))
     out['display'] = make(lambda line, arc, fill: (arc(24, 31, 19, 180, 360), line((24, 31), (34, 19)), arc(24, 31, 3.5, fill=True)))
     out['weather'] = make(lambda line, arc, fill: (arc(24, 24, 8), [line((24+14*cos(k*pi/4), 24+14*sin(k*pi/4)), (24+19*cos(k*pi/4), 24+19*sin(k*pi/4))) for k in range(8)]))
+    out['lamp'] = make(lambda line, arc, fill: (line((20, 10), (20, 38)), arc(20, 24, 14, 90, 270), [line((27, y), (42, y+3)) for y in (11, 19.7, 28.3, 37)]))
     out['blur'] = make(lambda line, arc, fill: (arc(32, 24, 10), [line((4+d, y), (19, y)) for y, d in ((15, 5), (24, 0), (33, 5))]))
     out['picture'] = make(lambda line, arc, fill: (line((5, 9), (43, 9), (43, 39), (5, 39), (5, 9)), line((5, 35), (17, 22), (26, 31), (32, 25), (43, 35)), arc(33, 17, 3.2, fill=True)))
     out['window'] = make(lambda line, arc, fill: [line((24+a*18, 24+b*7), (24+a*18, 24+b*15), (24+a*9, 24+b*15)) for a in (-1, 1) for b in (-1, 1)])

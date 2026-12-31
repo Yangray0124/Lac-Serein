@@ -50,6 +50,11 @@ struct Race {
     // Seconds since the message appeared, negative while it waits.
     float noteAge=0;
     bool paused=false,muted=false,back=false,automatic=false,help=true,guide=true;
+    // Headlights: by themselves in the dark and in the wet, always, or never.
+    int beams=0;
+    const Mood *mood=nullptr;
+    std::vector<Entity> beam;
+    bool lit() const {return beams==1 || (beams==0 && mood && (mood->night>0 || mood->wet>0));}
     // Loudness from 0 to 10, and how much of the display is drawn: all, only place and speed, nothing.
     int loud=8,shown=0;
     // Seconds since the player crossed the last line, the side of the road where the camera waits, and the speed of time.
@@ -90,10 +95,11 @@ struct Race {
         size_t found=0;
         for(size_t k=0;k<s.objects.GetCount();k++) {
             const auto &o=s.objects[k];
+            if(o.IsNotVisibleInMainCamera()) continue;
             const auto *m=s.meshes.GetComponent(o.meshID);
             const auto *name=s.names.GetComponent(o.meshID);
             if(!m || !name || (name->name!="Village sector" && name->name.find("Raceway")==std::string::npos)) continue;
-            for(auto &part:m->subsets) for(uint32_t i=0;i+2<part.indexCount;i+=3) {
+            for(auto &part:detailed(*m)) for(uint32_t i=0;i+2<part.indexCount;i+=3) {
                 P v[3];
                 for(int j=0;j<3;j++) v[j]=m->vertex_positions[m->indices[part.indexOffset+i+j]];
                 auto at=around.find(key(v[0].x,v[0].z));
@@ -131,6 +137,10 @@ struct Race {
         track.smooth();
         return found;
     }
+    // The parts of a mesh without their coarser levels.
+    static std::vector<wi::scene::MeshComponent::MeshSubset> detailed(const wi::scene::MeshComponent &m) {
+        return {m.subsets.begin(),m.subsets_per_lod?m.subsets.begin()+m.subsets_per_lod:m.subsets.end()};
+    }
     // Everything a car can hit within 330 m of the road, cut at the height of its body: what was built, rocks and trunks.
     size_t obstacles(const Scene &s,const Vegetation &plants) {
         constexpr float cell=48;
@@ -152,7 +162,7 @@ struct Race {
             const auto *name=s.names.GetComponent(s.meshes.GetEntity(k));
             if(!name || (name->name!="Village sector" && name->name.find("Raceway")==std::string::npos)) continue;
             const auto &m=s.meshes[k];
-            for(auto &part:m.subsets) for(uint32_t i=0;i+2<part.indexCount;i+=3) {
+            for(auto &part:detailed(m)) for(uint32_t i=0;i+2<part.indexCount;i+=3) {
                 P v[3];
                 for(int j=0;j<3;j++) v[j]=m.vertex_positions[m.indices[part.indexOffset+i+j]];
                 const float ux=v[1].x-v[0].x,uy=v[1].y-v[0].y,uz=v[1].z-v[0].z,wx=v[2].x-v[0].x,wy=v[2].y-v[0].y,wz=v[2].z-v[0].z;
@@ -180,10 +190,12 @@ struct Race {
         size_t found=0;
         for(size_t k=0;k<s.objects.GetCount();k++) {
             const auto &o=s.objects[k];
+            if(o.IsNotVisibleInMainCamera()) continue;
             const auto *m=s.meshes.GetComponent(o.meshID);
             const auto *name=s.names.GetComponent(o.meshID),*own=s.names.GetComponent(s.objects.GetEntity(k));
             if(!m || !name || m->vertex_positions.empty()) continue;
-            if(own && own->name=="Outcrop") {
+            if(own && (own->name=="Outcrop" || own->name=="Prop")) {
+                const bool prop=own->name=="Prop";
                 const auto *t=s.transforms.GetComponent(s.objects.GetEntity(k));
                 const auto world=t->GetLocalMatrix();
                 if(around.find(key(t->translation_local.x,t->translation_local.z))==around.end()) continue;
@@ -193,14 +205,14 @@ struct Race {
                     XMStoreFloat3(&p,XMVector3Transform(XMLoadFloat3(&m->vertex_positions[i]),world));
                     const float up=p.y-track.ground(p.x,p.z);
                     // The car rolls over low stones.
-                    if(up<.5f || up>1.3f) continue;
-                    track.rest.add(p.x,p.z,.16f);
+                    if(up<(prop?.28f:.5f) || up>1.3f) continue;
+                    track.rest.add(p.x,p.z,prop?.08f:.16f);
                     found++;
                 }
                 continue;
             }
             if(name->name!="Village sector" && name->name.find("Raceway")==std::string::npos) continue;
-            for(auto &part:m->subsets) for(uint32_t i=0;i+2<part.indexCount;i+=3) {
+            for(auto &part:detailed(*m)) for(uint32_t i=0;i+2<part.indexCount;i+=3) {
                 P v[3];
                 for(int j=0;j<3;j++) v[j]=m->vertex_positions[m->indices[part.indexOffset+i+j]];
                 const float wide=std::max({hypotf(v[0].x-v[1].x,v[0].z-v[1].z),hypotf(v[1].x-v[2].x,v[1].z-v[2].z),hypotf(v[2].x-v[0].x,v[2].z-v[0].z)});
@@ -272,7 +284,9 @@ struct Race {
         };
         // First what stands there anyway, then the race equipment, which must keep clear of it.
         walls(s);
+        Kit::load(s);
         raceway.create(s,route,track);
+        Kit::place(s);
         lamps=raceway.lamps;
         track.high.assign(track.high.size(),9.3f);
         track.low.assign(track.low.size(),-9.3f);
@@ -282,6 +296,14 @@ struct Race {
         for(int i=0;i<most;i++) garage.show(s,garage.add(s,i),false);
         // The ghost is one more car, see-through.
         garage.show(s,garage.add(s,0,true),false);
+        // Only the player's lamps throw shadows.
+        for(int i=0;i<most;i++) {
+            beam.push_back(Lighting::spot(s,"Headlights",{0,-50,0},{0,-50,1},{1,.97f,.93f},i?110.f:170.f,38,37));
+            auto &light=*s.lights.GetComponent(beam[i]);
+            light.SetCastShadow(i==0);
+            light.forced_shadow_resolution=1024;
+            Circuit::map(s.materials.Create(beam[i]),Garage::Mat::BASECOLORMAP,"Beam.png");
+        }
         arrow(s);
         fx.create(s);
         fx.clear(s,track);
@@ -337,6 +359,7 @@ struct Race {
         phase=Off;
         tempo=1;
         for(int i=0;i<=most;i++) garage.show(s,i,false);
+        for(auto id:beam) s.lights.GetComponent(id)->intensity=0;
         for(auto id:lamps) s.objects.GetComponent(id)->SetRenderable(false);
         fx.clear(s,track);
         for(auto id:line) s.objects.GetComponent(id)->SetRenderable(false);
@@ -690,12 +713,57 @@ struct Race {
         }
         cam.UpdateCamera();
     }
-    void draw(Scene &s) {
-        for(size_t k=0;k<field.size();k++) garage.place(s,int(k),Garage::pose(field[k].car));
+    // Tells the shaders where the car is, see Focus.hlsli. Height in steps of 5 cm, the direction as a share of a full turn behind the point.
+    static void focus(Scene &s,float x,float y,float z,float way) {
+        const float turn=way/6.2831853f;
+        s.weathers[0].rain_color={0,floorf(y*20)+std::min(turn-floorf(turn),.998f),x,z};
+    }
+    void draw(Scene &s,Lighting &lights) {
+        // Light is told in shares of the lamps along the road, which are as bright as the picture needs them. By day headlights hardly count.
+        const bool on=lit();
+        const float dark=mood?std::max({mood->flood,mood->night*.25f,.02f}):.02f;
+        for(size_t k=0;k<field.size();k++) {
+            auto pose=Garage::pose(field[k].car);
+            pose.beams=on;
+            garage.place(s,int(k),pose);
+            auto &light=*s.lights.GetComponent(beam[k]);
+            // The engine packs candela into 16 bits, and 65504 is the most it can hold.
+            const float full=(k?34000.f:56000.f)*dark;
+            float power=full;
+            // Whoever follows closely would paint the car ahead white. An eye gets used to that and this picture does not, so the lamps give way.
+            for(size_t j=0;on && j<field.size();j++) if(j!=k) {
+                const float u=float(field[j].car.x-pose.x),v=float(field[j].car.z-pose.z),ahead=u*sinf(pose.yaw)+v*cosf(pose.yaw)-Machine::nose,off=fabsf(u*cosf(pose.yaw)-v*sinf(pose.yaw));
+                if(ahead<0 || ahead>90) continue;
+                const float gap=std::max(ahead-Machine::tail,1.f);
+                power=std::min(power,full/(1+full/(gap*gap*24*dark)*(1-ramp(.8f,2.6f,off-gap*.10f))));
+            }
+            // The road throws light forward at such a flat angle that whoever looks into the lamps would see it white.
+            const float front=float(eye.x-pose.x)*sinf(pose.yaw)+float(eye.z-pose.z)*cosf(pose.yaw),away=std::max(sqrtf(float((eye.x-pose.x)*(eye.x-pose.x)+(eye.z-pose.z)*(eye.z-pose.z))),.1f);
+            power*=1-.88f*ramp(.45f,.90f,front/away)*ramp(3,7,away)*(1-ramp(160,320,away));
+            light.intensity=on?power:0;
+            // From the height of the nose the road would hardly be lit at all. A place above it shows more of the road.
+            if(on) Lighting::point(s,beam[k],Garage::fix(pose,{0,1.5f,2.6f}),Garage::fix(pose,{0,1.5f,42.6f}));
+            const float x=float(eye.x-pose.x),z=float(eye.z-pose.z);
+            if(x*x+z*z>1500*1500) continue;
+            // Glow of the lamps, for whoever looks into them.
+            auto shine=[&](P at,float way,P tone,float size,float power) {
+                const P p=Garage::fix(pose,at),q=Garage::fix(pose,{at.x,at.y,at.z+way});
+                const P d{eye.x-p.x,eye.y-p.y,eye.z-p.z};
+                const float l=std::max(sqrtf(d.x*d.x+d.y*d.y+d.z*d.z),.1f),c=(d.x*(q.x-p.x)+d.y*(q.y-p.y)+d.z*(q.z-p.z))/l;
+                if(c>0) lights.moving.push_back({p,tone,size,power*(.06f*c+.94f*powf(c,way>0?7.f:2.5f))});
+            };
+            const float show=dark<.1f?.35f:1;
+            for(float side:{-1.f,1.f}) {
+                if(on) shine({side*Garage::headlamp.x,Garage::headlamp.y,Garage::headlamp.z},1,{1,.97f,.93f},.62f,.55f*show);
+                if(on || pose.braking) shine({side*Garage::strip.x,Garage::strip.y,Garage::strip.z},-1,{1,.030f,.012f},.34f,(pose.braking?.22f:.035f)*show);
+            }
+            if(on || pose.braking) shine(Garage::tail,-1,{1,.030f,.012f},.42f,(pose.braking?.34f:.05f)*show);
+        }
+        for(size_t k=field.size();k<beam.size();k++) s.lights.GetComponent(beam[k])->intensity=0;
         if(!field.empty()) {
             const auto &c=me().car;
-            // Game/Blur.hlsli keeps the car and the ground around it sharp. Rain is not in use, so its colour carries the place.
-            s.weathers[0].rain_color={float(c.x),c.y,float(c.z),c.yaw};
+            // Game/Blur.hlsli keeps the car and the ground around it sharp.
+            focus(s,float(c.x),c.y,float(c.z),c.yaw);
             garage.around(s,track.lap(c.at.s)/track.length()*96);
         }
         // The helmet fills the view from inside.
@@ -828,29 +896,33 @@ struct Race {
 
     // Slow motion while the car crosses the line and passes the camera.
     static float slowed(float t) {return 1-.76f*ramp(0,.2f,t)*(1-ramp(2.3f,3.2f,t));}
-    void update(Scene &s,runtime::Input &input,float dt,const Pointer &mouse) {
+    void update(Scene &s,runtime::Input &input,float dt,const Pointer &mouse,Lighting &lights) {
         dt=std::min(dt,.1f);
         orbitGuard();
         if(phase!=Done || paused) tempo=1;
         wi::renderer::SetGameSpeed(tempo);
-        if(phase==Off) {sound.volume=0; s.weathers[0].rain_color={0,-9999,0,0}; return;}
+        if(phase==Off) {sound.volume=0; focus(s,0,-499,0,0); return;}
         if(paused) {
             // The picture stands still below the page of Pages.h.
             if(phase==Menu) camera(dt);
             fx.quiet(s);
-            draw(s);
+            draw(s,lights);
             noise(dt);
             return;
         }
         if(input.taps['M']) muted=!muted;
         if(input.taps['L']) guide=!guide;
+        if(input.taps['H']) {
+            beams=lit()?2:1;
+            say(lit()?"HEADLIGHTS ON":"HEADLIGHTS OFF",1.6f);
+        }
         message=std::max(0.f,message-dt);
         noteAge+=dt;
         if(phase==Menu) {
             menu(s,input,mouse);
             if(phase==Off) {noise(dt); return;}
             camera(dt);
-            draw(s);
+            draw(s,lights);
             noise(dt);
             return;
         }
@@ -859,7 +931,7 @@ struct Race {
             tempo=slowed(after);
             const bool enter=pressed(input,VK_RETURN,wi::input::GAMEPAD_BUTTON_XBOX_A);
             const auto *hit=board && mouse.click?mouse.under():nullptr;
-            if(board && (enter || (hit && hit->id==touchNext))) {open(s); camera(dt); draw(s); return;}
+            if(board && (enter || (hit && hit->id==touchNext))) {open(s); camera(dt); draw(s,lights); return;}
             if(board && (pressed(input,'R',wi::input::GAMEPAD_BUTTON_XBOX_X) || (hit && hit->id==touchAgain))) {begin(s); return;}
             // The results wait until the car has passed. Enter brings them at once.
             if(enter) after=std::max(after,4.61f);
@@ -879,7 +951,7 @@ struct Race {
         const auto &c=me().car;
         wrong=!c.wild && (cosf(wrapAngle(c.yaw-c.at.yaw))*c.speed<-4 || cosf(wrapAngle(c.yaw-c.at.yaw))<-.5f)?wrong+dt:0;
         camera(dt);
-        draw(s);
+        draw(s,lights);
         noise(dt);
     }
     void orbitGuard() {if(orbit>6.2831853f) orbit-=6.2831853f;}

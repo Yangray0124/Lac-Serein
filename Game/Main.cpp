@@ -11,6 +11,7 @@
 #include <runtime/SurfaceLayers.h>
 #include <cstdio>
 #include <chrono>
+#include <numeric>
 #include <sstream>
 #include <runtime/Runtime.h>
 using namespace DirectX;
@@ -41,11 +42,16 @@ struct Viewer final : runtime::View
     struct Shot { std::string name; XMFLOAT3 eye,at; float clock=-1; };
     std::vector<Shot> shots;
     bool survey=false,bench=false,continuous=false,profile=false;
+    // laptest quick measures ten stretches of 270 m instead of the lap. Each starts with frames for the scene to settle, which do not count.
+    bool quick=false;
+    static constexpr int stretch=140,settling=50;
+    std::array<std::vector<float>,10> spans;
     bool pipelineReady=false;
     std::ofstream timings;
     std::chrono::steady_clock::time_point last;
     bool clouds = false;
     alpine::Moods moods;
+    alpine::Lighting lighting;
     // Mood changes happen behind a short fade: 1 to 0 darkens, 0 to -1 brightens again.
     float fade=-1;
     size_t nextMood=0;
@@ -86,6 +92,7 @@ struct Viewer final : runtime::View
             {"sound","SOUND","Engines, tyres, wind and signals.",loud,[this] {return race.muted?0:race.loud;},[this](int v) {race.muted=v==0; if(v) race.loud=v;},true},
             {"display","DISPLAY","Full: with map and running order. Small: place and speed only.",{"FULL","SMALL","OFF"},[this] {return race.shown;},[this](int v) {race.shown=v;}},
             {"weather","WEATHER","Time of day, light and wind. The same as the key T.",weather,[this] {return int(fade>0?nextMood:moods.current);},[this](int v) {changeMood(v);},false,false},
+            {"lamp","HEADLIGHTS","Auto: they burn at night, at dusk and in the wet. The key H switches them.",{"AUTO","ON","OFF"},[this] {return race.beams;},[this](int v) {race.beams=v;}},
             {"blur","MOTION BLUR","Streaks at high speed.",{"ON","OFF"},[this] {return getMotionBlurEnabled()?0:1;},[this](int v) {setMotionBlurEnabled(v==0);}},
             {"picture","PICTURE","Sharp: full resolution. Smooth: more frames a second, a little softer.",{"SHARP","SMOOTH"},[this] {return fast?1:0;},[this](int v) {wi::graphics::GetDevice()->WaitForGPU(); sharpen(v==0);},false,false},
             {"window","WINDOW","The same as Alt and Enter.",{"FULL SCREEN","WINDOW"},[this] {return window && (GetWindowLongPtrW(window,GWL_STYLE)&WS_CAPTION)==WS_CAPTION?1:0;},[this](int) {PostMessageW(window,WM_SYSKEYDOWN,VK_RETURN,0);},false,false}};
@@ -189,7 +196,7 @@ struct Viewer final : runtime::View
         moods.attach(*scene,boats.paint);
         for(auto *group:{&route.shaded,&alpine::Scenery::shaded,&plants.shaded})
             for(auto id:*group) moods.attach(*scene,id);
-        moods.lamps=alpine::Scenery::lamps;
+        lighting.create(*scene);
         size_t firstMood=0;
         for(size_t i=0;i<moods.list.size();++i) if(wi::arguments::HasArgument(moods.list[i].name)) firstMood=i;
         moods.apply(*scene,*this,firstMood);
@@ -201,7 +208,7 @@ struct Viewer final : runtime::View
         if(survey) hud=false;
         continuous=wi::arguments::HasArgument("tourtest");
         bench=continuous || wi::arguments::HasArgument("laptest");
-        if(bench) { hud=false; route.touring=true; }
+        if(bench) { hud=false; route.touring=true; quick=wi::arguments::HasArgument("quick"); }
 
         forestCheck=wi::arguments::HasArgument("forestcheck");
         roadside=!forestCheck && wi::arguments::HasArgument("roadside");
@@ -229,8 +236,10 @@ struct Viewer final : runtime::View
             for(size_t i=0;all && i<scene->meshes.GetCount();i++) {
                 auto &m=scene->meshes[i];
                 auto *title=scene->names.GetComponent(scene->meshes.GetEntity(i));
-                if(!title || m.subsets_per_lod || m.vertex_uvset_0.empty() || title->name.find("Meadow")!=std::string::npos) continue;
-                for(auto &part:m.subsets) {
+                const bool built=title && title->name=="Village sector";
+                if(!title || (m.subsets_per_lod && !built) || m.vertex_uvset_0.empty() || m.vertex_colors.empty() || title->name.find("Meadow")!=std::string::npos) continue;
+                for(size_t q=0;q<(m.subsets_per_lod?m.subsets_per_lod:m.subsets.size());q++) {
+                    auto &part=m.subsets[q];
                     auto *name=scene->names.GetComponent(part.materialID);
                     char text[24]{};
                     if(name) snprintf(text,sizeof text,"%s",name->name.c_str());
@@ -341,6 +350,7 @@ struct Viewer final : runtime::View
         }
         if(route.touring) {
             if(continuous) route.travel=readyFrames>150?route.travel+32.f*std::min(dt,.08f):0.f;
+            else if(quick) {const int k=std::max(int(readyFrames)-150,0); route.travel=std::min(k/stretch,9)*route.arc.back()/10+std::max(k%stretch-settling,0)*3.f;}
             else if(bench) route.travel=readyFrames>150?(readyFrames-150)*3.f:0.f;
             else route.travel=fmodf(route.travel+32.f*std::min(dt,.08f),route.arc.back());
             fly.pos=route.sample(route.travel);
@@ -349,12 +359,14 @@ struct Viewer final : runtime::View
             fly.pitch=atan2f(p.y-fly.pos.y,15.f)-.034f;
             fly.update(*camera,{},0);
         } else if(race.phase==alpine::Race::Off) fly.update(*camera,paged?runtime::Input{}:input,dt);
-        race.update(*scene,input,dt,pages.pointer);
+        race.mood=&moods.list[moods.current];
+        race.update(*scene,input,dt,pages.pointer,lighting);
         display.update(race,dt);
         pages.settle();
         pages.hide=!pages.open && race.phase>alpine::Race::Menu && !(race.phase==alpine::Race::Done && race.board);
         if(race.phase!=alpine::Race::Off) race.apply(*camera,fly);
         flags.update(*scene,dt*pace,fly.pos);
+        lighting.update(*scene,moods.list[moods.current],fly.pos,racing && !race.field.empty()?XMFLOAT3{float(race.me().car.x),race.me().car.y,float(race.me().car.z)}:fly.pos);
         if (foliage && trees) {
             auto mode=alpine::Vegetation::TreeView::Auto;
             // Two views, one with the sun behind the camera and one against it.
@@ -379,6 +391,7 @@ struct Viewer final : runtime::View
         if(!pipelineReady) return;
         flags.upload(*scene);
         race.fx.upload(*scene);
+        lighting.upload(*scene);
         wi::RenderPath3D::Render();
     }
     void Compose(wi::graphics::CommandList cmd) const override
@@ -459,12 +472,34 @@ struct Viewer final : runtime::View
                     PostMessage(h,WM_CLOSE,0,0);
                     return;
                 }
-                timings.exceptions(std::ios::failbit|std::ios::badbit);
-                timings.open(continuous?"tour.csv":"lap.csv");
-                timings<<"metres,ms\n";
+                if(!quick) {
+                    timings.exceptions(std::ios::failbit|std::ios::badbit);
+                    timings.open(continuous?"tour.csv":"lap.csv");
+                    timings<<"metres,ms\n";
+                }
                 last=Clock::now();
             } else if(readyFrames>150) {
                 auto now=Clock::now();
+                if(quick) {
+                    const int k=int(readyFrames)-151;
+                    if(k<stretch*10) {
+                        // The next frames stand still, so the capture costs the numbers nothing.
+                        if(profile && k%stretch==stretch-1) runtime::capture(("profile-"+std::to_string(k/stretch)+".jpg").c_str());
+                        if(k%stretch>settling) spans[k/stretch].push_back(std::chrono::duration<float,std::milli>(now-last).count());
+                        last=now;
+                        return;
+                    }
+                    float sum=0;
+                    for(auto &v:spans) {
+                        const float mean=std::accumulate(v.begin(),v.end(),0.f)/v.size();
+                        log<<"stretch "<<mean<<" ms"<<std::endl;
+                        sum+=mean/10;
+                    }
+                    log<<"quick lap "<<sum<<" ms, FPS "<<1000/sum<<std::endl;
+                    bench=route.touring=false;
+                    PostMessage(h,WM_CLOSE,0,0);
+                    return;
+                }
                 timings<<route.travel<<","<<std::chrono::duration<double,std::milli>(now-last).count()<<"\n";
                 last=now;
                 // Pass timings are drawn on screen. Captures stall, so never use these laps as benchmarks.
