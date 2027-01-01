@@ -4,7 +4,7 @@ A fictional Swiss alpine circuit for Windows x64, to look around or to race on.
 
 ## Play
 
-Download LacSerein.zip from the releases of this repository, unpack the whole folder and start `Play.cmd`. Nothing has to be installed. `Play smoother.cmd` draws at two thirds of the size and gives more frames a second. The first start takes a minute or two.
+Download LacSerein.zip from the [releases](https://github.com/Yangray0124/Lac-Serein/releases), unpack the whole folder and start `Play.cmd`. Nothing has to be installed. `Play smoother.cmd` draws at two thirds of the size and gives more frames a second. The first start takes a minute or two.
 
 It needs Windows 10 or 11, 64 bit, and a graphics card with DirectX 12. On an RTX 4060 Laptop a race runs at about 40 frames a second in 1920 x 1080.
 
@@ -14,7 +14,13 @@ The program is not signed, so Windows may warn about an unknown publisher. Choos
 
 1. Install Git, Python 3 and Visual Studio 2022 Build Tools with MSVC x64, the Windows SDK, CMake 3.26 or newer and Ninja.
 2. `pip install numpy scipy pillow shapely opencv-python`
-3. Clone this repository and the Engine repository into the same folder. The second one has to be called Engine.
+3. Clone both repositories into the same folder. The second one has to be called Engine.
+
+   ```
+   git clone https://github.com/Yangray0124/Lac-Serein.git
+   git clone https://github.com/Yangray0124/lac-serein-engine.git Engine
+   ```
+
 4. Run build.cmd in Engine once. It fetches Wicked Engine.
 5. Run build.cmd here, then run.cmd. The first build also makes the terrain, plants and pictures.
 
