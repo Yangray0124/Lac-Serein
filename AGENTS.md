@@ -63,3 +63,5 @@ run-performance.cmd 啟用 upscale，run.cmd 保留原生解析度。Game/Main.c
 夜間照明：Tools/lamps.py 決定燈桿位置並寫出 Lamps.bin，Game/Lighting.h 只把鏡頭 340 公尺內的燈做成真的光源，更遠的由 Tools/daylight.py 烘進 Sun-*.png 的綠、藍色版。FULL（16）與 260、340 公尺這三個數字在 lamps.py、Lighting.h 與 SurfacePolicy.hlsli 要一致。引擎的光強度上限是 65504，超過會溢位。夜間檢查用 racetest night。
 
 效能用 racetest pace 量（Game/PaceTest.h，寫法見 README.md），瓶頸在顯示卡。使用者要幀率，但不接受畫面細節變少。比較前後版本時著色器也要是各自的版本，兩個執行檔共用 Build/shaders，曾因此把少畫了山壁貼圖的畫面當成原版，量出假的 70 FPS。暫時的測試開關不可留在使用者會玩的執行檔裡，也不可借用引擎預設不為 0 的欄位（weather.stars 預設 0.5）。會改變大小的文字用 Brush::text 的 grow 縮放，不可逐格改字級，引擎會每格重畫字形，一格多花約 20 ms。比賽用到的大字由 Hud::warm 先準備好。
+
+發行用 python -B Tools/package.py，會把 Build 裡遊戲要讀的檔案包成 Build/LacSerein.zip（附 Play.cmd、C++ 執行檔元件、授權與作者）。先編譯並啟動過一次，讓編好的著色器一起放進去。新增遊戲要讀的資料夾時要加進 PARTS。包好後解壓到專案外的資料夾試跑，viewer.log 的 missing 要是 0。

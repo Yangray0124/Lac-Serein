@@ -5,3 +5,8 @@
 /Assets/Generated/
 /build.log
 __pycache__/
+# The first map and its sky, kept on this computer only
+/Assets/Terrain/
+/Assets/kloofendal_2k.hdr
+/map.glb
+/run-lake271.cmd

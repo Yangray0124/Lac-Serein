@@ -16,7 +16,7 @@ Phase 2.6.1 由 Game/Vegetation.h 在場景更新前調度。草地改由 Game/M
 Phase 2.7 Tools/foliage.py 自 Assets/Vegetation 製作近景松枝、草葉和樹皮的顏色與法線貼圖。近樹兩個材質分區，遠樹維持簡化模型。run.cmd 指向 LakeViewer27.exe。開場與 F8 固定在 (96, 50, -67)，Home 保留全景。
 賽道規劃沿主湖岸環繞一圈，預留俯視圖下方陸地斷口作跨水橋位。後續先量測高程、坡度及橋台位置，尚未生成道路與橋梁。
 2.7.1 Build/Lake271 存放獨立地形與植被資料，run.cmd 使用 LakeViewer271.exe。低坡限制平滑，草叢使用 32 種固定模型，30 m 內取最近 2048 叢。Tools/audit_slopes.py 檢查低坡局部高度差。
-目前主線為 Lac Serein，流程見 AGENTS.md。新圖用 Tools/serein.py 與 Game/Circuit.h。舊版保留 Build/Lake271 和 run-lake271.cmd。
+目前主線為 Lac Serein，流程見 AGENTS.md。新圖用 Tools/serein.py 與 Game/Circuit.h。舊版的地形、天空、map.glb、run-lake271.cmd 與 Build/Lake271 只留在本機，不納入 Git，建置也不需要。
 
 ## 比賽資料
 

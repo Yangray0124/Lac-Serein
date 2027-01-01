@@ -1,6 +1,26 @@
 # Lac Serein
 
-A fictional Swiss alpine circuit for Windows x64, to look around or to race on. Run build.cmd with the sibling Engine checkout in place, then run.cmd. The local run-lake271.cmd launcher uses the retained legacy build. The old executable is not rebuilt by this target.
+A fictional Swiss alpine circuit for Windows x64, to look around or to race on.
+
+## Play
+
+Download LacSerein.zip from the releases of this repository, unpack the whole folder and start `Play.cmd`. Nothing has to be installed. `Play smoother.cmd` draws at two thirds of the size and gives more frames a second. The first start takes a minute or two.
+
+It needs Windows 10 or 11, 64 bit, and a graphics card with DirectX 12. On an RTX 4060 Laptop a race runs at about 40 frames a second in 1920 x 1080.
+
+The program is not signed, so Windows may warn about an unknown publisher. Choose More info, then Run anyway.
+
+## Build
+
+1. Install Git, Python 3 and Visual Studio 2022 Build Tools with MSVC x64, the Windows SDK, CMake 3.26 or newer and Ninja.
+2. `pip install numpy scipy pillow shapely`
+3. Clone this repository and the Engine repository into the same folder. The second one has to be called Engine.
+4. Run build.cmd in Engine once. It fetches Wicked Engine.
+5. Run build.cmd here, then run.cmd. The first build also makes the terrain, plants and pictures.
+
+`python -B Tools/package.py` packs the built game into Build/LacSerein.zip for a release.
+
+## Looking around
 
 R starts or pauses the 32 m/s camera tour. B toggles motion blur. G toggles the grading LUT. Home shows the panorama, F4 visits the bridge, F8 restores (96,50,-67), F11 faces south from the north shore. F5 adds volumetric clouds over the photographic sky.
 
@@ -78,18 +98,6 @@ Tools, furniture, planters and parked cars are [Poly Haven models](Assets/Props/
 
 Maple, birch and beech leaves are cut from [ambientCG scans](Assets/Leaves/README.md), also CC0. Tree sway follows the frequencies measured by Moore and Maguire (2004), Natural sway frequencies and damping ratios of trees, Trees 18.
 
-## Previous lake viewer
-
-# Lake Viewer
-
-Windows x64 scene application. Keep the Runtime checkout in ../Engine and run its build.cmd once to fetch Wicked Engine. Install Python 3 with NumPy, Pillow, SciPy and Shapely. Run build.cmd here to compile LakeViewer and bake terrain, then run run.cmd. For another SDK location pass -DENGINE_DIR=<absolute-path> to CMake.
-
-The game owns all source images, model files, environment presets and UI. The original map.glb is flat and unused. The original vehicle models are reserved for a later stage.
-
-WASD flies, Q/E moves down/up, left or right drag looks around, wheel adjusts speed and Shift accelerates. Home resets the camera. F1 toggles labels, F2 shows wireframe, F3 toggles height colors. Escape exits. No collision yet.
-
-Build/LakeViewer271.exe dx12 alwaysactive verify runs the 300-frame visual checks and exits. The preview argument writes AlpineLake.jpg. The first launch compiles shaders.
-
 ## Surface preview
 
 F4 moves to the shore at 6 m/s. Home restores the aerial view and 90 m/s. Verification saves shore.jpg after the camera reset check. Wait for first-run shader compilation before comparing views.
@@ -115,8 +123,6 @@ Phase 2.6 adds procedural conifers across the main terrain and a grass test patc
 Phase 2.6.1 replaces the shoreline-only grass test. Meadows stream across eligible terrain on the 5 km map. Close fir branches load progressively after teleporting. Grass is modelled blade by blade to 330 m from the camera. Each blade fades at a distance of its own, and so does each tree. Run python -B Tools/validate_plants.py after building. Keep the Build data files alongside the matching executable.
 
 Phase 2.7 starts at (96, 50, -67). F8 returns to this view, Home retains the panorama and F4 selects the shore. See Assets/Vegetation/README.md for the foliage sources.
-
-Phase 2.7.1 uses Build/Lake271 for the terrain and plant placement data. F11 visits the reported camera position with an estimated viewing angle. F9 toggles grass and F10 toggles trees. F7 remains the master toggle.
 
 Reference tile widths from Poly Haven in metres are asphalt_02 3, rock_face_03 2.7, aerial_grass_rock 15, gravelly_sand 2.5, snow_02 2. Stochastic projection varies scale per tile. Run python -B Tools/measure_vehicle.py to measure the local GLB. The circuit uses a 12 m paved width and a 1.55 m touring camera.
 The landscape pass uses shrubs and ferns built from leafy sprays, with wind. F9 toggles meadow, loose stones and shrubs, F10 toggles woodland and orchards. Real-world references for layout only are Bönigen–Iseltwald, Spiez, Habkern and Brienz on interlaken.swiss. No reference photographs are shipped.
