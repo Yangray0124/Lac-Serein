@@ -13,7 +13,7 @@ The program is not signed, so Windows may warn about an unknown publisher. Choos
 ## Build
 
 1. Install Git, Python 3 and Visual Studio 2022 Build Tools with MSVC x64, the Windows SDK, CMake 3.26 or newer and Ninja.
-2. `pip install numpy scipy pillow shapely`
+2. `pip install numpy scipy pillow shapely opencv-python`
 3. Clone this repository and the Engine repository into the same folder. The second one has to be called Engine.
 4. Run build.cmd in Engine once. It fetches Wicked Engine.
 5. Run build.cmd here, then run.cmd. The first build also makes the terrain, plants and pictures.
