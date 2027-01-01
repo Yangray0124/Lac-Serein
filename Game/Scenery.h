@@ -313,6 +313,8 @@ struct Scenery : Carpentry {
             return data;
         };
         Batches batches;
+        // The lake with its houses, barns and piers.
+        auto lakeside=[&] {
         auto houses=read("Serein/Houses.bin",5);
         for(size_t i=0;i<houses.size();i+=5)
             chalet({m,{houses[i],houses[i+2],houses[i+1]},houses[i+3],houses[i+4],&batches},int(i/5));
@@ -462,6 +464,8 @@ struct Scenery : Carpentry {
                 for(float lateral:{-5.6f,5.6f}) f.box(21+side*1.62f,-5,lateral,.23f,6.31f,.23f,timber,Timber);
             }
         }
+        };
+        if(Map::alps()) lakeside();
         Crags::create(scene,route);
         P white{.86f,.86f,.79f},black{.018f,.024f,.028f},red{.84f,.033f,.012f};
         float nextPost=16,nextSign=40,nextLamp=15;
@@ -472,9 +476,9 @@ struct Scenery : Carpentry {
             if(route.arc[i]>=nextPost) {
                 nextPost+=40;
                 for(float side:{-1.f,1.f}) {
-                    if(side>0 && (fabsf(route.arc[i]-900)<23 || fabsf(route.arc[i]-8970)<23 || fabsf(route.arc[i]-1920)<36)) continue;
-                    auto f=frame(7.35f*side);
-                    if(i<92 || i>=route.line.size()-92 || (route.arc[i]>3835 && route.arc[i]<4075)) continue;
+                    if(Map::alps() && side>0 && (fabsf(route.arc[i]-900)<23 || fabsf(route.arc[i]-8970)<23 || fabsf(route.arc[i]-1920)<36)) continue;
+                    auto f=frame((7.35f-Track::slim)*side);
+                    if(Map::alps()?i<92 || i>=route.line.size()-92 || (route.arc[i]>3835 && route.arc[i]<4075):route.above(i) || route.above((i+2)%route.line.size())) continue;
                     // A hollow post with a rounded back and a slanted top, the band and the reflector set into it.
                     const float in=-side;
                     std::vector<XMFLOAT2> rim;
@@ -504,7 +508,7 @@ struct Scenery : Carpentry {
                 if(fabsf(turn)>.27f) {
                     nextSign=route.arc[i]+31;
                     float sign=turn>0?1.f:-1.f;
-                    auto f=frame(-8.5f*sign);
+                    auto f=frame((Track::slim-8.5f)*sign);
                     // A folded sheet on a galvanised tube in a concrete socket, held by two clamps.
                     rod(f,{0,-.6f,0},{0,2.24f,0},.038f,zinc);
                     lathe(f,0,0,{{.16f,-.5f},{.16f,.03f},{.13f,.06f},{.04f,.07f}},{.36f,.36f,.34f},Plain,14);
@@ -524,7 +528,7 @@ struct Scenery : Carpentry {
             }
             if(route.arc[i]>=nextLamp) {
                 nextLamp+=30;
-                if(i>=90 && i<route.line.size()-90) continue;
+                if(!Map::alps() || (i>=90 && i<route.line.size()-90)) continue;
                 auto f=frame(6.55f);
                 // A tapered mast with its door and a bowed arm.
                 for(int k=0;k<3;k++) rod(f,{0,2.05f*k,0},{0,2.05f*(k+1),0},.085f-.012f*k,black);

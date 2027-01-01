@@ -14,6 +14,7 @@ Floats = NDArray[np.float64]
 Flags = NDArray[np.bool_]
 REACH, STEEP, SHORE, DROP = 23., .52, .7, 5.5     # Metres looked at beside the road, slope, height above the lake, height below the road.
 OPEN, SHUT, RAMP = 70., 45., 9.                   # Shortest opening, shortest rail and the length of its end.
+GRID = 100                                        # Road points before and behind the first one that always have a rail.
 SHELTERS: tuple[tuple[float, float], ...] = ((3630, 4110),)
 
 
@@ -59,7 +60,7 @@ def main(folder: Path) -> None:
         high = map_coordinates(land, [z/step+cells/2-.5, x/step+cells/2-.5], order=1)
         rise = np.diff(high, axis=1)/1.25
         free: Flags = (np.abs(rise).max(1) < STEEP) & (high.min(1) > SHORE) & (high.min(1)-line[:, 1] > -DROP) & (np.abs(high[:, 0]-line[:, 1]) < 1.2)
-        free[:100] = free[-100:] = False
+        free[:GRID] = free[-GRID:] = False
         for a, b in SHELTERS:
             free[(run > a) & (run < b)] = False
         fixed = ~free

@@ -85,7 +85,8 @@ struct Raceway {
             };
             const float a=rise(i),b=rise(i+1);
             const P clean=i%2?P{.52f,.035f,.022f}:P{.70f,.69f,.64f};
-            constexpr float x[]={5.53f,5.72f,6.12f,6.33f,6.34f},y[]={.024f,.036f,.036f,.020f,-.05f};
+            const float in=Track::slim,x[]={5.53f-in,5.72f-in,6.12f-in,6.33f-in,6.34f-in};
+            constexpr float y[]={.024f,.036f,.036f,.020f,-.05f};
             for(int k=0;k<4;k++) {
                 auto up=[&](int j,float h) {return j<4?.020f+(y[j]-.020f)*h:y[j];};
                 // Wheels that cut the corner blacken the paint, unevenly from block to block.
@@ -102,8 +103,9 @@ struct Raceway {
             Circuit::coat(m,p(s0,v0),p(s0,v1),p(s1,v0),p(s1,v1),tone);
         };
         // Chequered band across the road, three rows of half-metre squares.
-        for(int j=0;j<3;j++) for(int k=0;k<21;k++)
-            patch(track.start+.5f*j,track.start+.5f*(j+1),-5.25f+.5f*k,-4.75f+.5f*k,(j+k)%2?P{.80f,.79f,.73f}:P{.030f,.030f,.031f},.022f);
+        const float in=Track::slim;
+        for(int j=0;j<3;j++) for(int k=0;k<21-int(4*in);k++)
+            patch(track.start+.5f*j,track.start+.5f*(j+1),in-5.25f+.5f*k,in-4.75f+.5f*k,(j+k)%2?P{.80f,.79f,.73f}:P{.030f,.030f,.031f},.022f);
         for(int k=0;k<12;k++) {
             const float nose=track.start-7-8.f*k+2.95f,v=k%2?2.6f:-2.6f;
             patch(nose,nose+.14f,v-1.45f,v+1.45f,white);
@@ -654,7 +656,8 @@ struct Raceway {
     void arch(float s,int number) {
         Frame f=at(s);
         constexpr int n=26;
-        constexpr float r=.62f,wide=8.2f;
+        constexpr float r=.62f;
+        const float wide=8.2f-Track::slim;
         auto centre=[&](int k) {
             // Upright legs with a flat bow on top.
             const float a=3.14159265f*k/n,c=cosf(a),q=sinf(a);
@@ -709,8 +712,8 @@ struct Raceway {
                 const float s=c.from-(150-50*j)+14;
                 if(track.lap(s-before.apex)>track.length()/2 || track.lap(s-before.to)>track.length()/2) continue;
                 Frame f=at(track.lap(s),0);
-                const float v=out*(edge(s)<8?std::max(edge(s)+1.15f,7.6f):8.2f);
-                if(edge(s)>6.6f && edge(s)<9) continue;
+                const float in=Track::slim,v=out*(edge(s)<8-in?std::max(edge(s)+1.15f,7.6f-in):8.2f-in);
+                if(edge(s)>6.6f-in && edge(s)<9-in) continue;
                 f.box(-.05f,-.6f,v,.09f,2.6f,.09f,steel);
                 f.box(0,.95f,v,.05f,1.40f,1.06f,dark);
                 const float x=j*256.f+2;
@@ -720,11 +723,12 @@ struct Raceway {
             for(float sign:signs) {
                 const float s=sign+15.6f;
                 if(s<c.from-10 || s>c.to+20) continue;
-                if(edge(s-3)>6.6f || edge(s)>6.6f || edge(s+3)>6.6f) continue;
-                const P spot=track.place(s,out*7.75f);
+                const float in=Track::slim;
+                if(edge(s-3)>6.6f-in || edge(s)>6.6f-in || edge(s+3)>6.6f-in) continue;
+                const P spot=track.place(s,out*(7.75f-in));
                 if(track.ground && fabsf(track.ground(spot.x,spot.z)-road->line[track.index(s)].y)>.9f) continue;
                 Frame f=at(track.lap(s),0);
-                board(f,0,.92f,out*7.75f,4,1,-out,sponsor(int(k)),true);
+                board(f,0,.92f,out*(7.75f-in),4,1,-out,sponsor(int(k)),true);
             }
         }
     }
@@ -734,11 +738,13 @@ struct Raceway {
         kerbs(track);
         grid(track);
         gantry(s,track);
-        for(int k=0;k<3;k++) {stand(stands[k],k); crowd(s,k);}
-        control();
-        barrier(196,506,8.62f,true);
-        for(int k=0;k<6;k++) tent(s,k);
-        flags(track);
+        if(Map::alps()) {
+            for(int k=0;k<3;k++) {stand(stands[k],k); crowd(s,k);}
+            control();
+            barrier(196,506,8.62f,true);
+            for(int k=0;k<6;k++) tent(s,k);
+            flags(track);
+        }
         arch(track.split[0],1); arch(track.split[1],2);
         corners(track);
         masts();

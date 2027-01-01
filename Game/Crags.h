@@ -83,17 +83,18 @@ struct Crags {
             float shade=.92f+.09f*sinf(angle*15);
             obj.color={shade,shade*.98f,shade*.94f,1};
         };
-        std::ifstream in("Serein/Crags.bin",std::ios::binary|std::ios::ate);
+        std::ifstream in(Map::own("Crags.bin"),std::ios::binary|std::ios::ate);
         in.exceptions(std::ios::badbit|std::ios::failbit);
         auto bytes=std::streamoff(in.tellg());
-        if(bytes<=0 || bytes%28 || bytes>56000) throw std::runtime_error("Bad crag list");
+        // Only the first circuit has scanned rocks in its land.
+        if(bytes<(Map::alps()?1:0) || bytes%28 || bytes>56000) throw std::runtime_error("Bad crag list");
         in.seekg(0);
         for(int i=0;i<bytes/28;i++) {
             float a[7];
             in.read((char*)a,sizeof(a));
             place({a[0],a[1],a[2]},a[3],a[4],a[6]);
         }
-        std::ifstream verge("Serein/Stones.bin",std::ios::binary|std::ios::ate);
+        std::ifstream verge(Map::own("Stones.bin"),std::ios::binary|std::ios::ate);
         verge.exceptions(std::ios::badbit|std::ios::failbit);
         bytes=std::streamoff(verge.tellg());
         if(bytes<=0 || bytes%16 || bytes>160000) throw std::runtime_error("Bad stone list");

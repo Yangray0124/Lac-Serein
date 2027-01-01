@@ -6,11 +6,13 @@
 #include "Mood.h"
 #include "Cliffs.h"
 #include "Cableway.h"
+#include "Momiji.h"
 #include "RaceTest.h"
 #include "PaceTest.h"
 #include "Hud.h"
 #include "PagesTest.h"
 #include "Film.h"
+#include "Curtain.h"
 #include <runtime/SurfaceLayers.h>
 #include <cstdio>
 #include <chrono>
@@ -66,13 +68,17 @@ struct Viewer final : runtime::View
     float moodTime=0;
     bool look=false;
     size_t lookFirst=0,lookLast=0;
+    // No weather reaches the garage. It changes when the camera is outside again.
+    int wanted=-1;
     void changeMood(size_t index) {
+        if(race.hall.shown) {wanted=int(index%moods.list.size()); return;}
         if(fade>0) return;
         nextMood=index%moods.list.size();
         fade=1;
         moodTime=0;
     }
     alpine::Circuit route;
+    alpine::Momiji maple;
     alpine::Vegetation plants;
     bool foliage = true, trees = true, grass = true;
     bool showRate=true;
@@ -113,18 +119,31 @@ struct Viewer final : runtime::View
             {"camera","CAMERA","Where the race is seen from. The same as the key C.",{alpine::Race::views,alpine::Race::views+alpine::Race::Views},[this] {return int(race.view);},[this](int v) {race.view=alpine::Race::View(v);}},
             {"sound","SOUND","Engines, tyres, wind and signals.",loud,[this] {return race.muted?0:race.loud;},[this](int v) {race.muted=v==0; if(v) race.loud=v;},true},
             {"display","DISPLAY","Full: with map and running order. Small: place and speed only.",{"FULL","SMALL","OFF"},[this] {return race.shown;},[this](int v) {race.shown=v;}},
-            {"weather","WEATHER","Time of day, light and wind. The same as the key T.",weather,[this] {return int(fade>0?nextMood:moods.current);},[this](int v) {changeMood(v);},false,false},
+            {"weather","WEATHER","Time of day, light and wind. The same as the key T.",weather,[this] {return race.sky();},[this](int v) {changeMood(v);},false,false},
             {"lamp","HEADLIGHTS","Auto: they burn at night, at dusk and in the wet. The key H switches them.",{"AUTO","ON","OFF"},[this] {return race.beams;},[this](int v) {race.beams=v;}},
             {"blur","MOTION BLUR","Streaks at high speed.",{"ON","OFF"},[this] {return getMotionBlurEnabled()?0:1;},[this](int v) {setMotionBlurEnabled(v==0);}},
             {"picture","QUALITY",std::string("Auto chooses what suits this graphics card: ")+std::array{"low","medium","high"}[alpine::Quality::fitting]+". Grass, trees and textures follow at the next start.",{"AUTO","LOW","MEDIUM","HIGH"},[] {return alpine::Quality::chosen;},[this](int v) {wi::graphics::GetDevice()->WaitForGPU(); alpine::Quality::choose(v); sharpen();}},
             {"window","WINDOW","The same as Alt and Enter.",{"FULL SCREEN","WINDOW"},[this] {return window && (GetWindowLongPtrW(window,GWL_STYLE)&WS_CAPTION)==WS_CAPTION?1:0;},[this](int) {PostMessageW(window,WM_SYSKEYDOWN,VK_RETURN,0);},false,false},
             {"rate","FPS","Pictures a second, in the upper right corner of the race.",{"ON","OFF"},rate,setRate}};
+        for(auto &m:moods.list) {auto &name=race.skies.emplace_back(m.name); for(char &c:name) c=char(toupper(c));}
+        race.sky=[this] {return wanted>=0?wanted:int(fade>0?nextMood:moods.current);};
+        race.weather=[this](int v) {changeMood(v);};
         pages.act=[this](alpine::Pages::Act a) {
             using Act=alpine::Pages;
             if(a==Act::Begin) {route.touring=false; race.open(*scene);}
             if(a==Act::Restart) race.begin(*scene);
             if(a==Act::Lobby) race.open(*scene);
             if(a==Act::Tour) race.close(*scene);
+        };
+        // The program ends and wWinMain starts it again with the other circuit.
+        race.leave=[this] {
+            pages.land=race.land;
+            pages.write();
+            travel=race.land;
+            wish=race.wishes();
+            boxed=window && (GetWindowLongPtrW(window,GWL_STYLE)&WS_CAPTION)==WS_CAPTION;
+            raise(travel,!boxed);
+            PostMessageW(window,WM_CLOSE,0,0);
         };
     }
     // Everything in the scene by name: how many there are, how many are drawn, how many the lake shows and how many may cast a shadow.
@@ -259,15 +278,39 @@ struct Viewer final : runtime::View
             {"1280x720",size(2/3.f)},
             {"nearly all pixels",size(.12f)}};
     }
+    // The circuit to start again with, or -1, in a window or not.
+    int travel=-1;
+    bool boxed=false;
+    // The menu of the program before this one, which had loaded the other circuit. The race begins without asking again.
+    std::string wish;
+    // The picture of the circuit, as a window of its own while nothing can be drawn and then over the scene until that is ready.
+    alpine::Curtain curtain;
+    float opening=1;
+    std::string heading() const {return wish.empty()?std::string(alpine::Map::now().region):race.summary();}
+    void raise(int land,bool whole) {
+        const auto text=travel<0?heading():race.summary();
+        curtain.open(std::filesystem::path(std::string(alpine::Map::at(land).folder)+"/Poster.jpg").wstring(),whole,{text.begin(),text.end()},L"LOADING");
+    }
     void home()
     {
         fly.speed = 90;
+        if(!alpine::Map::alps()) {fly.pos={-350,420,-1700}; fly.yaw=.12f; fly.pitch=-.20f; return;}
         fly.pos = {-420, 545, -1800};
         fly.yaw = .24f;
         fly.pitch = -.27f;
     }
+    // A little above the road, looking along it.
+    void beside(float metres,float side,float speed)
+    {
+        // Asked for before the road is loaded. start() asks again.
+        if(route.line.empty()) return;
+        const size_t i=std::lower_bound(route.arc.begin(),route.arc.end(),metres)-route.arc.begin();
+        const auto p=route.at(i,side,2.4f),q=route.at(i+30,side,2.4f);
+        fly.pos=p; fly.yaw=atan2f(q.x-p.x,q.z-p.z); fly.pitch=atan2f(q.y-p.y,hypotf(q.x-p.x,q.z-p.z)); fly.speed=speed;
+    }
     void lakeStart()
     {
+        if(!alpine::Map::alps()) {beside(alpine::Map::now().slim+40,7,30); return;}
         fly.pos = {96, 50, -67};
         fly.yaw = .12f;
         fly.pitch = -.038f;
@@ -275,6 +318,7 @@ struct Viewer final : runtime::View
     }
     void shoreline()
     {
+        if(!alpine::Map::alps()) {beside(1905,-3.5f,6); return;}
         fly.pos = {-95, 18.3f, -1132};
         fly.pitch = -0.12f;
         fly.yaw = 1.23f;
@@ -282,7 +326,11 @@ struct Viewer final : runtime::View
     }
     void Load() override
     {
+        curtain.belong();
         wi::renderer::SetOcclusionCullingEnabled(true);
+        alpine::Map::start(unattended(),alpine::Pages::file,[](const char *word) {return wi::arguments::HasArgument(word);});
+        alpine::Track::narrow(alpine::Map::narrow());
+        race.land=pages.land=alpine::Map::chosen;
         alpine::Quality::start(unattended(),alpine::Pages::file);
         profile=wi::arguments::HasArgument("profile");
         if(profile) wi::profiler::SetEnabled(true);
@@ -316,12 +364,15 @@ struct Viewer final : runtime::View
         // Films and tests run beside other programs. What a stage of the loading leaves behind goes back to Windows before the next one.
         const bool spare=wi::arguments::HasArgument("film") || wi::arguments::HasArgument("racetest") || wi::arguments::HasArgument("pages");
         const auto rest=[spare] {if(spare) alpine::Film::rest();};
-        terrain.createIndexed(*scene, "Serein/Land.tri");
+        const bool alps=alpine::Map::alps();
+        terrain.createIndexed(*scene,alpine::Map::own("Land.tri").c_str());
         route.load();
-        transit.load();
-        transit.grade(*scene->meshes.GetComponent(terrain.meshID));
-        transit.open(*scene->meshes.GetComponent(terrain.meshID));
-        sectors.create(*scene,terrain,transit.anchors(route.line));
+        if(alps) {
+            transit.load();
+            transit.grade(*scene->meshes.GetComponent(terrain.meshID));
+            transit.open(*scene->meshes.GetComponent(terrain.meshID));
+        }
+        sectors.create(*scene,terrain,alps?transit.anchors(route.line):route.line);
         if (terrain.peak != 1000.f)
             throw std::runtime_error("Expected summit at 1000 m");
         layers.bind(*scene->materials.GetComponent(terrain.materialID),
@@ -329,7 +380,7 @@ struct Viewer final : runtime::View
         alpine::Quality::mark(*scene->materials.GetComponent(terrain.materialID));
         rest();
         cliffs.create(*scene,terrain.materialID);
-        ridges.create(*scene,"Serein/Ridges.bin");
+        ridges.create(*scene,alpine::Map::own("Ridges.bin").c_str());
         alpine::Quality::pare(*scene,ridges.meshID);
         auto &outer = *scene->materials.GetComponent(ridges.materialID);
         outer.userdata = scene->materials.GetComponent(terrain.materialID)->userdata;
@@ -342,14 +393,17 @@ struct Viewer final : runtime::View
         rest();
         route.create(*scene);
         alpine::Scenery::create(*scene,route);
+        if(!alps) maple.create(*scene,route);
         rest();
-        alpine::Districts::create(*scene,route);
-        rest();
-        shore.create(*scene,route);
-        railway.create(*scene,transit);
-        cableway.create(*scene,transit,route);
-        boats.create(*scene);
-        rest();
+        if(alps) {
+            alpine::Districts::create(*scene,route);
+            rest();
+            shore.create(*scene,route);
+            railway.create(*scene,transit);
+            cableway.create(*scene,transit,route);
+            boats.create(*scene);
+            rest();
+        }
         plants.create(*scene,route);
         rest();
         race.create(*scene,route,plants);
@@ -359,12 +413,14 @@ struct Viewer final : runtime::View
         for(auto id:{terrain.materialID,ridges.materialID,alpine::Crags::material}) moods.attach(*scene,id);
         moods.attachRock(*scene,terrain.materialID);
         for(auto id:{terrain.materialID,ridges.materialID}) moods.attachBlocks(*scene,id);
-        moods.attach(*scene,boats.paint);
+        if(alps) moods.attach(*scene,boats.paint);
         for(auto *group:{&route.shaded,&alpine::Scenery::shaded,&plants.shaded})
             for(auto id:*group) moods.attach(*scene,id);
         lighting.create(*scene);
+        alpine::Moods::separate(*scene,race.hall.things);
         size_t firstMood=0;
         for(size_t i=0;i<moods.list.size();++i) if(wi::arguments::HasArgument(moods.list[i].name)) firstMood=i;
+        if(const int asked=race.obey(wish);asked>=0) firstMood=std::min(size_t(asked),moods.list.size()-1);
         moods.apply(*scene,*this,firstMood);
         // look captures one mood, look with moods captures them all.
         look=wi::arguments::HasArgument("look");
@@ -434,6 +490,7 @@ struct Viewer final : runtime::View
         raceTest.on=wi::arguments::HasArgument("racetest");
         alpine::Quality::finish(*scene);
         canvas_.load();
+        if(!alpine::Map::alps()) lakeStart();
         prepare();
         pages.readOnly=unattended();
         pages.read();
@@ -443,6 +500,8 @@ struct Viewer final : runtime::View
             film.weather=[this](const std::string &name) {for(size_t k=0;k<moods.list.size();k++) if(moods.list[k].name==name && k!=moods.current) {wi::graphics::GetDevice()->WaitForGPU(); moods.apply(*scene,*this,k);}};
             film.trains=[this](float t) {railway.time=cableway.time=t;};
         }
+        race.staged=(!raceTest.on || wi::arguments::HasArgument("garage") || wi::arguments::HasArgument("travel")) && !film.on;
+        race.waiting=race.obey(wish)>=0;
         if(wi::arguments::HasArgument("race") || raceTest.on || film.on) race.open(*scene);
         preview = wi::arguments::HasArgument("preview");
         verify = wi::arguments::HasArgument("verify");
@@ -494,7 +553,7 @@ struct Viewer final : runtime::View
         if(racing) taps[VK_HOME]=taps[VK_F4]=taps[VK_F8]=taps[VK_F11]=false;
         if(taps[VK_HOME] || taps[VK_F4] || taps[VK_F8] || taps[VK_F11]) route.touring=false;
         if(!racing && taps['R']) route.touring=!route.touring;
-        if(taps['T']) changeMood(moods.current+1);
+        if(taps['T']) changeMood(race.sky()+1);
         if(taps['Y']) {autoMood=!autoMood; moodTime=0;}
         if(autoMood && (moodTime+=dt)>75) changeMood(moods.current+1);
         if(fade>-1 && !film.on) {
@@ -505,6 +564,14 @@ struct Viewer final : runtime::View
                 moods.apply(*scene,*this,nextMood);
             }
         }
+        if(wanted>=0 && !race.hall.shown) {
+            const int next=wanted;
+            wanted=-1;
+            if(race.phase==alpine::Race::Menu && size_t(next)!=moods.current) {
+                wi::graphics::GetDevice()->WaitForGPU();
+                moods.apply(*scene,*this,next);
+            } else if(size_t(next)!=moods.current) changeMood(next);
+        }
         if(!racing && taps['B']) setMotionBlurEnabled(!getMotionBlurEnabled());
         if(!racing && taps['G']) setColorGradingEnabled(!getColorGradingEnabled());
         if (taps[VK_HOME])
@@ -514,15 +581,17 @@ struct Viewer final : runtime::View
         if (taps[VK_F7]) foliage=!foliage;
         if (taps[VK_F9]) grass=!grass;
         if (taps[VK_F10]) trees=!trees;
-        railway.update(*scene,dt*pace);
-        cableway.update(*scene,dt*pace);
-        boats.update(*scene,dt*pace,fly.pos);
+        if(alpine::Map::alps()) {
+            railway.update(*scene,dt*pace);
+            cableway.update(*scene,dt*pace);
+            boats.update(*scene,dt*pace,fly.pos);
+        }
         if(taps[VK_F7] || taps[VK_F9]) for(auto id:shore.plants) scene->objects.GetComponent(id)->SetRenderable(foliage && grass);
         if (taps[VK_F7] || taps[VK_F9] || taps[VK_F10])
             plants.visible(*scene,foliage && trees,foliage && grass);
         if (taps[VK_F11]) {
             fly.pos={92,380,720};
-            fly.yaw=2.7f;
+            fly.yaw=alpine::Map::alps()?2.7f:3.5f;
             fly.pitch=-.31f;
             fly.speed=35;
         }
@@ -577,6 +646,11 @@ struct Viewer final : runtime::View
         if(race.phase!=alpine::Race::Off) race.apply(*camera,fly);
         range=wi::profiler::BeginRangeCPU("Game: flags");
         flags.update(*scene,dt*pace,fly.pos);
+        // The garage is darker than the land, and its tubes must not fog the picture.
+        const bool indoors=race.hall.shown && race.phase==alpine::Race::Menu;
+        setEyeAdaptionKey(indoors?.125f:moods.list[moods.current].key);
+        setBloomThreshold(indoors?3.6f:2.f);
+        if(!alpine::Map::alps()) maple.tick(*scene,fly.pos,race.hall.shown && race.phase==alpine::Race::Menu);
         wi::profiler::EndRange(range);
         range=wi::profiler::BeginRangeCPU("Game: lights");
         lighting.update(*scene,moods.list[moods.current],fly.pos,racing && !race.field.empty()?XMFLOAT3{float(race.me().car.x),race.me().car.y,float(race.me().car.z)}:fly.pos);
@@ -617,10 +691,9 @@ struct Viewer final : runtime::View
     void Compose(wi::graphics::CommandList cmd) const override
     {
         if(!pipelineReady) {
-            wi::font::Params loading(32,42,34);
-            loading.style=canvas_.leaning;
-            wi::font::Draw("Lac Serein   /   Preparing scenery",loading,cmd);
-            alpine::Hud::warm({canvas_,cmd,GetLogicalWidth(),GetLogicalHeight(),pages.pointer});
+            const alpine::Brush brush(canvas_,cmd,GetLogicalWidth(),GetLogicalHeight(),pages.pointer);
+            alpine::Hud::warm(brush);
+            alpine::Hud::poster(brush,alpine::Map::chosen,1,heading(),"LOADING");
             return;
         }
         wi::RenderPath3D::Compose(cmd);
@@ -635,6 +708,7 @@ struct Viewer final : runtime::View
         if(hud && showRate && race.phase!=alpine::Race::Off && !film.on) alpine::Hud::rate(brush,pictures);
         if(hud && race.phase==alpine::Race::Off && !pages.open) tour(brush);
         pages.draw(brush,race,input);
+        alpine::Hud::poster(brush,alpine::Map::chosen,opening,heading(),"LOADING");
     }
     // The few words over the free flight. All keys are listed behind Escape.
     void tour(const alpine::Brush &b) const
@@ -643,9 +717,9 @@ struct Viewer final : runtime::View
         const auto dim=alpine::Brush::faded(C::white,.80f);
         b.veil("haze",-190,-170,760,470,.36f,.62f);
         b.veil("haze",-260,900,1560,330,.30f,.55f);
-        b.text(48,38,17,"A L P I N E    /    0 2",C::mint,alpine::Brush::Left,.08f);
-        b.text(46,60,46,"Lac Serein",C::white,alpine::Brush::Left,.08f);
-        b.text(48,122,18,height?"ELEVATION    /    0 - 1,000 M":"SWISS ALPS    /    9.57 KM",dim);
+        b.text(48,38,17,alpine::Map::alps()?"A L P I N E    /    0 2":"T O U G E    /    0 3",C::mint,alpine::Brush::Left,.08f);
+        b.text(46,60,46,alpine::Map::now().name,C::white,alpine::Brush::Left,.08f);
+        b.text(48,122,18,height?std::string("ELEVATION    /    0 - 1,000 M"):std::string(alpine::Map::now().region)+"    /    "+alpine::Map::now().length,dim);
         b.text(48,150,18,moods.list[moods.current].label+(autoMood?"    /    changing":""),dim);
         char line[160];
         snprintf(line,sizeof line,"%d FPS    /    X %.0f    Y %.0f    Z %.0f m    /    %.0f m/s",pictures,fly.pos.x,fly.pos.y,fly.pos.z,route.touring?32.f:fly.speed);
@@ -658,24 +732,36 @@ struct Viewer final : runtime::View
         x=b.hint(x,1010,{"W","A","S","D"},"FLY");
         b.hint(x,1010,{"F1"},"HIDE THIS");
     }
-    unsigned readyFrames = 0;
+    unsigned readyFrames = 0,waited = 0;
+    wi::jobsystem::context nudge;
     void afterFrame(HWND h, std::ostream &log) override
     {
         auto &taps = input.taps;
         auto &keys = input.keys;
         window=h;
         pages.attach(h);
+        // The program draws by itself now.
+        if(travel<0 && frames>=3) curtain.close();
         if(pages.quitting) {PostMessage(h,WM_CLOSE,0,0); return;}
         // Wicked publishes finished pipelines on EVENT_THREAD_SAFE_POINT
         // at the beginning of the next frame. Never draw meshes before it.
         if(!pipelineReady) {
+            // A worker of the engine can miss the call for the last job of a burst and would sleep for ever. Empty jobs wake all of them.
+            if(++waited%180==0) {
+                nudge.priority=wi::jobsystem::Priority::Low;
+                for(uint32_t k=wi::jobsystem::GetThreadCount(nudge.priority);k>0;k--) wi::jobsystem::Execute(nudge,[](wi::jobsystem::JobArgs) {});
+            }
             if(!wi::renderer::IsPipelineCreationActive()) {
                 pipelineReady=true;
+                if(waited>=180) log<<"shader workers were woken after "<<waited<<" frames"<<std::endl;
                 log<<"pipeline ready after "<<frames<<" loading frames, "<<GetTickCount64()/1000.-born<<" s"<<std::endl;
             }
             return;
         }
         ++readyFrames;
+        // Trees and shadows near the camera need a moment. Tests look at the scene at once.
+        if(readyFrames>45 || unattended()) opening=std::max(0.f,opening-(unattended()?1.f:std::min(1/std::max(fps,20.f),.05f)*2.2f));
+        if(race.waiting && travel<0 && readyFrames>45) {race.waiting=false; race.begin(*scene);}
         if(bench) {
             using Clock=std::chrono::steady_clock;
             if(readyFrames==30) {
@@ -846,6 +932,27 @@ struct Viewer final : runtime::View
                     paceTest.start(race,*scene);
                 }
                 if(readyFrames>262 && !paceTest.step(race,log)) PostMessage(h,WM_CLOSE,0,0);
+                return;
+            }
+            if(wi::arguments::HasArgument("travel")) {
+                // First the way out of the garage to the other circuit, then, in the program that this one starts, the arrival there.
+                if(wish.empty()) {
+                    if(readyFrames==200) {race.land=(alpine::Map::chosen+1)%alpine::Map::Places; race.mode=alpine::Race::Duel; race.laps=2; race.level=0; race.team=4; changeMood(moods.list.size()-1);}
+                    if(readyFrames==260) runtime::capture("travel-menu.jpg");
+                    if(readyFrames==262) input.taps[VK_RETURN]=true;
+                    if(race.card>=1 && race.leaving>0 && !race.waiting) runtime::capture("travel-card.jpg");
+                } else {
+                    for(auto [at,name]:{std::pair{44,"travel-wait.jpg"},std::pair{70,"travel-fade.jpg"},std::pair{300,"travel-grid.jpg"}}) if(readyFrames==at) runtime::capture(name);
+                    if(readyFrames==302) {
+                        log<<"arrived: "<<alpine::Map::now().name<<", "<<race.summary()<<", car "<<race.team<<", weather "<<moods.list[moods.current].name<<", phase "<<race.phase<<", hall "<<race.hall.shown<<std::endl;
+                        PostMessage(h,WM_CLOSE,0,0);
+                    }
+                }
+                return;
+            }
+            if(wi::arguments::HasArgument("garage")) {
+                if(readyFrames==200) race.sound.record();
+                if(readyFrames>262 && !raceTest.garage(race,input,log)) PostMessage(h,WM_CLOSE,0,0);
                 return;
             }
             if(readyFrames==260) runtime::capture("race-menu.jpg");
@@ -1085,7 +1192,42 @@ struct Viewer final : runtime::View
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR args, int)
 {
     static Viewer view;
-    return runtime::run(L"Lac Serein   /   Terrain Preview", view, args);
+    wchar_t path[MAX_PATH];
+    GetModuleFileNameW(nullptr,path,MAX_PATH);
+    std::filesystem::current_path(std::filesystem::path(path).parent_path());
+    wi::arguments::Parse(args);
+    // Loading takes longer than Windows waits before it calls a program hung and covers its windows.
+    DisableProcessWindowsGhosting();
+    {
+        std::wistringstream words(args);
+        for(std::wstring word;words>>word;) if(word.rfind(L"wish=",0)==0) view.wish.assign(word.begin()+5,word.end());
+    }
+    if(!Viewer::unattended() || wi::arguments::HasArgument("travel")) {
+        alpine::Map::start(Viewer::unattended(),alpine::Pages::file,[](const char *word) {return wi::arguments::HasArgument(word);});
+        view.raise(alpine::Map::chosen,wi::arguments::HasArgument("fullscreen"));
+    }
+    const int result=runtime::run(L"Lac Serein   /   Alpine Grand Prix", view, args);
+    if(view.travel<0) return result;
+    // The same words as before, with the other circuit and what the menu said.
+    std::wistringstream words(args);
+    std::wstring line=L"\""+std::wstring(path)+L"\"";
+    for(std::wstring word;words>>word;) if(word!=L"race" && word!=L"serein" && word!=L"momiji" && word!=L"fullscreen" && word.rfind(L"wish=",0)) line+=L" "+word;
+    if(!view.boxed) line+=L" fullscreen";
+    for(const char *c=alpine::Map::at(view.travel).word;;c++) {
+        if(c==alpine::Map::at(view.travel).word) line+=L" race ";
+        if(!*c) break;
+        line+=wchar_t(*c);
+    }
+    line+=L" wish="+std::wstring(view.wish.begin(),view.wish.end());
+    STARTUPINFOW info{sizeof(info)};
+    PROCESS_INFORMATION started{};
+    if(!CreateProcessW(path,line.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&info,&started)) return 1;
+    AllowSetForegroundWindow(started.dwProcessId);
+    alpine::Curtain::handOver(started.dwProcessId);
+    view.curtain.close();
+    // Taking the scene apart piece by piece takes half a minute and holds the memory that the next circuit needs. Everything is written already.
+    TerminateProcess(GetCurrentProcess(),result);
+    return result;
 }
 
 

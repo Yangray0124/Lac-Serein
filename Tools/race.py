@@ -21,6 +21,10 @@ LIFT, DRAG = .5*1.12*2.5, .5*1.12*1.22
 POWER, TOP, BRAKE = 540e3, 92.0, 40.0
 
 
+# What the boards say about this circuit.
+NAME, CLUB, LINE = 'LAC SEREIN', 'ALPINE GP', 'ALPINE GRAND PRIX   9.57 KM'
+
+
 def frame(p: Field) -> tuple[Field, Field]:
     """Unit direction and right-hand normal of a closed line in plan."""
     d = np.roll(p, -1, 0)-np.roll(p, 1, 0)
@@ -156,7 +160,7 @@ def boards(folder: Path) -> None:
     white, ink = (240, 240, 234), (16, 20, 26)
     looks = [('VECTOR', (16, 44, 118), white, (240, 180, 30)), ('ORBIT', (238, 238, 232), (200, 28, 30), (20, 24, 30)), ('VELOCE', (186, 22, 24), white, (250, 210, 60)),
              ('APEX', (18, 20, 24), (246, 186, 24), (246, 186, 24)), ('KINETIC', (232, 118, 16), ink, white), ('DYNAMICS', (12, 96, 82), white, (150, 236, 208)),
-             ('LAC SEREIN', (22, 92, 140), white, (150, 214, 232)), ('ALPINE GP', (236, 236, 230), (24, 60, 104), (196, 30, 34))]
+             (NAME, (22, 92, 140), white, (150, 214, 232)), (CLUB, (236, 236, 230), (24, 60, 104), (196, 30, 34))]
     for k, (name, back, tone, mark) in enumerate(looks):
         x, y = k % 2*1024, k//2*256
         draw.rectangle((x, y, x+1023, y+255), fill=back)
@@ -175,7 +179,7 @@ def boards(folder: Path) -> None:
         else:
             draw.rectangle((x, y+206, x+1023, y+228), fill=mark)
             word((x, y-10, x+1024, y+216), name, tone, .62, .25)
-    for row, text in ((1024, 'LAC SEREIN   GRAND PRIX'), (1184, 'ALPINE GRAND PRIX   9.57 KM')):
+    for row, text in ((1024, NAME+'   GRAND PRIX'), (1184, LINE)):
         draw.rectangle((0, row, 2047, row+159), fill=(20, 24, 30))
         checks(0, row, 240, row+160, 40)
         checks(1808, row, 2048, row+160, 40)

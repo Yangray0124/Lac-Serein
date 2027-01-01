@@ -2,6 +2,7 @@
 #include "Car.h"
 #include "Lighting.h"
 #include "Mixer.h"
+#include "Debris.h"
 #include <random>
 
 namespace alpine {
@@ -43,6 +44,7 @@ struct Effects {
     // Tyre smoke or dust behind each rear wheel of the player, and sparks from metal on stone.
     Entity smoke[2]{},sparks{};
     float glow=0,scratch=0;
+    Debris debris;
     std::minstd_rand dice{7};
     float chance() {return std::uniform_real_distribution<float>(0,1)(dice);}
 
@@ -64,6 +66,7 @@ struct Effects {
     }
 
     void create(Scene &s) {
+        debris.create(s,!Map::alps(),Quality::built==Quality::Low?.4f:Quality::built==Quality::Medium?.7f:1.f);
         const auto skin=s.Entity_CreateMaterial("Tyre marks");
         auto &mat=*s.materials.GetComponent(skin);
         Circuit::map(mat,Mat::BASECOLORMAP,"Skid.dds");
@@ -133,15 +136,15 @@ struct Effects {
         auto &e=*s.emitters.GetComponent(sparks);
         e.SetMaxParticleCount(500);
         e.SetVolumeEnabled(true);
-        e.size=.011f; e.random_factor=1; e.life=.42f; e.random_life=1; e.normal_factor=5.5f;
+        e.size=0.0055f; e.random_factor=1; e.life=.42f; e.random_life=1; e.normal_factor=5.5f;
         e.motionBlurAmount=.012f; e.drag=.985f; e.gravity={0,-9.8f,0};
         e.opacityCurveControlPeakStart=0; e.opacityCurveControlPeakEnd=.6f;
         e.count=0;
         auto &spark=*s.materials.GetComponent(sparks);
         picture(spark,"Serein/Mist.png");
         spark.userBlendMode=wi::enums::BLENDMODE_ADDITIVE;
-        spark.SetBaseColor({1,.56f,.20f,1});
-        spark.SetEmissiveColor({1,1,1,14});
+        spark.SetBaseColor({1,.42f,.10f,1});
+        spark.SetEmissiveColor({1,1,1,5});
     }
     static void picture(Mat &m,const char *name) {
         auto &tex=m.textures[Mat::BASECOLORMAP];
@@ -265,6 +268,7 @@ struct Effects {
         old(track);
         show(s);
         quiet(s);
+        debris.clear(s);
     }
     void show(Scene &s) {
         for(auto &q:ring) if(q.fresh) {
@@ -276,6 +280,7 @@ struct Effects {
         for(auto id:{smoke[0],smoke[1],sparks}) s.emitters.GetComponent(id)->count=0;
         s.objects.GetComponent(flameObject)->SetRenderable(false);
         s.lights.GetComponent(light)->intensity=0;
+        debris.quiet(s);
     }
 
     void ignite(Burn &b,float power) {
@@ -333,9 +338,10 @@ struct Effects {
         }
     }
 
-    // One step of the game. The first car is the player's. sound takes the bangs of the exhausts.
-    void update(Scene &s,const Track &track,const std::vector<Machine*> &cars,P eye,float dt,Mixer &sound) {
+    // One step of the game. The first car is the player's. wet is the water on the road, sound takes the bangs of the exhausts.
+    void update(Scene &s,const Track &track,const std::vector<Machine*> &cars,P eye,float wet,float dt,Mixer &sound) {
         if(cars.empty()) return;
+        debris.update(s,track,cars,eye,wet,dt);
         const auto &c=*cars[0];
         for(size_t k=0;k<cars.size() && k<most;k++) mark(track,*cars[k],int(k));
         show(s);
@@ -365,7 +371,7 @@ struct Effects {
         spot.ClearTransform();
         spot.Translate(Garage::fix(Garage::pose(c),{0,.78f,-2.55f}));
 
-        const float v=hypotf(c.speed,c.slide),dust=c.grass*ramp(6,25,v)*(c.gap<.1f);
+        const float v=hypotf(c.speed,c.slide),dust=c.grass*ramp(6,25,v)*(c.gap<.1f)*(1-.8f*wet);
         const auto [vx,vz]=c.velocity(0,0);
         for(int k=0;k<2;k++) {
             auto &e=*s.emitters.GetComponent(smoke[k]);
@@ -405,6 +411,7 @@ struct Effects {
     void upload(const Scene &s) const {
         wi::graphics::CommandList cmd;
         for(auto &c:ring) if(c.fresh>0) {c.fresh--; Lighting::send(*s.meshes.GetComponent(c.mesh),c.at,&c.tone,cmd);}
+        debris.upload(s,cmd);
         if(flameFresh>0) {flameFresh--; Lighting::send(*s.meshes.GetComponent(flameMesh),flameAt,nullptr,cmd);}
     }
 };

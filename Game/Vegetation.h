@@ -71,7 +71,23 @@ struct Vegetation {
         const float y=p.y;
         auto stand=[&](float size,uint32_t salt,float from) {return M::ease(from,from+.16f,patch(p,size,salt));};
         std::array<float,Kinds> chance{};
-        if(orchard) chance={.06f,0,.10f,0,.05f,.30f,.32f,.24f};
+        // The maple pass has other trees under the same numbers, see Tools/momiji_trees.py: cedar, cypress, golden larch, copper beech,
+        // red pine, yellow birch, red and orange maple.
+        if(!Map::alps()) {
+            if(orchard) chance={0,0,0,0,.02f,.07f,.54f,.37f};
+            else {
+                // Planted cedars stand in blocks in the valleys. Above them the wood is mixed, with larch and birch towards the top.
+                const float high=M::ease(170,420,y);
+                chance[Spruce]=.05f+1.9f*stand(240,1,.56f)*(1-high);
+                chance[Fir]=.06f+.9f*stand(170,2,.62f)*(1-.6f*high);
+                chance[Larch]=.06f+1.2f*stand(260,3,.52f)*(.3f+.7f*high);
+                chance[Arolla]=.16f+.7f*stand(190,4,.50f);
+                chance[Pine]=.05f+.6f*stand(150,5,.62f);
+                chance[Birch]=.14f+.8f*stand(160,6,.55f)*(.4f+.6f*high);
+                chance[Maple]=(.34f+.8f*stand(130,7,.50f))*(1-.5f*high);
+                chance[Beech]=.36f+.8f*stand(140,8,.46f);
+            }
+        } else if(orchard) chance={.06f,0,.10f,0,.05f,.30f,.32f,.24f};
         else {
             chance[Spruce]=.85f;
             chance[Fir]=1.0f*stand(260,1,.46f)*(1-M::ease(260,400,y));
@@ -90,7 +106,7 @@ struct Vegetation {
         const auto &group=family[kind];
         unsigned index=group[std::min(size_t(part(2)*group.size()),group.size()-1)];
         // Trees shrink towards the timber line.
-        float scale=(.86f+.28f*part(3))*(1-.28f*M::ease(380,640,y))*(orchard?.72f:1.f);
+        float scale=(.86f+.28f*part(3))*(1-.28f*M::ease(380,640,y))*(orchard && Map::alps()?.72f:1.f);
         const auto &m=models[index];
         if(m.half*m.height*scale>room) {
             // Too wide for this gap. A slim spruce fits next to a road or a roof.
@@ -103,7 +119,7 @@ struct Vegetation {
         return {p,6.283185f*part(7),scale,index,{light*(.88f+.12f*warm),light,light*(1.f-.14f*warm)},swap};
     }
     void load(Scene &s) {
-        std::ifstream in("Vegetation/Trees.bin",std::ios::binary);
+        std::ifstream in(Map::any("Trees.bin","Vegetation"),std::ios::binary);
         in.exceptions(std::ios::failbit|std::ios::badbit);
         char tag[4]; uint32_t n[4];
         in.read(tag,4); in.read(reinterpret_cast<char*>(n),16);
@@ -141,7 +157,7 @@ struct Vegetation {
     static void map(Scene &s,ID id,wi::scene::MaterialComponent::TEXTURESLOT slot,const std::string &name) {
         auto &mat=*s.materials.GetComponent(id);
         auto &tex=mat.textures[slot];
-        tex.name="Vegetation/"+name;
+        tex.name=Map::any(name,"Vegetation");
         tex.resource=wi::resourcemanager::Load(tex.name);
         if(!tex.resource.IsValid() || !tex.resource.GetTexture().IsValid()) throw std::runtime_error("Missing vegetation map: "+tex.name);
         mat.SetDirty();
@@ -154,7 +170,7 @@ struct Vegetation {
         mat.SetDoubleSided(true);
         mat.SetCastShadow(tree);
         mat.SetRoughness(tree?.86f:.77f);
-        mat.SetSubsurfaceScatteringColor({.46f,.69f,.23f});
+        mat.SetSubsurfaceScatteringColor(Map::alps() || !tree?XMFLOAT3{.46f,.69f,.23f}:XMFLOAT3{.86f,.40f,.12f});
         mat.SetSubsurfaceScatteringAmount(tree?.09f:.12f);
         return id;
     }
@@ -194,7 +210,7 @@ struct Vegetation {
         return false;
     }
     static std::vector<Point> points(const std::string &name) {
-        std::ifstream in("Serein/"+name+".bin",std::ios::binary|std::ios::ate);
+        std::ifstream in(Map::own(name+".bin"),std::ios::binary|std::ios::ate);
         in.exceptions(std::ios::failbit|std::ios::badbit);
         auto size=std::streamoff(in.tellg());
         static_assert(sizeof(Point)==12);
@@ -246,18 +262,18 @@ struct Vegetation {
     }
     void create(Scene &s,const Circuit &road) {
         groveSize=Quality::made().grove;
-        for(float d:{900.f,8970.f}) {
+        if(Map::alps()) for(float d:{900.f,8970.f}) {
             size_t i=std::lower_bound(road.arc.begin(),road.arc.end(),d)-road.arc.begin();
             sites.push_back({road.at(i,16.27f,0),25.f});
             plots.push_back({road.at(i,16.27f,0),road.right[i],21.2f,9.7f});
         }
-        for(float d:{535.f,2170.f,4495.f,6920.f,8370.f,980.f,2405.f,6130.f,7735.f,9130.f}) {
+        if(Map::alps()) for(float d:{535.f,2170.f,4495.f,6920.f,8370.f,980.f,2405.f,6130.f,7735.f,9130.f}) {
             size_t i=std::lower_bound(road.arc.begin(),road.arc.end(),d)-road.arc.begin();
             bool stop=d==535 || d==2170 || d==4495 || d==6920 || d==8370;
             sites.push_back({road.at(i,stop?9.6f:-10.65f,0),stop?4.1f:9.f});
             plots.push_back({sites.back().first,road.right[i],stop?2.8f:8.2f,stop?2.f:3.7f});
         }
-        for(size_t i=0;i<road.line.size();i+=4) if(road.arc[i]>3835 && road.arc[i]<4075)
+        for(size_t i=0;Map::alps() && i<road.line.size();i+=4) if(road.arc[i]>3835 && road.arc[i]<4075)
             sites.push_back({road.at(i,0,0),10.f}), plots.push_back({road.at(i,0,0),road.right[i],5,8.6f});
         for(auto &q:Carpentry::floors) plots.push_back({q.at,q.way,q.half,q.deep});
         meadow.create(s,plots);
@@ -291,10 +307,11 @@ struct Vegetation {
             for(auto p:points(name)) {
                 if(check && occupied(p)) continue;
                 float room=orchard?4.8f:30.f;
-                // Crowns stay clear of the 6.85 m wide half of the road.
+                // Crowns stay clear of the 6.85 m wide half of the road. In the maple wood they may reach over its edge.
+                const float clear=Map::alps()?8.4f:7.f-Track::slim;
                 if(check) for(size_t i=0;i<road.line.size();i+=6) {
                     float x=road.line[i].x-p.x, z=road.line[i].z-p.z;
-                    if(x*x+z*z<1100) room=std::min(room,sqrtf(x*x+z*z)-8.4f);
+                    if(x*x+z*z<1100) room=std::min(room,sqrtf(x*x+z*z)-clear);
                 }
                 forest[cellOf(p,groveSize)].trees.push_back(plant(p,orchard,room));
             }

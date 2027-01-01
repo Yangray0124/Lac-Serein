@@ -1,5 +1,6 @@
 #pragma once
 #include "WickedEngine.h"
+#include "Map.h"
 #include <Utility/meshoptimizer/meshoptimizer.h>
 #include <Utility/dds.h>
 #include <dxgi1_4.h>
@@ -175,12 +176,16 @@ struct Quality {
     static void shrink(int widest) {
         namespace fs=std::filesystem;
         std::vector<std::string> names;
-        for(const char *folder:{"Surfaces","Serein","Vegetation"}) for(auto &f:fs::directory_iterator(folder)) {
+        std::vector<std::string> folders{"Surfaces","Serein","Vegetation"};
+        if(Map::now().folder!=folders[1]) folders.push_back(Map::now().folder);
+        for(const auto &folder:folders) for(auto &f:fs::directory_iterator(folder)) {
             const auto end=f.path().extension().string(),name=f.path().filename().string();
             // Letters and signs stay sharp. The second pair of surface pictures is only the source of the first.
             bool skip=end!=".png" && end!=".jpg";
             for(const char *word:{"Hud","Keyboard","Gamepad","Font","Minimap","Grade","-Diffuse","-nor_gl"}) skip|=name.find(word)!=std::string::npos;
-            if(!skip) names.push_back(std::string(folder)+"/"+name);
+            // Pictures of which this circuit has its own.
+            skip|=folder!=Map::now().folder && fs::exists(Map::own(name));
+            if(!skip) names.push_back(folder+"/"+name);
         }
         std::vector<wi::Resource> made(names.size());
         wi::jobsystem::context jobs;

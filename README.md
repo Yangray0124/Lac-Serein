@@ -1,6 +1,6 @@
 # Lac Serein
 
-A fictional Swiss alpine circuit for Windows x64, to look around or to race on.
+Two fictional mountain circuits for Windows x64, to look around or to race on: Lac Serein, 9.57 km around a Swiss lake, and Momiji Pass, 6.77 km of Japanese mountain road among maples.
 
 ![Start of a race in front of the grandstand](Media/start.gif)
 
@@ -55,7 +55,7 @@ Run python -B Tools/validate_serein.py for offline mesh, route and vegetation ch
 
 ## Racing
 
-Press Enter in the viewer, or start with `SereinViewer.exe dx12 race`. The menu offers a race against five cars over 1, 2, 3 or 5 laps, a time trial with the ghost of your best lap, and free driving.
+Press Enter in the viewer, or start with `SereinViewer.exe dx12 race`. The menu opens in the garage. CIRCUIT chooses between Lac Serein and Momiji Pass. START shows a picture of the circuit and then the grid. For the other circuit the game starts again behind that picture, which takes up to a minute, and goes straight to the race. The words `momiji` and `serein` do the same on the command line. The menu offers a race against five cars over 1, 2, 3 or 5 laps, a time trial with the ghost of your best lap, and free driving.
 
 | Key | Gamepad | Action |
 | --- | --- | --- |
@@ -102,6 +102,9 @@ Run these commands separately from Build after a successful Release build. Each 
 | `SereinViewer.exe dx12 alwaysactive forestcheck` | Modelled against distant trees from one spot, sunlit and backlit, as six forest-*.jpg |
 | `SereinViewer.exe dx12 alwaysactive specimens` | The eight kinds of tree as specimen-0 to specimen-7.jpg, then 30 stills each in a light breeze and in a storm as wind-*.jpg, with scene times in viewer.log |
 | `SereinViewer.exe dx12 alwaysactive racetest` | A computer-driven race of one lap as race-*.jpg with places and times in viewer.log. Add `quick` for the first bends only, `trial` for the time trial, ghost and all moods as trial-*.jpg, `drift` to drift through three bends by key with flames, sparks and a start at dusk as drift-*.jpg, `car` for close views of the parked car in every mood as car-*.jpg, `night` for a race under the floodlights as night-*.jpg, or `land` to leave the road by key, meet trees, a shortcut and the lake as land-*.jpg. What would be heard goes to race-sound.wav, trial-sound.wav, drift-sound.wav or land-sound.wav |
+| `SereinViewer.exe dx12 alwaysactive racetest dust` | What the tyres lift from the road, the shoulder and the meadow, as dust-*.jpg. Add `storm` for the spray, `night`, or `momiji` for the leaves. |
+| `SereinViewer.exe dx12 alwaysactive racetest garage` | The garage, the picture of the circuit and the grid, as garage-*.jpg. |
+| `SereinViewer.exe dx12 alwaysactive racetest travel` | Chooses the other circuit in the garage and starts the game again with the same menu, as travel-*.jpg. |
 | `SereinViewer.exe dx12 alwaysactive racetest pace` | Time per picture at twelve moments of the same race, in viewer.log. Add `stills` for a picture of each moment as pace-*.jpg, which shows the same instant in every version, `profile` for the timings of the engine, `cost` to leave out one part of the scene after the other, `brief` for every third moment, or `full` for the whole race in real time with every picture in pace.csv (`full brief` ends six seconds after the start) |
 | `SereinViewer.exe dx12 alwaysactive film` | Records film.mp4, 1080p at 60 pictures a second with sound: a computer-driven race of one lap through all six moods, every camera and views of the land. Takes several minutes. Add `draft` for ten pictures a second as film-draft.mp4, or `patch` to take only the shots numbered in film-shots.txt, which `python -B Tools/film_join.py` then puts into film.mp4. `film cover` takes the still pictures listed in cover.txt, without the display. Needs ffmpeg on the PATH |
 | `SereinViewer.exe dx12 alwaysactive pages` | Works through the Escape page, the race menu and the settings with made-up keys and clicks, as page-*.jpg with results in viewer.log, and leaves through QUIT GAME |

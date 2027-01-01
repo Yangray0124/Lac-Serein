@@ -11,9 +11,9 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT/'Build'
 FOLDER = 'LacSerein'
 # What the program reads. Settings, lap records, pictures and films of this computer stay here.
-PARTS = ['SereinViewer.exe', 'dxcompiler.dll', 'Serein', 'Sky', 'Surfaces', 'Vegetation', 'shaders', 'shadercache']
+PARTS = ['SereinViewer.exe', 'dxcompiler.dll', 'Serein', 'Momiji', 'Sky', 'Surfaces', 'Vegetation', 'shaders', 'shadercache']
 # Left over from earlier versions, or sources of packed pictures.
-UNUSED = {'Serein/Grass.bin', 'Serein/Sky.hdr'}
+UNUSED = {'Serein/Grass.bin', 'Serein/Sky.hdr', 'Momiji/Boughs.npz', 'Momiji/Ready.txt', 'Momiji/Relief.bin'}
 RUNTIME = ['msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll']
 PLAY = '@echo off\r\ncd /d "%~dp0"\r\nstart "" SereinViewer.exe dx12 fullscreen{}\r\n'
 NOTES = """LAC SEREIN - ALPINE GRAND PRIX

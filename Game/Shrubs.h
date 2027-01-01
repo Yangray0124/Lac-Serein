@@ -60,7 +60,7 @@ struct Shrubs {
         }
     }
     template<class Skip> void create(wi::scene::Scene &s,Skip skip) {
-        std::ifstream in("Serein/Shrubs.bin",std::ios::binary|std::ios::ate);
+        std::ifstream in(Map::own("Shrubs.bin"),std::ios::binary|std::ios::ate);
         in.exceptions(std::ios::failbit|std::ios::badbit);
         auto size=std::streamoff(in.tellg());
         if(size<=0 || size%sizeof(Root) || size>4000000) throw std::runtime_error("Invalid shrubs");

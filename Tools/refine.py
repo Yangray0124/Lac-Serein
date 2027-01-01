@@ -8,7 +8,8 @@ from scipy.ndimage import map_coordinates, gaussian_filter
 Grid = NDArray[np.float32]
 Indices = NDArray[np.int64]
 
-def refine(target: Path, h: Grid, rgba: NDArray[np.uint8], span: float) -> None:
+def refine(target: Path, h: Grid, rgba: NDArray[np.uint8], span: float, close: NDArray[np.bool_] | None = None) -> None:
+    """close marks grid points whose cells are split once in any case."""
     n = len(h)
     step = span / (n - 1)
     # Twelve ticks allow midpoints in both the 2x and 6x grids.
@@ -19,6 +20,8 @@ def refine(target: Path, h: Grid, rgba: NDArray[np.uint8], span: float) -> None:
     density[(high-low > 6) & (high > 10)] = 2
     density[(low < 7) & (high > 0)] = 2
     density[(low < 1.8) & (high > 0)] = 6
+    if close is not None:
+        density[close[:-1, :-1] & (density == 1)] = 2
     pad = np.pad(density, 1, mode="edge")
     edges = [pad[1:-1,:-2], pad[2:,1:-1], pad[1:-1,2:], pad[:-2,1:-1]]
     chunks: list[Indices] = []

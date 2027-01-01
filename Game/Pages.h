@@ -28,6 +28,8 @@ struct Pages {
     static inline WNDPROC chain=nullptr;
     bool escape=false,hide=false;
     static constexpr const char *file="settings.txt";
+    // The circuit of the next start.
+    int land=Map::chosen;
     static constexpr int touchItem=100,touchRow=200,touchSheet=300,touchAnswer=320;
 
     static LRESULT CALLBACK listen(HWND h,UINT msg,WPARAM w,LPARAM l) {
@@ -65,6 +67,8 @@ struct Pages {
         if(readOnly) return;
         std::ofstream out(file);
         for(auto &s:settings) if(s.save) out<<key(s.name)<<' '<<s.get()<<'\n';
+        // Read by Map::start() before anything is loaded.
+        out<<"CIRCUIT "<<land<<'\n';
     }
     static std::string key(std::string name) {std::replace(name.begin(),name.end(),' ','_'); return name;}
 
@@ -319,8 +323,8 @@ struct Pages {
         Brush q=b;
         q.alpha=b.alpha*t;
         const float x=96,slide=-30*(1-t);
-        const char *head=r.phase==Race::Off?"Lac Serein":r.phase==Race::Menu?"Lac Serein":r.phase==Race::Done?"Finished":"Paused";
-        q.text(x+slide,104,18,"ALPINE GRAND PRIX",mint,Brush::Left,.10f,5);
+        const char *head=r.phase==Race::Off || r.phase==Race::Menu?Map::now().name:r.phase==Race::Done?"Finished":"Paused";
+        q.text(x+slide,104,18,Map::now().head,mint,Brush::Left,.10f,5);
         q.text(x-3+slide,128,72,head,white,Brush::Left,.08f);
         q.picture("ribbon",x+slide,222,300,20,Brush::faded(white,.75f));
         const auto list=items(r);

@@ -271,14 +271,14 @@ struct Carpentry {
     static constexpr P zinc{.21f,.225f,.23f}, sawn{.24f,.118f,.058f}, tarred{.07f,.04f,.03f};
     // Height of the ground, read from the grid that Tools/meadow.py bakes.
     static float land(float x,float z) {
-        static std::ifstream in("Serein/Meadow.bin",std::ios::binary);
+        static std::ifstream in(Map::own("Meadow.bin"),std::ios::binary);
         static uint32_t cells=0;
         static float step=0,base=0;
         in.exceptions(std::ios::badbit|std::ios::failbit);
         if(!cells) {
             char magic[4];
             in.read(magic,4).read((char*)&cells,4).read((char*)&step,4).read((char*)&base,4);
-            if(memcmp(magic,"MDW3",4) || !cells || cells>20000) throw std::runtime_error("Serein/Meadow.bin is invalid");
+            if(memcmp(magic,"MDW3",4) || !cells || cells>20000) throw std::runtime_error(Map::own("Meadow.bin")+" is invalid");
         }
         const float u=std::clamp(x/step+cells*.5f-.5f,0.f,cells-1.01f),v=std::clamp(z/step+cells*.5f-.5f,0.f,cells-1.01f);
         const size_t i=size_t(u),j=size_t(v);

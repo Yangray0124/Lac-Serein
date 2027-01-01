@@ -73,3 +73,13 @@ LOW 會去掉大網格最細的級別（Quality::trim），必須等 Race::obsta
 Quality::mend 取消引擎的 CACHE_COHERENT_UMA 標記，否則內建顯示晶片建不出任何網格。引擎以 USE_FMADD=OFF 編譯（CMakeLists.txt），讓沒有 FMA3 的處理器（如 i7-3770）也能啟動。用 racetest pace low igpu 可以在內顯上測試，加 smallest 是自動縮到最小時的樣子。
 LOW 與 MEDIUM 用引擎的 FSR 2 放大（Main.cpp 的 sharpen），它同時負責抗鋸齒，所以不再開 FXAA。貼圖的清晰度由 Quality::focus 依畫面大小補償，HIGH 完全不碰。LOW 從 720 行開始，Quality::fit 依幀數在 1080 到 400 行之間調整，太慢的大小不會再試，顯示記憶體不夠時不加大。在內顯上 720 行只比 540 行慢 18%，LOW 的瓶頸是三角形。
 LOW 的第一層陰影只到 28 公尺（Mood.h）。引擎會把陰影往後推幾個陰影圖像素，範圍拉到 60 公尺時像素太粗，車子的影子會整個消失。路面在 LOW 也保留全部級別（Quality::roads），用簡化的路面，柏油顆粒會拉成條紋、裂縫會變形。這些網格不經過 trim，要在 Sectors.h 直接送上顯示卡，漏掉會整條路不見。
+
+第二張地圖是日本楓葉山道（Momiji Pass，6.77 公里、25 彎），資料在 Build/Momiji，檔案格式與瑞士地圖相同。Game/Map.h 是地圖清單，讀檔一律用 Map::own（這張地圖自己的檔案）或 Map::any（自己沒有就用 Serein 的共用檔）。只屬於瑞士的湖、村落、鐵路、纜車用 Map::alps() 擋掉。換地圖是重新啟動程式（參數 momiji 或 serein），選擇存在 settings.txt 的 CIRCUIT，測試不加字就是瑞士。路寬 10 公尺，比瑞士每側窄 1 公尺（Track::slim），寫路寬相關的數字時要減掉它。
+Tools/momiji.py 產生地形、路線、溪流與植物，再借用瑞士的工具（meadow、rails、lamps 等），用 momiji_sites.py 代替 transit.py，參數在 shared 裡覆寫。python -B Tools/momiji.py Build/Momiji all 依序跑完全部，約 4 分鐘。momiji_sites.py 的 LOTS 是 41 棟建築，起跑門架與看台的腳也在 places。momiji_trees.py 是八種秋天的樹，momiji_signs.py 是招牌與暖簾。瑞士的工具寫在 CMake 的 DEPENDS，修改後若沒有影響瑞士資料，要把檔案時間改回去，否則整張瑞士地圖會重建。
+Game/Momiji.h 蓋溫泉街、旅館、湯屋、神社、茶屋、四座紅橋、電線桿、彎道鏡、護坡格框、溪流與落葉。從正面看建築時 +u 在左邊，貼字時左右容易相反。溪流的網格名稱是 Stream，不可改成會被當成地板或障礙的名稱。著色器用 rtAutumn 分辨這張地圖（Mood.h 在濕度上加 2），招牌是 PRIN、溪水是 STRM、落葉是 LEAF 區塊。
+選單在車庫裡（Game/Hall.h），它是封閉的房間，地點在起跑線前 62 公尺的路面上方 1 公尺，只在選單開著時顯示，門固定關著，外面的東西一律不畫。使用者要求車庫、賽道圖、比賽是分開的畫面：按 START 後全螢幕顯示 Assets/Posters 的賽道圖（Race::leaving、rise、hold），再到起跑線，不可讓鏡頭從車庫飛出去。換地圖時 Game/Curtain.h 用獨立視窗蓋住螢幕，等新程式載入完才淡出，選單的選擇寫在參數 wish=模式,圈數,對手,車色,天氣（Race::wishes、obey），新程式直接開始比賽，不再停在選單。車庫的光不用天光：Hall::tell 在濕度上再加 4，Surround.hlsli 的 rtRoomRay 直接算出牆、燈帶與六角燈的倒影，Hall.h 改燈的位置時兩邊要一起改。車庫在時 rtFocus 是轉盤中心與門的方向，不是車子。測試與影片不進車庫（Race::staged），要看車庫用 racetest garage，要測換地圖用 racetest travel。車位 2 到 4 與畫面右側留給之後的連線房間。
+楓葉山道、車庫與車身的著色器只編進引擎的 TERRAINBLENDED 材質類型（SurfacePolicy.hlsli 開頭的 RT_GUEST，引擎原本的用途在 bodywork.cmake 關掉），由 Moods::separate 指定材質，瑞士地圖不必背這些程式，少了這步每幀多約 1 ms。只有這兩處用得到的新區塊要包在 RT_GUEST 裡。
+車身不可低於地面：Machine::settle 依坡度先推算高度再平滑，少了這步，高速上坡時整台車會沉下約 17 公分。Machine::clearance 量車底六處與地面的距離，不夠時把車身或車頭抬起（heave、tilt），不影響抓地力與圈速。楓葉街道的石板由 Track::paved 依里程計算高度，數字和 Momiji.h 的 pavement 相同，範圍在 Map::street，要一起改。
+輪胎帶起的東西在 Game/Debris.h：乾地揚塵、雨天水花、草地的泥土、飛散的草葉、石子與楓葉。粒子材質的標記是 DUST，bodywork.cmake 讓它只查一次陰影、靠近鏡頭時淡掉，否則每幀會多 2 ms 以上。使用者說過前車的揚塵太大，對手用 much=.5，不可調回。用 racetest dust 檢查，加 storm、night、momiji。
+車尾的鬼影有兩個來源，都在 bodywork.cmake 的 temporalaaCS 段與 Focus.hlsli：車身邊緣的顏色混進旁邊的路面後跟著路面往後跑（rtOnCar），以及影子在路面上移動時留下舊影子（rtFresh）。改抗鋸齒後要放大 dust-chase 看輪胎旁的路面。
+引擎的工作執行緒偶爾會漏接最後一個工作，畫面會永遠停在載入，Main.cpp 每 180 格用空的工作叫醒它們。

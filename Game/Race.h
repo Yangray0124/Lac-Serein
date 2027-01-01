@@ -2,10 +2,12 @@
 #include "Canvas.h"
 #include "Car.h"
 #include "Effects.h"
+#include "Hall.h"
 #include "Raceway.h"
 #include "Sound.h"
 #include "Vegetation.h"
 #include <random>
+#include <sstream>
 #include <runtime/Runtime.h>
 
 namespace alpine {
@@ -17,7 +19,7 @@ struct Race {
     enum Phase { Off, Menu, Grid, Run, Done };
     enum Mode { Duel, Trial, Free };
     enum View { Chase, Far_, Roll, Helmet, Trackside, Views };
-    enum Row { Kind, Paint, Laps, Rivals, Start, Leave };
+    enum Row { Kind, Paint, Laps, Rivals, Start, Leave, Land, Sky };
     struct Driver {
         Machine car;
         Pilot pilot;
@@ -54,7 +56,7 @@ struct Race {
     int beams=0;
     const Mood *mood=nullptr;
     std::vector<Entity> beam;
-    bool lit() const {return beams==1 || (beams==0 && mood && (mood->night>0 || mood->wet>0));}
+    bool lit() const {return phase==Menu && hall.shown?false:beams==1 || (beams==0 && mood && (mood->night>0 || mood->wet>0));}
     // Loudness from 0 to 10, and how much of the display is drawn: all, only place and speed, nothing.
     int loud=8,shown=0;
     // Seconds since the player crossed the last line, the side of the road where the camera waits, and the speed of time.
@@ -72,7 +74,7 @@ struct Race {
     float bestLap=0,bestSector[3]{},sectorTime[3]{},delta=0;
     int sector=0;
     std::vector<float> bestAt,nowAt;
-    std::string records="records.bin";
+    std::string records;
     size_t solidParts=0;
     std::vector<Frame_> ghost,taken;
     // Camera state.
@@ -127,7 +129,7 @@ struct Race {
                         const auto spot=track.locate(x,z,hint);
                         hint=spot.i;
                         const float up=y-spot.level,out=fabsf(spot.side);
-                        if(up<.3f || up>1.1f || out<5.9f || out>9.6f) continue;
+                        if(up<.3f || up>1.1f || out<5.9f-Track::slim || out>9.6f-Track::slim) continue;
                         auto &edge=spot.side>0?track.high:track.low;
                         edge[spot.i]=spot.side>0?std::min(edge[spot.i],out-.03f):std::max(edge[spot.i],.03f-out);
                         found++;
@@ -177,7 +179,7 @@ struct Race {
                 const float ux=v[1].x-v[0].x,uy=v[1].y-v[0].y,uz=v[1].z-v[0].z,wx=v[2].x-v[0].x,wy=v[2].y-v[0].y,wz=v[2].z-v[0].z;
                 const float nx=uy*wz-uz*wy,ny=uz*wx-ux*wz,nz=ux*wy-uy*wx,area=sqrtf(nx*nx+ny*ny+nz*nz);
                 const float longest=sqrtf(std::max({ux*ux+uz*uz,wx*wx+wz*wz,(ux-wx)*(ux-wx)+(uz-wz)*(uz-wz)}));
-                if(fabsf(ny)<.95f*area || area<1.1f*longest) continue;
+                if(fabsf(ny)<.95f*area || area<(Map::alps()?1.1f:.95f)*longest) continue;
                 const auto near_=around.find(key(v[0].x,v[0].z));
                 if(near_==around.end()) continue;
                 const auto spot=track.locate(v[0].x,v[0].z,near_->second);
@@ -191,7 +193,7 @@ struct Race {
                     if(f<-edge || g<-edge || f+g>1+edge) continue;
                     const float y=v[0].y+uy*f+wy*g,land=track.ground(a*c,b*c);
                     // The road and its shoulder have their own height.
-                    if(y<land+.04f || y>land+1.9f || fabsf(track.locate(a*c,b*c,spot.i).side)<7.1f) continue;
+                    if(y<land+.04f || y>land+1.9f || fabsf(track.locate(a*c,b*c,spot.i).side)<7.1f-Track::slim) continue;
                     track.floors.raise(a,b,y);
                 }
             }
@@ -236,7 +238,7 @@ struct Race {
                 for(int j=0;j<3;j++) {
                     const auto spot=track.locate(v[j].x,v[j].z,hint);
                     hint=spot.i;
-                    close|=fabsf(spot.side)<9.6f;
+                    close|=fabsf(spot.side)<9.6f-Track::slim;
                     road[j]=v[j].y-spot.level;
                     land[j]=v[j].y-track.ground(v[j].x,v[j].z);
                     const float floor_=track.floors.at(v[j].x,v[j].z);
@@ -265,8 +267,8 @@ struct Race {
                             const auto spot=track.locate(x,z,hint);
                             const float out=fabsf(spot.side);
                             const bool level=fabsf(track.ground(x,z)-spot.level)<2;
-                            if(beside?out<5.9f || out>9.6f:out<9.6f && level && up==land) continue;
-                            if(up==deck && out<7.1f) continue;
+                            if(beside?out<5.9f-Track::slim || out>9.6f-Track::slim:out<9.6f-Track::slim && level && up==land) continue;
+                            if(up==deck && out<7.1f-Track::slim) continue;
                             auto &layer=beside?track.rails:track.rest;
                             if(layer.at(x,z)>-.03f) {layer.add(x,z,.12f); found++;}
                         }
@@ -284,7 +286,8 @@ struct Race {
     }
     void create(Scene &s,const Circuit &route,const Vegetation &plants) {
         meadow=&plants.meadow;
-        track.load(route.line,route.right,route.arc,"Serein/Race.bin");
+        track.load(route.line,route.right,route.arc,Map::own("Race.bin").c_str());
+        if(!Map::alps()) {track.street[0]=Map::street[0]; track.street[1]=Map::street[1];}
         track.ground=[this](float x,float z) {
             const float half=meadow->across/2.f-.5f,fx=x/meadow->step+half,fz=z/meadow->step+half;
             const int i=int(floorf(fx)),j=int(floorf(fz));
@@ -297,10 +300,11 @@ struct Race {
         raceway.create(s,route,track);
         Kit::place(s);
         lamps=raceway.lamps;
-        track.high.assign(track.high.size(),9.3f);
-        track.low.assign(track.low.size(),-9.3f);
+        track.high.assign(track.high.size(),9.3f-Track::slim);
+        track.low.assign(track.low.size(),Track::slim-9.3f);
         walls(s);
         solidParts=obstacles(s,plants);
+        hall.create(s,track);
         garage.load(s);
         for(int i=0;i<most;i++) garage.show(s,garage.add(s,i),false);
         // The ghost is one more car, see-through.
@@ -316,6 +320,7 @@ struct Race {
         arrow(s);
         fx.create(s);
         fx.clear(s,track);
+        if(records.empty()) records=Map::now().records;
         read();
         sound.start();
     }
@@ -351,8 +356,34 @@ struct Race {
     Driver &me() {return field.front();}
     const Driver &me() const {return field.front();}
 
+    // The menu is a place of its own, a garage without a view of the circuit, except in tests and films. Between the garage and the road
+    // stands the picture of the circuit. It also covers the time in which another circuit loads.
+    Hall hall;
+    bool staged=false,waiting=false;
+    // Seconds since START, below zero at other times. How much of the picture shows, and how dark the screen is.
+    float leaving=-1,card=0,dim=0;
+    static constexpr float rise=.35f,hold=1.9f;
+    // What the menu says, for a program that starts with the other circuit.
+    std::string wishes() const {return std::to_string(mode)+","+std::to_string(laps)+","+std::to_string(level)+","+std::to_string(team)+","+std::to_string(sky?sky():0);}
+    // Returns the kind of weather. Words that somebody made up change nothing.
+    int obey(const std::string &text) {
+        int v[5]{};
+        char comma;
+        std::istringstream in(text);
+        for(int k=0;k<5;k++) if((k && !(in>>comma)) || !(in>>v[k]) || v[k]<0) return -1;
+        mode=Mode(v[0]%3); laps=v[1]%int(std::size(lapChoice)); level=v[2]%3; team=v[3]%Garage::teams;
+        return v[4];
+    }
+    std::string summary() const {
+        std::string out=modes[mode];
+        if(mode==Duel) out+="     "+std::to_string(lapChoice[laps])+(laps?" LAPS":" LAP")+"     "+levels[level]+" RIVALS";
+        return out+(skies.empty() || !sky?"":"     "+skies[sky()%skies.size()]);
+    }
     void open(Scene &s) {
         phase=Menu;
+        leaving=-1;
+        if(staged && !waiting) dim=1;
+        hall.show(s,staged && !waiting);
         paused=false;
         tempo=1; board=false; message=0;
         field.assign(1,{});
@@ -366,6 +397,8 @@ struct Race {
     }
     void close(Scene &s) {
         phase=Off;
+        leaving=-1; card=dim=0;
+        hall.show(s,false);
         tempo=1;
         for(int i=0;i<=most;i++) garage.show(s,i,false);
         for(auto id:beam) s.lights.GetComponent(id)->intensity=0;
@@ -374,6 +407,8 @@ struct Race {
         for(auto id:line) s.objects.GetComponent(id)->SetRenderable(false);
     }
     void begin(Scene &s) {
+        leaving=-1;
+        hall.show(s,false);
         const int cars=mode==Duel?most:1;
         field.assign(cars,{});
         all.clear();
@@ -384,7 +419,7 @@ struct Race {
             d.team=k==0?team:(team+k)%Garage::teams;
             const int slot=mode!=Duel?0:k==0?3:k<=3?k-1:k;
             if(mode==Duel) d.car.put(track,track.start-7-8.f*slot,slot%2?2.6f:-2.6f);
-            else d.car.put(track,mode==Trial?track.start-420:track.start-7,mode==Trial?0:-2.6f,mode==Trial?55.f:0.f);
+            else d.car.put(track,mode==Trial?std::max(track.start-420,8.f):track.start-7,mode==Trial?0:-2.6f,mode==Trial?55.f:0.f);
             d.skill=pace[level]*(1.012f-.008f*slot);
             d.since=track.since(d.car.at.s);
             garage.dress(s,k,d.team);
@@ -402,7 +437,7 @@ struct Race {
         keys={}; soaked=0; left_=me().car.at.s;
         taken.clear();
         message=0;
-        yaw=me().car.yaw;
+        yaw=behind=me().car.yaw;
         if(mode==Trial) say("FLYING START",2.5f);
         if(mode==Free) say("FREE DRIVE",2.5f);
     }
@@ -547,7 +582,7 @@ struct Race {
         auto &d=me();
         auto &c=d.car;
         if(!d.human || automatic || d.finish) return;
-        if(mode==Trial && d.clean && fabsf(c.at.side)>9.3f) {d.clean=false; say("OFF TRACK   THIS LAP DOES NOT COUNT",2.5f,Canvas::amber);}
+        if(mode==Trial && d.clean && fabsf(c.at.side)>9.3f-Track::slim) {d.clean=false; say("OFF TRACK   THIS LAP DOES NOT COUNT",2.5f,Canvas::amber);}
         soaked=c.wet>.45f?soaked+dt:0;
         const bool cut=mode!=Free && c.skipped>120;
         if(!c.wild) left_=cut?left_:c.at.s;
@@ -570,10 +605,19 @@ struct Race {
     bool pressed(runtime::Input &input,int key,wi::input::BUTTON pad) const {return input.taps[key] || wi::input::Press(pad);}
     // Numbers of the places that react to the mouse: rows of the menu, then the two buttons below the results.
     static constexpr int touchRow=400,touchNext=450,touchAgain=451;
+    // The circuit that the menu shows. Another one than that around the car needs a new start of the program.
+    int land=Map::chosen;
+    std::function<void()> leave;
+    static bool several() {return Map::built(Map::Serein) && Map::built(Map::Momiji);}
+    // Short names of the kinds of weather, which one it is, and how to change it.
+    std::vector<std::string> skies;
+    std::function<int()> sky;
+    std::function<void(int)> weather;
+    int rows() const {return (mode==Duel?6:4)+several()+!skies.empty();}
     void menu(Scene &s,runtime::Input &input,const Pointer &mouse) {
-        const int rows=mode==Duel?6:4;
+        const int rows=this->rows();
         const auto *hit=mouse.under();
-        const bool over=hit && hit->id>=touchRow && hit->id<touchRow+6;
+        const bool over=hit && hit->id>=touchRow && hit->id<touchRow+8;
         auto up=[&] {return pressed(input,VK_UP,wi::input::GAMEPAD_BUTTON_UP) || input.taps['W'];};
         auto down=[&] {return pressed(input,VK_DOWN,wi::input::GAMEPAD_BUTTON_DOWN) || input.taps['S'];};
         const int step=int(pressed(input,VK_RIGHT,wi::input::GAMEPAD_BUTTON_RIGHT) || input.taps['D'])-int(pressed(input,VK_LEFT,wi::input::GAMEPAD_BUTTON_LEFT) || input.taps['A']);
@@ -582,21 +626,27 @@ struct Race {
         if(over && (mouse.moved || mouse.click)) for(int r=0;r<rows;r++) if(item(r)==hit->id-touchRow) row=r;
         const int what=item(row),pick=over && mouse.click?hit->value:-1;
         auto cycle=[&](int v,int n) {return pick>=0?pick:(v+step+n)%n;};
+        if(what==Land && (step || pick>=0)) {land=cycle(land,Map::Places); beep(990,.04f);}
+        if(what==Sky && (step || pick>=0)) {weather(cycle(sky(),int(skies.size()))); beep(990,.04f);}
         if(what<Start && (step || pick>=0)) {
             if(what==Kind) mode=Mode(cycle(mode,3));
             if(what==Paint) team=cycle(team,Garage::teams);
             if(what==Laps) laps=cycle(laps,int(std::size(lapChoice)));
             if(what==Rivals) level=cycle(level,3);
-            for(int r=0;r<(mode==Duel?6:4);r++) if(item(r)==what) row=r;
+            for(int r=0;r<this->rows();r++) if(item(r)==what) row=r;
             garage.dress(s,0,team);
             beep(990,.04f);
         }
         const bool enter=pressed(input,VK_RETURN,wi::input::GAMEPAD_BUTTON_XBOX_A);
         if((enter && what==Leave) || (over && mouse.click && what==Leave) || pressed(input,VK_BACK,wi::input::GAMEPAD_BUTTON_XBOX_B)) close(s);
-        else if(enter || (over && mouse.click && what==Start)) {beep(1320,.12f); begin(s);}
+        else if(enter || (over && mouse.click && what==Start)) {beep(1320,.12f); if(hall.shown) leaving=0; else if(land!=Map::chosen && leave) leave(); else begin(s);}
     }
     // What a row of the menu is. Laps and rivals only matter in a race.
-    int item(int r) const {return mode==Duel || r<2?r:r+2;}
+    int item(int r) const {
+        if(several() && --r<0) return Land;
+        if(!skies.empty() && --r<0) return Sky;
+        return mode==Duel || r<2?r:r+2;
+    }
 
     static float ease(float now,float goal,float rate,float dt) {return now+(goal-now)*(1-expf(-rate*dt));}
     void camera(float dt) {
@@ -622,6 +672,15 @@ struct Race {
         // For a moment after a jump the camera still settles.
         cut=std::max(0.f,cut-dt);
         if(const int now=int(view)*2+back;now!=seen) {seen=now; cut=.18f; fov=view==Roll?70.f:view==Helmet?76.f:68.f;}
+        if(phase==Menu && hall.shown) {
+            orbit+=dt*.16f;
+            // From the back of the garage, with the door on the left and the screens behind the car. The car sits right of the menu.
+            const P from{-4.55f+.30f*sinf(orbit*2),1.46f+.12f*sinf(orbit*1),-5.9f+.25f*cosf(orbit*3)};
+            eye=hall.at(from.x,from.y,from.z);
+            look(hall.at(Hall::plateU,.60f,Hall::plateV));
+            yaw-=.19f; fov=46;
+            return;
+        }
         if(phase==Menu) {
             orbit+=dt*.16f;
             const float a=c.yaw+2.5f+orbit;
@@ -677,12 +736,12 @@ struct Race {
             eye=local(0,high-away*slope*(back?-1.f:1.f)+jolt,-away,turn);
             // Stay above ground behind a crest or a bank.
             const auto spot=track.locate(eye.x,eye.z,c.at.i);
-            eye.y=std::max(eye.y,(c.wild?track.stand(eye.x,eye.z,float(c.y)):track.height(eye.x,eye.z,spot))+.45f);
+            eye.y=std::max(eye.y,track.under(eye.x,eye.z,float(c.y),c.wild,spot.i)+.45f);
             look(local(jolt2,.78f+4*slope*(back?-1.f:1.f),4,turn));
             fov=ease(fov,59+19*powf(rush,.85f),4,dt);
         } else if(use==Roll || use==Helmet) {
             const bool top=use==Roll;
-            const float lean=c.roadPitch+c.pitch;
+            const float lean=c.roadPitch+c.pitch+c.tilt;
             eye=local(0,(top?1.18f:.87f)+(top?-.55f:.20f)*lean+jolt*.6f,top?-.55f:.20f,c.yaw);
             yaw=c.yaw+slip*.45f*c.drift+flip+jolt2*.2f; pitch=(back?-1.f:1.f)*lean-(top?.075f:.045f);
             tilt=c.roadRoll-c.roll;
@@ -713,7 +772,8 @@ struct Race {
         fly.pos=eye; fly.yaw=yaw; fly.pitch=pitch;
         fly.update(cam,{},0);
         cam.fov=XMConvertToRadians(fov);
-        cam.zNearP=closeUp; cam.zFarP=10000;
+        // What lies behind the walls of the garage is not even looked at.
+        cam.zNearP=closeUp; cam.zFarP=phase==Menu && hall.shown?40.f:10000.f;
         if(tilt!=0) {
             const XMVECTOR up=XMVector3TransformNormal(XMVectorSet(0,1,0,0),XMMatrixRotationAxis(XMLoadFloat3(&cam.At),-tilt));
             XMStoreFloat3(&cam.Up,up);
@@ -732,6 +792,7 @@ struct Race {
         for(size_t k=0;k<field.size();k++) {
             auto pose=Garage::pose(field[k].car);
             pose.beams=on;
+            if(phase==Menu && hall.shown) {pose=hall.pose(pose); pose.beams=false;}
             garage.place(s,int(k),pose);
             auto &light=*s.lights.GetComponent(beam[k]);
             // The engine packs candela into 16 bits, and 65504 is the most it can hold.
@@ -770,7 +831,8 @@ struct Race {
         if(!field.empty()) {
             const auto &c=me().car;
             // Game/Blur.hlsli keeps the car and the ground around it sharp.
-            focus(s,float(c.x),c.y,float(c.z),c.yaw);
+            if(hall.shown) {const P p=hall.at(Hall::plateU,0,Hall::plateV); focus(s,p.x,p.y,p.z,hall.yaw());}
+            else focus(s,float(c.x),c.y,float(c.z),c.yaw);
             garage.around(s,track.lap(c.at.s)/track.length()*96);
         }
         // The helmet fills the view from inside.
@@ -908,12 +970,14 @@ struct Race {
         sound.dirt=c.rumble/away;
         // People on the grandstands beside the start.
         float people=0;
-        for(float at:{237.f,293.f,349.f}) {
+        if(Map::alps()) for(float at:{237.f,293.f,349.f}) {
             const auto p=track.place(at,14);
             const float d=std::min(hypotf(p.x-eye.x,p.z-eye.z),hypotf(p.x-this->eye.x,p.z-this->eye.z));
             people+=ramp(900,300,d)/(1+d*d/(60*60));
         }
         sound.crowd=.52f*std::min(1.f,people);
+        // No sound of the circuit reaches the garage.
+        if(phase==Menu && hall.shown) {sound.crowd=sound.wind=0; sound.engine[0].gain=.055f*(1-card); sound.engine[0].pan=0;}
         if(c.hit>.12f && c.hit>lastHit+.05f) {
             if(c.hit>.55f) sound.crash=std::min(1.f,c.hit); else sound.hit=std::min(.8f,c.hit*1.5f);
         }
@@ -953,8 +1017,22 @@ struct Race {
         }
         message=std::max(0.f,message-dt);
         noteAge+=dt;
+        dim=std::max(0.f,dim-dt*2.8f);
+        hall.tick(s,land,dt);
+        if(leaving<0 && !waiting) card=std::max(0.f,card-dt*2.2f);
         if(phase==Menu) {
-            menu(s,input,mouse);
+            if(waiting) card=1;
+            else if(leaving<0) menu(s,input,mouse);
+            else {
+                leaving+=dt;
+                card=std::max(card,std::clamp(leaving/rise,0.f,1.f));
+                if(land!=Map::chosen && leave) {
+                    // The last picture has to reach the screen first.
+                    if(leaving>rise+.15f) {waiting=true; leaving=-1; leave();}
+                } else if(leaving>=hold) begin(s);
+                // The circuit gets ready behind the picture, from the grid and in its own light.
+                else if(leaving>rise+.1f && hall.shown) hall.show(s,false);
+            }
             if(phase==Off) {noise(dt); return;}
             camera(dt);
             draw(s,lights);
@@ -978,7 +1056,7 @@ struct Race {
         if(!automatic && !me().finish) controls(input,dt);
         const int before=std::clamp(int(clock-2.4f)+(clock>2.4f?1:0),0,5);
         simulate(dt*tempo);
-        fx.update(s,track,all,eye,dt*tempo,sound);
+        fx.update(s,track,all,eye,mood?mood->wet:0,dt*tempo,sound);
         if(phase==Grid) {
             const int after_=std::clamp(int(clock-2.4f)+(clock>2.4f?1:0),0,5);
             if(after_>before) beep(660,.16f);

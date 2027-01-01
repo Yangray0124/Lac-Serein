@@ -125,6 +125,23 @@ float3 rtPlantWind(ShaderGeometry mesh,ShaderMaterial material,uint index,float4
     }
     if(mesh.vb_uvs<0) return 0;
     float2 code=lerp(mesh.uv_range_min,mesh.uv_range_max,bindless_buffers_float4[descriptor_index(mesh.vb_uvs)][index].zw);
+    [branch] if(kind==7) {
+        // Leaves that fall from the trees. They live in a box around the camera (place) and come back in on the far side when they leave it.
+        // code holds two random numbers, pos is a corner of the leaf around its own middle. See Momiji.h.
+        float3 centre=place._m03_m13_m23, local=pos-centre, box=float3(46,17,46), eye=GetCamera().position;
+        float3 luck=frac(code.xyx*float3(1,1,57.31)+code.yxy*float3(0,0,31.7)), more=frac(luck.zxy*float3(7.13,11.9,5.7)+.37);
+        float3 at=luck*box;
+        at.y-=time*(.55+.55*more.x);
+        at.xz+=wind*speed*(.28+.22*more.y)*time+.42*float2(sin(time*(1.1+more.z)+40*luck.x),cos(time*(.9+more.x)+40*luck.z));
+        float3 rel=(frac((at-eye)/box)-.5)*box;
+        float d=length(rel);
+        // None on the lens, and none that appears out of nothing.
+        float size=smoothstep(1.1,3.2,d)*(1-smoothstep(.40,.49,max(max(abs(rel.x)/box.x,abs(rel.z)/box.z),abs(rel.y)/box.y)));
+        float a=time*(1.6+3.1*more.y)+40*luck.y, b=time*(.7+1.2*more.z)+40*luck.z;
+        float3 q=float3(local.x,local.y*cos(a)-local.z*sin(a),local.y*sin(a)+local.z*cos(a));
+        q=float3(q.x*cos(b)+q.z*sin(b),q.y,-q.x*sin(b)+q.z*cos(b));
+        return eye+rel+q*size-pos;
+    }
     [branch] if(kind>=4) {
         // code holds the rank and the height within the tile.
         float d=distance(pos,GetCamera().position), shown=rtPresence(material.userdata.z,code.x,d);

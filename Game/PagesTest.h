@@ -58,6 +58,8 @@ struct PagesTest {
             {click(Race::touchRow+Race::Paint,1),"page-menu-red"},
             {[&,check] {p.pointer.down=false; check("red car",r.team==1);},nullptr},
             {click(Race::touchRow+Race::Start,0),nullptr},
+            // The picture of the circuit stands between the garage and the grid.
+            {[&] {p.pointer.down=false;},"page-card"},{[]{},nullptr},{[]{},nullptr},
             {[&,check] {p.pointer.down=false; check("race begun",r.phase==Race::Grid);},"page-grid"},
             {[]{},nullptr},{[]{},nullptr},{[]{},"page-lights"},
             {esc,nullptr},

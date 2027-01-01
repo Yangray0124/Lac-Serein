@@ -6,7 +6,7 @@ namespace alpine {
 struct Cliffs {
     Sectors sectors;
     void create(wi::scene::Scene &s,Entity material) {
-        std::ifstream in("Serein/Cliffs.bin",std::ios::binary);
+        std::ifstream in(Map::own("Cliffs.bin"),std::ios::binary);
         in.exceptions(std::ios::badbit|std::ios::failbit);
         unsigned n,k;
         in.read((char*)&n,4).read((char*)&k,4);

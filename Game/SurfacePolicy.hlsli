@@ -1,9 +1,33 @@
-#if !defined(UNLIT) && !defined(WATER) && !defined(TRANSPARENT) && !defined(ANISOTROPIC) && !defined(CARTOON) && !defined(CLEARCOAT) && !defined(INTERIORMAPPING) && !defined(PLANARREFLECTION) && !defined(SHEEN) && !defined(TERRAINBLENDED)
+#if !defined(UNLIT) && !defined(WATER) && !defined(TRANSPARENT) && !defined(ANISOTROPIC) && !defined(CARTOON) && !defined(CLEARCOAT) && !defined(INTERIORMAPPING) && !defined(PLANARREFLECTION) && !defined(SHEEN)
+// The maple pass and the garage have a shader of their own, so that the lake circuit does not carry what it never shows. It is the kind of the
+// engine for objects that blend into terrain, which is not used otherwise. Game/Mood.h chooses the materials, Tools/bodywork.cmake clears the kind.
+#if defined(TERRAINBLENDED) || defined(ENVMAPRENDERING)
+#define RT_GUEST
+#endif
 // Mood values set by Game/Mood.h: x wetness, y cloud shadow strength, z night.
 float3 rtMood=GetZenithColor();
+#ifdef RT_GUEST
+// Inside the garage it is dry, and no cloud and no lamp of the road reaches in.
+bool rtInside=rtRoomHolds(surface.P);
+if(rtMood.x>3.5) rtMood.x-=4;
+// The maple pass adds two to the wetness. Its leaves have turned.
+float rtAutumn=step(1.5,rtMood.x);
+rtMood.x-=2*rtAutumn;
+if(rtInside) {rtMood=0; rtRoom=float4(rtRoomSoft(surface.N.y),1);}
+#else
+static const bool rtInside=false;
+static const float rtAutumn=0;
+#ifdef PARALLAXOCCLUSIONMAPPING
+// Panes are the same on every circuit.
+if(rtMood.x>3.5) rtMood.x-=4;
+if(rtMood.x>1.5) rtMood.x-=2;
+#endif
+#endif
+// Autumn colours of a wood from above: dark cedars, then gold, orange and red. v runs from 0 to 1.
+#define RT_FOLIAGE(v) lerp(lerp(lerp(float3(.026,.040,.016),float3(.165,.100,.021),smoothstep(.33,.45,v)),float3(.175,.060,.012),smoothstep(.47,.57,v)),float3(.115,.019,.010),smoothstep(.60,.70,v))
 // Baked masks cover the 5 km square around the lake. Row 0 is the northern edge.
 float2 reliefUV=(float2(surface.P.x,-surface.P.z)/5000+.5)*(1023./1024.)+.5/1024.;
-bool charted=all(abs(surface.P.xz)<2495);
+bool charted=all(abs(surface.P.xz)<2495) && !rtInside;
 [branch] if(material.userdata.x==0x524f434bu) {
     // Loose blocks match the walls they fell from.
     float tone=dot(surface.baseColor.rgb,float3(.30,.52,.18));
@@ -46,7 +70,7 @@ bool charted=all(abs(surface.P.xz)<2495);
     // Far crowns merge into one canopy colour. Single trees two kilometres away are finer than the eye resolves.
     float blend=smoothstep(350,1400,dist);
     float light=dot(surface.baseColor.rgb,float3(.30,.52,.18))/.030;
-    surface.baseColor.rgb=lerp(surface.baseColor.rgb,float3(.036,.054,.028)*lerp(1,clamp(light,.4,1.8),.45),blend*.75);
+    surface.baseColor.rgb=lerp(surface.baseColor.rgb,float3(.036,.054,.028)*lerp(1,clamp(light,.4,1.8),.45),blend*.75*(1-rtAutumn));
     surface.N=normalize(lerp(surface.N,float3(0,1,0),blend*.5));
 }
 [branch] if(material.userdata.x==0x47524153u) {
@@ -61,9 +85,11 @@ bool charted=all(abs(surface.P.xz)<2495);
     float basin=rtNoise(surface.P.xz/230+warp*.22);
     float dry=saturate(.48*basin+.52*rtNoise(surface.P.xz/56+float2(basin,-basin)*1.6)+.00025*surface.P.y);
     surface.baseColor.rgb*=lerp(1,lerp(float3(.61,.80,.72),float3(1.44,1.13,.81),dry),smoothstep(28,240,dist));
+    // Withered blades between green ones.
+    surface.baseColor.rgb*=lerp(float3(1,1,1),lerp(float3(1.20,.98,.66),float3(1.95,1.22,.62),smoothstep(.35,.7,variation)),rtAutumn);
     [branch] if(charted) {
         float litter=smoothstep(.12,.75,material.textures[SHEENCOLORMAP].IsValid()?material.textures[SHEENCOLORMAP].SampleLevel(sampler_linear_clamp,reliefUV.xyxy,0).b:0);
-        surface.baseColor.rgb*=lerp(float3(1,1,1),float3(.62,.66,.70),litter);
+        surface.baseColor.rgb*=lerp(float3(1,1,1),lerp(float3(.62,.66,.70),float3(1.35,.66,.40),rtAutumn),litter);
     }
     // Wind shows as light bands that run across the field.
     surface.baseColor.rgb*=1+.034*min(GetWeather().wind.speed,8)*rtBreeze(surface.P.xz+warp*4,GetTime());
@@ -71,6 +97,20 @@ bool charted=all(abs(surface.P.xz)<2495);
     surfaceMap.a*=lerp(1,.1,smoothstep(3,30,dist));
     surface.baseColor.rgb*=1-.25*rtMood.x;
 }
+#ifdef RT_GUEST
+[branch] if(material.userdata.x==0x4c454146u) {
+    // A falling leaf turns too fast for the normals of its mesh.
+#if !defined(PREPASS) && !defined(DEPTHONLY)
+    float3 flat=cross(ddx(surface.P),ddy(surface.P));
+    flat=dot(flat,flat)>1e-16?normalize(flat):float3(0,1,0);
+    if(dot(flat,surface.V)<0) flat=-flat;
+    float behind=material.userdata.z==0?saturate(-dot(flat,GetSunDirection())):0;
+    surface.baseColor.rgb*=1+1.1*behind;
+    surface.N=behind>0?normalize(lerp(flat,GetSunDirection(),.7)):flat;
+#endif
+    surface.baseColor.rgb*=1-.2*rtMood.x;
+}
+#endif
 [branch] if(material.userdata.x==0x464c4147u) {
 #if !defined(PREPASS) && !defined(DEPTHONLY)
     // Thin cloth glows when the sun stands behind it. Light that comes through takes on more of the colour.
@@ -99,6 +139,61 @@ bool charted=all(abs(surface.P.xz)<2495);
     surfaceMap.g=lerp(.65,.98,abs(surface.N.y));
 }
 #ifdef OBJECTSHADER_USE_UVSETS
+#ifdef RT_GUEST
+[branch] if(material.userdata.x==0x5052494eu) {
+    // Printed and written things of Signs.png. Alpha marks paper and glass with a lamp behind it. Blue vertex colour marks a mirror.
+    float lit=material.textures[BASECOLORMAP].IsValid()?material.textures[BASECOLORMAP].Sample(sampler_objectshader,uvsets.xyxy).a:0;
+    [branch] if(input.color.r<.75) {
+        surface.baseColor.rgb=.86;
+        surfaceMap.g=.05; surfaceMap.b=1;
+    } else {
+        // Light from behind shines through thin paper by day.
+        surface.baseColor.rgb*=1-.25*rtMood.x*(1-lit);
+        surfaceMap.b=0;
+        surface.emissiveColor+=surface.baseColor.rgb*lit*step(.001,rtMood.z)*float3(1,.62,.30)*5.2;
+    }
+}
+[branch] if(material.userdata.x==0x5354524du) {
+    // A mountain stream. Vertex colour holds the direction of the current and how fast the water falls.
+    float2 along=normalize(input.color.rg*2-1+1e-4), over=float2(-along.y,along.x);
+    bool still=dot(input.color.rg-.5,input.color.rg-.5)<.01;
+    float fast=still?0:saturate(input.color.b*1.25);
+    float edge=abs(uvsets.x), time=GetTime()*lerp(.42,.85,fast), fade=1-smoothstep(50,260,dist);
+    // Two copies of the ripples ride on the current and take turns, so nothing is ever drawn out.
+    float2 lean=0; float white=0, tall=0;
+    [unroll] for(int k=0;k<2;++k) {
+        float turn=frac(time+k*.5), share=1-abs(turn*2-1);
+        float2 p=surface.P.xz-along*(turn-.5)*lerp(2.2,4.5,fast)+k*17.3;
+        float2 q=float2(dot(p,along),dot(p,over));
+        static const float2 size[3]={float2(.34,.95),float2(1.15,2.5),float2(3.7,5.6)};
+        static const float power[3]={.50,.34,.16};
+        float h=0;
+        [unroll] for(int j=0;j<3;++j) {
+            float2 at=q*size[j]+j*9.1, d=float2(.12,0);
+            float here=rtNoise(at);
+            lean+=share*power[j]*(j?fade:1)*(float2(rtNoise(at+d.xy),rtNoise(at+d.yx))-here)/.12*size[j];
+            h+=power[j]*here;
+        }
+        tall+=share*h;
+        white+=share*(.6*rtNoise(q*float2(.8,2.6)+3)+.4*rtNoise(q*float2(3.1,7.9)));
+    }
+    // White water where it falls steeply and where it breaks at the banks.
+    float foam=smoothstep(lerp(.80,.44,fast),lerp(.98,.70,fast),white+.16*(tall-.5)+.10*smoothstep(.62,.84,edge)*(1-still));
+    foam*=still?0:lerp(.35,1,fast);
+    float3 bed=material.textures[BASECOLORMAP].Sample(sampler_objectshader,(surface.P.xz/3.1+.05*lean).xyxy).rgb;
+    float deep=(1-smoothstep(.30,.86,edge))*(.45+.55*rtNoise(surface.P.xz/4.7));
+    float3 water=lerp(bed*float3(.62,.68,.50),float3(.010,.032,.028),saturate(.35+.65*deep));
+    if(still) water=bed*float3(.75,.95,.92)*.7;
+    surface.baseColor.rgb=lerp(water,float3(.72,.78,.80),foam*.85);
+    // Red leaves gather in the slack water along the banks.
+    float heap=smoothstep(.62,.80,rtNoise(surface.P.xz*1.3))*smoothstep(.45,.80,edge)*(1-fast)*(still?0:1);
+    float speck=step(.60,rtNoise(surface.P.xz*17))*heap;
+    surface.baseColor.rgb=lerp(surface.baseColor.rgb,RT_FOLIAGE(.45+.5*rtNoise(surface.P.xz*3.3)),speck);
+    surfaceMap.g=lerp(.055,.60,max(foam,speck));
+    float2 tilt=(along*lean.x+over*lean.y)*lerp(.055,.16,fast)*(still?.25:1);
+    surface.N=normalize(float3(-tilt.x,1,-tilt.y));
+}
+#endif
 [branch] if(material.userdata.x==0x434f4e43u) {
     // Rain runs down the face, so streaks keep their place along the wall however far it leans.
     float3 face=normalize(input.nor);
@@ -324,6 +419,42 @@ bool charted=all(abs(surface.P.xz)<2495);
         surface.baseColor.rgb=lerp(surface.baseColor.rgb,float3(.135,.126,.108),.34*grit);
     }
 #endif
+#ifdef RT_GUEST
+    [branch] if(rtAutumn>0 && material.userdata.y==0) {
+        // Fallen leaves. Cars sweep them off their line, and the wind gathers them along the edges.
+#ifdef OBJECTSHADER_USE_UVSETS
+        float swept=smoothstep(1.3,4.2,abs(uvsets.z));
+#else
+        float swept=.5;
+#endif
+        float trees=charted && material.textures[SHEENCOLORMAP].IsValid()?material.textures[SHEENCOLORMAP].SampleLevel(sampler_linear_clamp,reliefUV.xyxy,0).b:.4;
+        float heap=smoothstep(.30,.72,.55*rtNoise(roadP/3.1+5)+.45*rtNoise(roadP/.83));
+        float amount=(.05+.60*heap*swept*swept)*lerp(.45,1.15,smoothstep(.1,.55,trees))*(.25+.75*swept);
+        float hue=.50+.34*(rtNoise(roadP/41+13)-.5);
+        float3 mean=RT_FOLIAGE(max(hue,.45))*1.15;
+        float fade=smoothstep(14,42,dist);
+        surface.baseColor.rgb=lerp(surface.baseColor.rgb,mean,amount*.42*fade);
+        [branch] if(fade<1) [unroll] for(int layer=0;layer<3;++layer) {
+            float2 at=mul(float2x2(cos(layer*1.9),-sin(layer*1.9),sin(layer*1.9),cos(layer*1.9)),roadP)/(.115-.014*layer)+layer*17.3;
+            float2 cell=floor(at), q=at-cell-.5;
+            float3 luck=frac(sin(float3(dot(cell,float2(127.1,311.7)),dot(cell,float2(269.5,183.3)),dot(cell,float2(419.2,371.9))))*43758.5453);
+            if(luck.x<amount*.62) {
+                q-=(luck.yz-.5)*.26;
+                // Seven pointed fingers, the middle one the longest, and a stalk.
+                float turn=luck.z*43, c=cos(turn), s=sin(turn), far_=length(q);
+                q=float2(c*q.x-s*q.y,s*q.x+c*q.y);
+                float angle=atan2(q.x,q.y), finger=saturate(1-2*abs(frac(angle/.80+.5)-.5)), open=1-smoothstep(2.3,2.9,abs(angle));
+                float rim=(.33+.14*luck.x/max(amount*.62,.01))*lerp(.24,1-.11*abs(angle),finger*finger*(1.45-.45*finger)*open);
+                float soft=max(fwidth(far_),.012);
+                float leaf=max(1-smoothstep(rim-soft,rim+soft,far_),step(q.y,0)*step(-.44,q.y)*(1-smoothstep(.010,.010+soft,abs(q.x+.15*q.y*q.y))))*(1-fade);
+                float3 tone=RT_FOLIAGE(clamp(hue+.52*(luck.y-.5),.42,1))*(1.0+.8*luck.z)*(1-.30*smoothstep(.72,1,finger));
+                surface.baseColor.rgb=lerp(surface.baseColor.rgb*(1-.22*(1-smoothstep(rim,rim+.10,far_))*(1-fade)),tone,leaf);
+                surfaceMap.g=lerp(surfaceMap.g,.62,leaf);
+                surface.N=normalize(lerp(surface.N,float3(.35*(luck.y-.5),1,.35*(luck.z-.5)),leaf*.8));
+            }
+        }
+    }
+#endif
     [branch] if(rtMood.x>0) {
         // Rain fills the wheel tracks and worn patches first.
         float pool=smoothstep(.52,.74,rtNoise(roadP/float2(7.4,5.1))*.72+.28*wear);
@@ -460,12 +591,15 @@ bool charted=all(abs(surface.P.xz)<2495);
     grass.albedo=lerp(grass.albedo,turfTone*float3(.78,1.16,.33),.72);
     float3 meadow=grass.albedo*lerp(float3(.66,.93,.80),float3(1.10,1.03,.80),variation);
     meadow*=lerp(1,lerp(float3(.61,.80,.72),float3(1.44,1.13,.81),dry),macroMix);
+    meadow*=lerp(float3(1,1,1),lerp(float3(1.15,.96,.66),float3(1.75,1.12,.60),smoothstep(.35,.7,variation)),rtAutumn);
     // Turn the brown scan into pale limestone. Keep only its light and dark pattern.
     float stoneTone=dot(stone.albedo,float3(.30,.52,.18));
     stone.albedo=lerp(stone.albedo*1.25,stoneTone*float3(1.24,1.32,1.40),.95);
     // Slow regional shift between blue-grey and warm grey faces.
     stone.albedo*=lerp(float3(.82,.88,.95),float3(1.10,1.08,1.03),lerp(.5,mineral,macroMix)*.55+.45*regional);
     stone.albedo*=1+layerTone;
+    // Old lava, darker and browner than limestone, with moss where it is not too steep.
+    stone.albedo*=lerp(float3(1,1,1),float3(.60,.565,.50)*lerp(float3(1,1,1),float3(.70,.92,.44),smoothstep(.42,.66,patchiness+.5*(N.y-.4))*(1-smoothstep(60,240,dist))),rtAutumn);
     // Ochre stains below overhangs and dark water streaks that follow the fall line.
     [branch] if(cliff>0) {
         float ochre=smoothstep(.60,.86,RT_SIDE(23,23)*.66+.34*thick)*cliff;
@@ -539,7 +673,7 @@ bool charted=all(abs(surface.P.xz)<2495);
     float mow=sin(dot(P.xz,float2(.32,.51))+3*warp.x);
     meadow*=1+.095*(gust-.5)+.041*mow*smoothstep(.45,.8,dry)*smoothstep(.93,.98,N.y);
     // Needle litter and shade under closed forest, so distant stands read as one mass.
-    meadow=lerp(meadow,dot(meadow,float3(.33,.34,.33))*float3(.46,.50,.33),smoothstep(.12,.75,chart.b)*.86);
+    meadow=lerp(meadow,dot(meadow,float3(.33,.34,.33))*lerp(float3(.46,.50,.33),lerp(float3(1.30,.62,.27),float3(1.95,.66,.20),smoothstep(.38,.62,.6*patchiness+.4*fine)),rtAutumn),smoothstep(.12,.75,chart.b)*.86);
     // Lake pebbles and scree are washed limestone, not orange sand.
     float pebble=dot(gravel.albedo,float3(.30,.52,.18));
     gravel.albedo=lerp(gravel.albedo,pebble*lerp(float3(1.32,1.27,1.16),float3(1.62,1.65,1.68),scree),.85);
@@ -552,7 +686,15 @@ bool charted=all(abs(surface.P.xz)<2495);
     float canopy=smoothstep(.14,.44,chart.b+(patchiness-.5)*.20+(fine-.5)*.14)*farMix;
     float crownScale=lerp(1,2.1,smoothstep(900,2600,dist));
     float crowns=.62*rtNoise(P.xz/(6.1*crownScale)+warp)+.38*rtNoise(P.xz/(2.7*crownScale)-warp);
-    ground=lerp(ground,float3(.036,.054,.028)*(.45+1.10*crowns)*lerp(float3(.86,.92,1.10),float3(1.16,1.06,.84),regional),canopy);
+    float3 leafage=float3(.036,.054,.028);
+#ifdef RT_GUEST
+    [branch] if(rtAutumn>0) {
+        // Every crown has a colour of its own, and kinds of trees stand in groups.
+        float kinds=.5*rtNoise(P.xz/88+warp*.6+31)+.5*rtNoise(P.xz/(9*crownScale)+warp*1.7);
+        leafage=lerp(RT_FOLIAGE(saturate(kinds)),float3(.075,.046,.022),smoothstep(430,690,P.y));
+    }
+#endif
+    ground=lerp(ground,leafage*(.45+1.10*crowns)*lerp(float3(.86,.92,1.10),float3(1.16,1.06,.84),regional),canopy);
     float3 bump=stone.bump*w.x+grass.bump*w.y+gravel.bump*w.z+ice.bump*w.w;
     bump *= 1 + .10*w.x + .10*w.z;
     float2 tops=rtWarp(P.xz/(5.3*crownScale)+warp);

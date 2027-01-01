@@ -115,6 +115,7 @@ struct Garage {
             // Game/Bodywork.hlsli draws the surfaces. It finds the land around the circuit and the print of the tyres in slots that these materials do not use.
             mat.userdata.x=0x43415200u|uint32_t(k);
             Circuit::map(mat,Mat::SHEENCOLORMAP,"Skyline.png");
+            if(mat.shaderType==Mat::SHADERTYPE_PBR) mat.shaderType=Mat::SHADERTYPE_PBR_TERRAINBLENDED; // see SurfacePolicy.hlsli
             if(k==Rubber) Circuit::map(mat,Mat::SHEENROUGHNESSMAP,"Car_print.png");
             if(k==Disc) mat.SetEmissiveColor({1,.10f,.008f,1.7f});
             if(k==Head) mat.SetEmissiveColor({1,.97,.93f,26});
@@ -242,12 +243,13 @@ struct Garage {
         below.SetRenderable(visible && below.color.w>0);
     }
     // Placement on the road plus the lean of the body on its springs.
-    struct Pose { double x=0,z=0; float y=0,yaw=0,roadPitch=0,roadRoll=0,pitch=0,roll=0,angle=0,spin[4]{}; bool braking=false,beams=false; float heat=0,nod=0,lean=0,rest=0; };
+    struct Pose { double x=0,z=0; float y=0,yaw=0,roadPitch=0,roadRoll=0,pitch=0,roll=0,angle=0,spin[4]{}; bool braking=false,beams=false; float heat=0,nod=0,lean=0,rest=0,heave=0; };
     // Middle of a headlamp and of a tail lamp, on the right-hand side.
     static constexpr P headlamp{.206f,.402f,2.17f},tail{0,.255f,-2.15f},strip{.525f,.79f,-2.35f};
 
     static Pose pose(const Machine &m) {
-        Pose p{m.x,m.z,m.y,m.yaw,m.roadPitch,m.roadRoll,m.pitch,m.roll,m.angle};
+        Pose p{m.x,m.z,m.y,m.yaw,m.roadPitch,m.roadRoll,m.pitch+m.tilt,m.roll,m.angle};
+        p.heave=m.heave;
         for(int k=0;k<4;k++) p.spin[k]=m.spin[k];
         p.braking=m.brake>.05f || m.held;
         // Discs glow above six hundred degrees. The head of the driver follows the forces.
@@ -261,7 +263,7 @@ struct Garage {
     static P fix(const Pose &p,P at) {
         const XMVECTOR road=XMQuaternionRotationRollPitchYaw(-p.roadPitch,p.yaw,-p.roadRoll),body=XMQuaternionMultiply(XMQuaternionRotationRollPitchYaw(-p.pitch,0,p.roll),road);
         P o;
-        XMStoreFloat3(&o,XMVectorSet(float(p.x),p.y,float(p.z),0)+XMVector3Rotate(XMLoadFloat3(&at),body));
+        XMStoreFloat3(&o,XMVectorSet(float(p.x),p.y+p.heave,float(p.z),0)+XMVector3Rotate(XMLoadFloat3(&at),body));
         return o;
     }
     void place(Scene &s,int index,const Pose &p) const {
@@ -281,7 +283,7 @@ struct Garage {
             const bool sprung=g==Body || g==Helm || g==Driver;
             const XMVECTOR frame=sprung?body:road;
             // The body leans around a point near the road.
-            const XMVECTOR where=at+XMVector3Rotate(XMLoadFloat3(&c),frame);
+            const XMVECTOR where=at+XMVectorSet(0,sprung?p.heave:0,0,0)+XMVector3Rotate(XMLoadFloat3(&c),frame);
             XMVECTOR own=XMQuaternionIdentity();
             if(g==Helm) own=XMQuaternionRotationRollPitchYaw(0,0,-p.angle*7);
             if(g==Driver) own=XMQuaternionRotationRollPitchYaw(-p.nod,p.angle*.45f,p.lean);

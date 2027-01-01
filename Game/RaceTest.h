@@ -1,6 +1,7 @@
 #pragma once
 #include "Race.h"
 #include "Mood.h"
+#include <array>
 #include <filesystem>
 #include <functional>
 
@@ -12,6 +13,8 @@ namespace alpine {
 //   racetest car      the parked car from close by, in the sun, at dusk and in the rain
 //   racetest night    a start in the dark from every camera, the lamps of the cars from close by, and the switch for them
 //   racetest land     keys only: a touch of the wheel, across the meadow and back, into the wood, a shortcut and the lake
+//   racetest dust     what the tyres lift: from the road, the shoulder and the meadow, and behind rivals. With storm: the spray
+//   racetest garage   the garage from several sides, the door and the way of the camera to the grid
 // "quick" ends the race after the first bends. Stretches between two pictures run faster than real time.
 struct RaceTest {
     struct Step { std::string name; std::function<void()> prepare; float until=0; int hold=8; };
@@ -30,6 +33,7 @@ struct RaceTest {
         race.bestLap=0; race.bestAt.clear(); race.ghost.clear();
         race.laps=0;
         if(wi::arguments::HasArgument("land")) {tape="land-sound.wav"; land(race,s,input,log); return;}
+        if(wi::arguments::HasArgument("dust")) {tape="dust-sound.wav"; dust(race,s); return;}
         if(wi::arguments::HasArgument("drift")) {tape="drift-sound.wav"; drift(race,s,input,log,moods,mood); return;}
         if(wi::arguments::HasArgument("car")) {tape="car-sound.wav"; portrait(race,s,moods,mood); return;}
         if(wi::arguments::HasArgument("night")) {tape="night-sound.wav"; night(race,s,input,log); return;}
@@ -80,7 +84,9 @@ struct RaceTest {
         // Bend from a to b, speed at its start and the moment on the clock.
         struct Bend { float when,a,b,v; };
         drive=[&race,&input,&log,bend=-1,key=0,done=false,since=0.f,before=0.f,peak=0.f,wide=0.f,held=0.f](float t) mutable {
-            static constexpr Bend bends[]={{0,2658,2784,33},{8,3080,3260,42},{17,7350,7528,37},{26,293,900,0},{35,9560,9900,80}};
+            static constexpr Bend lake[]={{0,2658,2784,33},{8,3080,3260,42},{17,7350,7528,37},{26,293,900,0},{35,9560,9900,80}},
+                pass[]={{0,1988,2090,28},{8,2357,2454,27},{17,3609,3720,19},{26,293,620,0},{35,180,560,70}};
+            const auto &bends=Map::alps()?lake:pass;
             for(int k:{int('W'),int('S'),VK_LEFT,VK_RIGHT,VK_SPACE}) input.keys[k]=false;
             auto &c=race.me().car;
             const auto &track=race.track;
@@ -162,7 +168,47 @@ struct RaceTest {
             race.me().car.put(race.track,3900,-2,40);
         },46,14});
         steps.push_back({"night-lake",[&race] {race.me().car.put(race.track,6300,-2,40);},48,14});
-        steps.push_back({"night-shop",[&race] {race.me().car.put(race.track,8900,-2,40);},50,14});
+        steps.push_back({"night-shop",[&race] {race.me().car.put(race.track,Map::alps()?8900:3120,-2,40);},50,14});
+    }
+    void dust(Race &race,wi::scene::Scene &s) {
+        race.mode=Race::Duel; race.automatic=true; race.view=Race::Chase;
+        race.begin(s);
+        auto view=[&race](Race::View v) {return [&race,v] {race.view=v; race.still={};};};
+        // Close to the rear wheel, from the side and from the front. The camera rides along.
+        const Race::Still wheel{{2.6f,.55f,-4.2f},{.2f,.30f,-1.6f},52},side{{5.2f,.9f,-3.5f},{0,.35f,-3.6f},58},nose{{2.4f,.75f,5.6f},{-.2f,.35f,-1.5f},55};
+        auto at=[&race](float s_,float side_,float v,bool wild,Race::Still from) {
+            return [&race,s_,side_,v,wild,from] {
+                auto &c=race.me().car;
+                c.put(race.track,s_,side_,v);
+                c.wild=wild;
+                if(wild) c.y=race.track.ground(float(c.x),float(c.z));
+                race.still=from; race.view=Race::Chase; race.behind=race.yaw=c.yaw;
+            };
+        };
+        const float straight=Map::alps()?7600.f:300.f,bend=Map::alps()?4700.f:2450.f,grass=Map::alps()?7540.f:700.f;
+        steps.push_back({"dust-start",view(Race::Chase),8.2f,2});
+        steps.push_back({"dust-rivals",view(Race::Chase),11,2});
+        steps.push_back({"dust-road",view(Race::Far_),17,8});
+        // Close behind the car that runs next in front.
+        steps.push_back({"dust-ahead",[&race] {
+            const Machine *next=nullptr;
+            auto &c=race.me().car;
+            for(auto &o:race.field) if(&o.car!=&c && (!next || race.track.since(o.car.at.s)<race.track.since(next->at.s))) next=&o.car;
+            c.put(race.track,next->at.s-13,next->at.side+1.2f,next->speed);
+            race.still={}; race.view=Race::Chase; race.behind=race.yaw=c.yaw;
+        },18,40});
+        steps.push_back({"dust-wheel",at(straight,1.0f,48,false,wheel),19,26});
+        steps.push_back({"dust-side",at(straight,1.0f,48,false,side),20,26});
+        steps.push_back({"dust-nose",at(straight,1.0f,48,false,nose),21,26});
+        steps.push_back({"dust-edge",at(straight,4.9f-Track::slim,45,false,wheel),22,16});
+        steps.push_back({"dust-meadow",at(grass,-13,24,true,wheel),23,24});
+        steps.push_back({"dust-meadow-side",at(grass,-13,24,true,side),24,24});
+        steps.push_back({"dust-chase",at(bend,2.2f,38,false,{}),26,46});
+        steps.push_back({"dust-chase-meadow",at(grass,-12,26,true,{}),28,34});
+        if(!Map::alps()) {
+            steps.push_back({"dust-slabs",at(240,-10,24,true,wheel),30,24});
+            steps.push_back({"dust-kerb",at(240,5.9f,24,false,nose),31,24});
+        }
     }
     void portrait(Race &race,wi::scene::Scene &s,Moods &moods,std::function<void(size_t)> mood) {
         race.automatic=false; race.shown=2;
@@ -189,10 +235,11 @@ struct RaceTest {
         race.mode=Race::Free; race.view=Race::Chase;
         race.begin(s);
         auto put=[&race](float s,float side,float v) {race.me().car.put(race.track,s,side,v); race.keys={}; race.yaw=race.behind=race.me().car.yaw;};
-        put(3340,-2,28);
+        // On the pass the level ground lies along the village street and at the top.
+        put(Map::alps()?3340.f:30.f,-2,28);
         drive=[&race,&input,&log,put,said=0,moved=false,key=0,since=0.f,before=0.f,nose=0.f](float t) mutable {
             // The second half begins beside a wood.
-            if(t>12.4f && !moved) {moved=true; put(6345,0,26);}
+            if(t>12.4f && !moved) {moved=true; put(Map::alps()?6345.f:2900.f,0,26);}
             for(int k:{int('W'),int('S'),VK_LEFT,VK_RIGHT}) input.keys[k]=false;
             const auto &c=race.me().car;
             // Hold about a hundred.
@@ -261,7 +308,7 @@ struct RaceTest {
             log<<"no tree on gentle land"<<std::endl;
         },23,40});
         // Against the edge of a viewing deck, which is too high to roll onto.
-        steps.push_back({"land-deck",[&race,put,tell,&log] {
+        if(Map::alps()) steps.push_back({"land-deck",[&race,put,tell,&log] {
             race.mode=Race::Free;
             put(2403,-3,5);
             auto &c=race.me().car;
@@ -302,6 +349,36 @@ struct RaceTest {
         if(until>=0) return race.clock-until;
         if(until<=-1000) return race.phase==Race::Done?race.after+until+1000:-99;
         return d.laps>0?race.clock-d.began+until:-99;
+    }
+    // Moments of the garage in seconds. Pictures with a place are taken from there: right, up, towards the door, and what to look at.
+    struct Look { float when; const char *name; std::array<float,6> from{}; float turn=-1; int key=0; };
+    bool garage(Race &race,runtime::Input &input,std::ostream &log) {
+        static constexpr float go=5.2f;
+        static const std::vector<Look> looks={{.6f,"garage-menu",{},2.45f},{.9f,"garage-tail",{},5.2f},{1.0f,nullptr,{},-1,VK_RIGHT},{1.9f,"garage-other",{},3.6f},{2.0f,nullptr,{},-1,VK_LEFT},
+            {2.3f,"garage-bench",{1.0f,1.6f,-7.2f,7,1.3f,-2.5f}},{2.6f,"garage-wall",{-3.2f,1.5f,-1.5f,7.2f,1.7f,3.5f}},{2.9f,"garage-left",{4.6f,1.6f,-6.8f,-5,1,4}},{3.2f,"garage-roof",{-5.5f,1.1f,7.0f,2,3.6f,-4}},
+            {3.5f,"garage-back",{5.6f,1.8f,7.4f,-1,.8f,-3}},{3.8f,"garage-near",{-1.2f,.75f,1.9f,1.35f,.45f,-.9f},2.6f},{4.1f,"garage-floor",{-2.2f,.45f,-4.6f,1.35f,.35f,-.9f},3.9f},
+            {go,nullptr,{},2.45f,VK_RETURN},{go+.20f,"garage-card-0"},{go+1.2f,"garage-card-1"},{go+2.2f,"garage-card-2"},{go+2.9f,"garage-grid-0"},{go+5.2f,"garage-grid-1"}};
+        static uint64_t born=GetTickCount64();
+        static int held=-1;
+        if(next>=looks.size()) {log<<"garage: phase "<<race.phase<<", hall "<<(race.hall.shown?"still there":"gone")<<std::endl; on=false; race.sound.save("garage-sound.wav"); return false;}
+        const auto &l=looks[next];
+        if((GetTickCount64()-born)/1000.f<l.when) return true;
+        // A new place needs a few pictures until the antialiasing has settled. The clock waits meanwhile.
+        if(held<0) {
+            held=0;
+            if(l.turn>=0) race.hall.turn=l.turn;
+            const auto &f=l.from;
+            if(f[1]>0) race.outside={race.hall.at(f[0],f[1],f[2]),race.hall.at(f[3],f[4],f[5]),62}; else race.outside={};
+            if(l.key) input.taps[l.key]=true;
+        }
+        const int rest=!l.name?0:l.when<go?24:0;
+        if(++held<=rest) {born+=16; return true;}
+        if(l.name) {
+            runtime::capture((std::string(l.name)+".jpg").c_str());
+            log<<l.name<<" at "<<l.when<<" s, phase "<<race.phase<<", leaving "<<race.leaving<<", card "<<race.card<<std::endl;
+        }
+        held=-1; next++;
+        return true;
     }
     bool step(Race &race,float fps,std::ostream &log) {
         if(drive) drive(race.clock);

@@ -101,7 +101,9 @@ struct Track {
     struct Corner { float from,apex,to,way,radius,angle; };
     // Place on the circuit: index, metres along the lap, metres right of the centre, direction of the road and its gradient.
     struct Spot { int i=0; float s=0,side=0,yaw=0,grade=0,level=0; };
-    static constexpr float asphalt=6.05f, verge=6.85f;
+    // Where the asphalt and the shoulder end, in metres from the middle. slim is what a narrower road lacks on each side.
+    static inline float slim=0, asphalt=6.05f, verge=6.85f;
+    static void narrow(float by) {slim=by; asphalt=6.05f-by; verge=6.85f-by;}
     std::vector<P> line,right;
     std::vector<float> arc;
     // Racing line, its speed and curvature, and how far a car body may reach to the left and to the right.
@@ -151,7 +153,7 @@ struct Track {
         for(size_t i=0;i<rows.size();i+=3) {ideal.push_back(rows[i]); pace.push_back(rows[i+1]); bend.push_back(rows[i+2]);}
         corners.resize(size[1]);
         in.read((char*)corners.data(),corners.size()*sizeof(Corner));
-        low.assign(line.size(),-9.3f); high.assign(line.size(),9.3f);
+        low.assign(line.size(),slim-9.3f); high.assign(line.size(),9.3f-slim);
         kerbs.assign(line.size(),0);
         for(auto &c:corners) for(int i=index(c.from-26);i!=index(c.to+30);i=wrap(i+1)) {
             // Inside of the bend, and on its outside where cars run wide at the exit.
@@ -225,11 +227,30 @@ struct Track {
         const P &a=right[i],&b=right[wrap(i+1)];
         return atan2f(-a.z-(b.z-a.z)*t,a.x+(b.x-a.x)*t);
     }
-    float height(double x,double z,const Spot &at) const {
+    // The stone pavement along the street of the maple pass, from one place to another along the road. Momiji.h builds it with the same figures.
+    float street[2]{};
+    bool paved(const Spot &at) const {
         const float out=fabsf(at.side);
+        return at.s>street[0] && at.s<street[1] && out>5.85f && out<12.75f;
+    }
+    float height(double x,double z,const Spot &at) const {
+        const float road=beside(x,z,at);
+        if(!paved(at)) return road;
+        const float out=fabsf(at.side),top=at.level+(out<6.12f?.052f:.055f+.003f*(out-6.12f));
+        // The tyre rolls up the kerb stones instead of jumping.
+        const float up=ramp(5.85f,5.98f,out)*ramp(street[0]-.05f,street[0]+.22f,at.s)*(1-ramp(street[1]-.22f,street[1]+.05f,at.s));
+        return road+(top-road)*up;
+    }
+    // Where a wheel of a car on the road or on the land stands.
+    float under(double x,double z,float y,bool wild,int hint) const {
+        const auto at=locate(x,z,hint);
+        return !wild || paved(at)?height(x,z,at):stand(x,z,y);
+    }
+    float beside(double x,double z,const Spot &at) const {
+        const float out=fabsf(at.side),edge=out+slim;
         float road=at.level;
         // Kerbs rise to three centimetres and fall again towards the shoulder.
-        if(out>5.5f && out<6.35f && kerbs[at.i]&(at.side<0?1:2)) road+=.034f*(1-powf((out-5.95f)/.45f,2));
+        if(edge>5.5f && edge<6.35f && kerbs[at.i]&(at.side<0?1:2)) road+=.034f*(1-powf((edge-5.95f)/.45f,2));
         else if(out>asphalt) road-=std::min(out-asphalt,.6f)*.047f;
         if(out<verge || !ground) return road;
         const float t=ramp(verge,verge+1.3f,out);
@@ -260,6 +281,8 @@ struct Machine {
     float touchX=0,touchZ=0;
     int gear=1;
     float shift=0,hit=0,rumble=0,grass=0;
+    // How far the body is held up, and turned up at the nose, so that nothing below it enters the ground.
+    float heave=0,tilt=0;
     // Away from the road the car stands on the land. gap is the air below it, wet the depth of the water.
     bool wild=false;
     float rise=0,gap=0,wet=0;
@@ -273,12 +296,13 @@ struct Machine {
         x=p.x; z=p.z; yaw=track.heading(s);
         speed=velocity; slide=turn=angle=pitch=roll=ax=ay=0;
         steer=throttle=brake=hand=drift=heat=0;
-        wild=sliding=coast=false; rise=gap=wet=skipped=strayed=0; home=track.lap(s);
+        wild=sliding=coast=false; rise=gap=wet=skipped=strayed=heave=tilt=0; home=track.lap(s);
         gear=1;
         while(gear<8 && speed>reach[gear-1]*.93f) gear++;
         at=track.locate(x,z,track.index(s));
         y=track.height(x,z,at);
         settle(track,1);
+        clearance(track,1);
     }
     float steering() const {
         const float v2=std::max(speed*speed,4.f);
@@ -306,27 +330,45 @@ struct Machine {
         int k=0;
         for(float along:{front,-rear}) for(float across:{-.8f,.8f}) {
             const auto [px,pz]=point(across,along);
-            h[k++]=wild?track.stand(px,pz,y):track.height(px,pz,track.locate(px,pz,at.i));
+            h[k++]=track.under(px,pz,y,wild,at.i);
         }
         const float mean=(h[0]+h[1]+h[2]+h[3])/4;
         // A car that leaves the land over a crest flies until the land comes up again.
         const float dt=blend/26,old=y;
+        // The smoothing below would trail behind on a slope, so that a fast car sinks in uphill.
+        const float climb=blend<1?speed*dt*sinf(roadPitch):0;
         if(wild && blend<1) {
             rise-=9.81f*dt;
             const float to=std::max(mean,-.55f);
             if(y+rise*dt>to+.01f) {y+=rise*dt; gap=y-to; return;}
             if(rise<-5) hit=std::max(hit,std::min(.5f,-.045f*rise));
-            y+=(to-y)*blend;
+            y+=climb; y+=(to-y)*blend;
             rise=std::clamp((y-old)/dt,-30.f,.5f*fabsf(speed));
             wet=std::max(0.f,-mean);
         } else {
-            y+=(mean-y)*blend;
+            y+=climb; y+=(mean-y)*blend;
             rise=blend<1?std::clamp((y-old)/dt,-8.f,8.f):0;
             wet=0;
         }
         gap=0;
         roadPitch+=(atan2f(h[0]+h[1]-h[2]-h[3],2*base)-roadPitch)*blend;
         roadRoll+=(atan2f(h[0]+h[2]-h[1]-h[3],3.2f)-roadRoll)*blend;
+    }
+    // The front wing hangs three centimetres above the road, two thirds of a metre ahead of the wheels. In a hollow, over a kerb and under the
+    // brakes the springs give way before it touches: the nose or the whole body comes up.
+    void clearance(const Track &track,float dt) {
+        static constexpr float below[][3]={{1.0f,2.65f,.029f},{1.0f,2.05f,.029f},{.64f,1.0f,.043f},{.56f,-.3f,.043f},{.54f,-1.6f,.014f},{.5f,-2.25f,.09f}};
+        float nose_=0,rest=0;
+        if(gap<=0) for(auto &[across,along,high]:below) for(float e:{-1.f,1.f}) {
+            const auto [px,pz]=point(e*across,along);
+            const float land=track.under(px,pz,y,wild,at.i);
+            const float body=y+high+along*sinf(roadPitch+pitch)+e*across*sinf(roll-roadRoll);
+            auto &most=along>1.5f?nose_:rest;
+            most=std::max(most,std::min(land+.007f-body,.35f));
+        }
+        const float turn_=(nose_-rest)/3.9f,up=rest+turn_*1.55f;
+        heave+=(up-heave)*std::min(1.f,dt*(up>heave?60.f:14.f));
+        tilt+=(turn_-tilt)*std::min(1.f,dt*(turn_>tilt?60.f:14.f));
     }
     void step(const Track &track,float dt) {
         const float v=fabsf(speed);
@@ -336,6 +378,8 @@ struct Machine {
         // Each side of the car can leave the asphalt on its own.
         const float left=fabsf(at.side-.8f),other=fabsf(at.side+.8f);
         grass=wild?1:.5f*(ramp(Track::asphalt+.2f,Track::verge+.3f,left)+ramp(Track::asphalt+.2f,Track::verge+.3f,other));
+        // Stone slabs hold almost as well as the road.
+        if(track.paved(at)) grass=.15f;
         const float grip=mu*(1-.32f*grass)*(1-.97f*ramp(.06f,.30f,gap));
         const float wide=steering();
         // The wheels come back to the middle faster than they turn in.
@@ -446,21 +490,23 @@ struct Machine {
 
         const float lock=stop*.6f>nosed*.9f?.82f:1.f;
         for(int k=0;k<4;k++) spin[k]=fmodf(spin[k]+speed/.36f*dt*(k<2?lock:1+drift*(.7f*throttle-.35f*(1-throttle))),6.2831853f);
-        const bool edge=fabsf(at.side)+.9f>5.55f && fabsf(at.side)<6.9f && track.kerbs[at.i]&(at.side<0?1:2);
+        const bool edge=fabsf(at.side)+.9f>5.55f-Track::slim && fabsf(at.side)<6.9f-Track::slim && track.kerbs[at.i]&(at.side<0?1:2);
         rumble+=((edge?1.f:.55f*grass)*std::min(1.f,v/20)-rumble)*std::min(1.f,dt*18);
         hit=std::max(0.f,hit-dt*2.5f);
         settle(track,std::min(1.f,dt*26));
-        pitch+=(ax*.0021f-pitch)*std::min(1.f,dt*9);
+        // Racing springs are hard: a degree at most.
+        pitch+=(std::clamp(ax*.0009f,-.018f,.012f)-pitch)*std::min(1.f,dt*9);
         roll_(dt);
+        clearance(track,dt);
     }
-    void roll_(float dt) {roll+=(ay*.0019f-roll)*std::min(1.f,dt*9);}
+    void roll_(float dt) {roll+=(std::clamp(ay*.0007f,-.018f,.018f)-roll)*std::min(1.f,dt*9);}
     // Leaves the road for the land and comes back to it.
     void roam(const Track &track,float dt) {
         const float out=fabsf(at.side);
         if(!track.ground) {home=at.s; return;}
         if(out>Track::verge+1.3f) wild=true;
         // Below a bridge or on top of a tunnel the car stays where it is.
-        else if(wild && fabsf(track.height(x,z,at)-track.stand(x,z,y))<.3f) {
+        else if(wild && fabsf(track.height(x,z,at)-track.under(x,z,y,true,at.i))<.3f) {
             wild=false;
             skipped=track.lap(at.s-home);
             skipped=skipped>track.length()/2?0:skipped-strayed;
@@ -483,7 +529,7 @@ struct Machine {
         auto room=[&](double px,double pz,float side) {
             if(wild) return apart?track.rest.at(px,pz):std::min(track.rails.at(px,pz),track.rest.at(px,pz));
             const float a=track.rails.at(px,pz);
-            return fabsf(side)<5.9f || fabsf(track.ground(float(px),float(pz))-road)>1.2f?a:std::min(a,track.rest.at(px,pz));
+            return fabsf(side)<5.9f-Track::slim || fabsf(track.ground(float(px),float(pz))-road)>1.2f?a:std::min(a,track.rest.at(px,pz));
         };
         for(int turn_=0;turn_<3;turn_++) {
             constexpr float skin=.06f;

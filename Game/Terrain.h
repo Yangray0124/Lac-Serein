@@ -1,5 +1,6 @@
 #pragma once
 #include <runtime/Terrain.h>
+#include "Map.h"
 namespace alpine
 {
 inline wi::ecs::Entity environment(wi::scene::Scene &scene)
@@ -18,7 +19,7 @@ inline wi::ecs::Entity environment(wi::scene::Scene &scene)
     clouds.layerFirst.windSpeed = 5.f;
     clouds.layerFirst.coverageWindSpeed = 8.f;
     sky.SetHeightFog(true);
-    sky.SetOceanEnabled();
+    sky.SetOceanEnabled(Map::alps());
     sky.windDirection = {.43f,0,.19f};
     // Game/Mood.h sets the speed. Game/Wind.hlsli moves the plants.
     sky.windSpeed = 4.f;
@@ -40,7 +41,7 @@ inline wi::ecs::Entity environment(wi::scene::Scene &scene)
     light->SetVolumetricCloudsEnabled(true);
     // Beyond the last cascade the terrain uses shadows baked by Tools/daylight.py.
     light->cascade_distances = {34, 170, 720};
-    for(float x:{-55.f,55.f}) {
+    if(Map::alps()) for(float x:{-55.f,55.f}) {
         auto id=scene.Entity_CreateEmitter("Drifting spray",XMFLOAT3{x,.7f,-1118});
         auto &e=*scene.emitters.GetComponent(id);
         e.SetMaxParticleCount(64);

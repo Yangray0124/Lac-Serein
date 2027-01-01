@@ -33,14 +33,14 @@ struct Lighting {
     enum Kind { Mast, Bridge, Wall };
     float range=0,outer=0,inner=0;
     static std::vector<Row> read(float (&cone)[3]) {
-        std::ifstream in("Serein/Lamps.bin",std::ios::binary);
+        std::ifstream in(Map::own("Lamps.bin"),std::ios::binary);
         char magic[4]{}; uint32_t count=0;
         in.read(magic,4); in.read((char*)&count,4); in.read((char*)cone,12);
-        if(!in || std::string(magic,4)!="LMP1" || !count || count>2000) throw std::runtime_error("Invalid Serein/Lamps.bin");
+        if(!in || std::string(magic,4)!="LMP1" || !count || count>2000) throw std::runtime_error("Invalid "+Map::own("Lamps.bin"));
         std::vector<Row> rows(count);
         static_assert(sizeof(Row)==52);
         in.read((char*)rows.data(),count*sizeof(Row));
-        if(!in) throw std::runtime_error("Serein/Lamps.bin is too short");
+        if(!in) throw std::runtime_error(Map::own("Lamps.bin")+" is too short");
         return rows;
     }
 

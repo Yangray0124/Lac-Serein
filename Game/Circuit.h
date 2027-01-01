@@ -14,13 +14,19 @@ struct Circuit {
     std::vector<float> arc;
     // Height of the guard rail at every point, left and right, 0 where a car may leave the road. From Tools/rails.py.
     std::vector<std::array<uint8_t,2>> rail;
+    // Bridges in metres along the lap, from and to. The first circuit has one on both sides of its first metre.
+    std::vector<std::array<float,2>> bridges;
+    bool above(size_t i) const {
+        if(Map::alps()) return i<90 || i>=line.size()-90;
+        return std::any_of(bridges.begin(),bridges.end(),[&](auto &b) {return arc[i]>=b[0] && arc[i]<b[1];});
+    }
     float travel=0;
     bool touring=false;
     // The line everybody drives, in metres right of the centre, and how much rubber lies on it, from 0 to 1.
     std::vector<float> ideal,rubber;
     void wear() {
         Track track;
-        track.load(line,right,arc,"Serein/Race.bin");
+        track.load(line,right,arc,Map::own("Race.bin").c_str());
         const int n=track.count();
         std::vector<float> hard(n);
         for(int i=0;i<n;i++) {
@@ -43,7 +49,7 @@ struct Circuit {
     }
     static void map(wi::scene::MaterialComponent &mat,int slot,const std::string &name) {
         auto &tex=mat.textures[slot];
-        tex.name="Serein/"+name;
+        tex.name=Map::any(name);
         tex.resource=wi::resourcemanager::Load(tex.name);
         if(!tex.resource.IsValid() || !tex.resource.GetTexture().IsValid())
             throw std::runtime_error("Missing map "+tex.name);
@@ -114,14 +120,14 @@ struct Circuit {
     }
     // The terrain needs the centreline before the road mesh is built.
     void load() {
-        std::ifstream in("Serein/Circuit.bin",std::ios::binary|std::ios::ate);
+        std::ifstream in(Map::own("Circuit.bin"),std::ios::binary|std::ios::ate);
         in.exceptions(std::ios::failbit|std::ios::badbit);
         auto bytes=std::streamoff(in.tellg());
         if(bytes!=6144*sizeof(P)) throw std::runtime_error("Circuit data mismatch");
         line.resize(6144);
         in.seekg(0);
         in.read(reinterpret_cast<char*>(line.data()),bytes);
-        std::ifstream guard("Serein/Rails.bin",std::ios::binary);
+        std::ifstream guard(Map::own("Rails.bin"),std::ios::binary);
         guard.exceptions(std::ios::failbit|std::ios::badbit);
         rail.resize(line.size());
         guard.read(reinterpret_cast<char*>(rail.data()),std::streamsize(rail.size()*2));
@@ -135,6 +141,13 @@ struct Circuit {
             right.push_back({(b.z-a.z)/d,0,(a.x-b.x)/d});
             length+=hypotf(b.x-p.x,b.z-p.z);
             arc.push_back(float(length));
+        }
+        if(Map::alps()) return;
+        std::ifstream spans(Map::own("Bridges.bin"),std::ios::binary);
+        if(!spans) throw std::runtime_error("Missing "+Map::own("Bridges.bin"));
+        for(std::array<float,2> b;spans.read((char*)b.data(),8);) {
+            if(!(b[0]>=0 && b[1]>b[0] && b[1]<=arc.back())) throw std::runtime_error("Invalid "+Map::own("Bridges.bin"));
+            bridges.push_back(b);
         }
     }
     void create(wi::scene::Scene &s) {
@@ -181,9 +194,11 @@ struct Circuit {
         // Wrap a whole number of repeats around the lap. Rebase V per segment
         // for half precision UVs while keeping adjacent endpoints continuous.
         float repeats=roundf(arc.back()/3.38f);
+        // A narrower road loses this much on each side. Its lanes move in by half of it.
+        const float slim=Track::slim,half=slim*.5f;
         for(size_t i=0;i<count;i++) {
             float origin=floorf(arc[i]*repeats/arc.back());
-            constexpr float cuts[]={-6,-3.85f,-3,-2.15f,0,2.15f,3,3.85f,6};
+            const float cuts[]={slim-6,half-3.85f,half-3,half-2.15f,0,2.15f-half,3-half,3.85f-half,6-slim};
             for(int j=0;j<8;j++) {
                 float l=cuts[j],r=cuts[j+1];
                 quad(m,at(i,l,0),at(i,r,0),at(i+1,l,0),at(i+1,r,0),{1,1,1});
@@ -192,7 +207,7 @@ struct Circuit {
                     P p=m.vertex_positions[idx];
                     float x=(k%2?r:l),d=arc[i+k/2];
                     float wash=sinf(p.x*.19f+p.z*.071f)+.52f*sinf(p.z*.45f-p.x*.25f);
-                    float rut=std::max(0.f,1.f-fabsf(fabsf(fabsf(x)-3.f)-.85f)*1.35f);
+                    float rut=std::max(0.f,1.f-fabsf(fabsf(fabsf(x)-(3.f-half))-.85f)*1.35f);
                     float shade=.68f+.043f*wash+.042f*sinf(p.z*.036f-p.x*.042f)
                                 -rut*(.069f+.03f*sinf(.12f*p.x+.31f*p.z));
                     m.vertex_colors[idx]=wi::Color::fromFloat3({shade,shade,shade*.985f}).rgba;
@@ -206,12 +221,14 @@ struct Circuit {
         m.subsets[0].indexCount=uint32_t(m.indices.size());
         m.subsets[1].indexOffset=m.subsets[0].indexCount;
         P white{.83f,.81f,.72f}, stone{.28f,.29f,.30f}, steel{.39f,.42f,.43f};
+        // Guard rails in Japan are painted white.
+        if(!Map::alps()) {steel={.74f,.74f,.71f}; stone={.66f,.66f,.63f};}
         float postAt=0;
         const float period=arc.back()/roundf(arc.back()/12.f);
         for(size_t i=0;i<count;i++) {
             bool post=arc[i]>=postAt;
             if(post) postAt+=3.9f;
-            bool bridge=i<90 || i>=count-90;
+            const bool bridge=above(i);
             auto strip=[&](float a,float b,float y,float z,P rgb) {
                 coat(m,at(i,a,y),at(i,b,z),at(i+1,a,y),at(i+1,b,z),rgb);
             };
@@ -226,9 +243,12 @@ struct Circuit {
                 m.indices.resize(m.indices.size()-6);
             };
             // Clip the 4 m painted dashes to each road segment.
+            // Japanese mountain roads have one unbroken yellow line.
+            const bool whole=!Map::alps();
+            const P middle=whole?P{.78f,.46f,.055f}:white;
             float start=floorf(arc[i]/period)*period;
             for(float mark=start;mark<arc[i+1];mark+=period) {
-                float a=std::max(arc[i],mark),b=std::min(arc[i+1],mark+4);
+                float a=std::max(arc[i],mark),b=std::min(arc[i+1],mark+(whole?period:4));
                 if(b-a<.001f) continue;
                 auto edge=[&](float d,float offset) {
                     float t=(d-arc[i])/(arc[i+1]-arc[i]);
@@ -236,28 +256,30 @@ struct Circuit {
                     return P{p.x+(q.x-p.x)*t,p.y+(q.y-p.y)*t,p.z+(q.z-p.z)*t};
                 };
                 const float left=1-.60f*worn(i,0);
-                coat(m,edge(a,-.07f),edge(a,.07f),edge(b,-.07f),edge(b,.07f),{white.x*left,white.y*left,white.z*left});
+                coat(m,edge(a,-.07f),edge(a,.07f),edge(b,-.07f),edge(b,.07f),{middle.x*left,middle.y*left,middle.z*left});
             }
             for(int sgn:{-1,1}) {
                 float side=float(sgn);
-                const float left=1-.60f*worn(i,side*5.1f);
-                strip(side*5.34f,side*5.51f,.02f,.02f,{white.x*left,white.y*left,white.z*left});
+                const float left=1-.60f*worn(i,side*(5.1f-slim));
+                strip(side*(5.34f-slim),side*(5.51f-slim),.02f,.02f,{white.x*left,white.y*left,white.z*left});
                 // Sloped aggregate shoulder with a separate dark drainage channel.
-                bed(bridge,side*6,side*6.6f,0,-.028f,.3f,bridge?.95f:.9f);
-                bed(1,side*6.6f,side*6.85f,-.028f,-.04f,.9f,bridge?.95f:.52f);
-                bed(1,side*6.85f,side*6.85f,-.04f,bridge?-1.65f:-.40f,1.15f,.95f);
-                const float tall=rail[i][sgn>0]/255.f,next=rail[(i+1)%count][sgn>0]/255.f;
+                bed(bridge,side*(6-slim),side*(6.6f-slim),0,-.028f,.3f,bridge?.95f:.9f);
+                bed(1,side*(6.6f-slim),side*(6.85f-slim),-.028f,-.04f,.9f,bridge?.95f:.52f);
+                bed(1,side*(6.85f-slim),side*(6.85f-slim),-.04f,bridge?-1.65f:-.40f,1.15f,.95f);
+                // The red bridges of the pass bring a parapet of their own, see Momiji.h.
+                const bool own=bridge && !Map::alps();
+                const float tall=own?0:rail[i][sgn>0]/255.f,next=own?0:rail[(i+1)%count][sgn>0]/255.f;
                 if(tall>0 || next>0) {
                     // Corrugated steel W-beam, folded return, posts and reflectors.
                     constexpr float y[]={.49f,.53f,.615f,.695f,.78f,.815f};
                     constexpr float x[]={6.47f,6.375f,6.458f,6.365f,6.46f,6.505f};
                     // The end of a rail leads down into the ground and a little away from the road.
-                    auto spot=[&](size_t at_,int j,float t) {return at(at_,side*(x[j]+.35f*(1-t)*(1-t)),y[j]-.88f*(1-t)*(1-t));};
+                    auto spot=[&](size_t at_,int j,float t) {return at(at_,side*(x[j]-slim+.35f*(1-t)*(1-t)),y[j]-.88f*(1-t)*(1-t));};
                     for(int j=0;j<5;j++)
                         coat(m,spot(i,j,tall),spot(i,j+1,tall),spot(i+1,j,next),spot(i+1,j+1,next),j==1||j==3?P{.195f,.22f,.23f}:steel);
                     if(post && tall>.72f) {
                         auto plate=[&](float u,float v,float low,float high,float width,P color){
-                            P p=at(i,u*side,0),q=at(i,v*side,0);
+                            P p=at(i,(u-slim)*side,0),q=at(i,(v-slim)*side,0);
                             auto offset=[&](P r,float dy,float w){return P{r.x-right[i].z*w,r.y+dy,r.z+right[i].x*w};};
                             coat(m,offset(p,low,-width),offset(p,low,width),offset(q,high,-width),offset(q,high,width),color);
                         };
@@ -269,8 +291,8 @@ struct Circuit {
                 }
             }
             if(bridge) {
-                bed(1,6.85f,-6.85f,-1.65f,-1.65f,0,.9f);
-                if((i+24)%48==0) {
+                bed(1,6.85f-slim,slim-6.85f,-1.65f,-1.65f,0,.9f);
+                if(Map::alps() && (i+24)%48==0) {
                     for(int j=0;j<16;j++) {
                         auto pier=[&](int k,float dy) {
                             float t=k*.39269908f;
@@ -301,7 +323,7 @@ struct Circuit {
     P sample(float distance) const {
         float d=fmodf(distance,arc.back());
         size_t i=std::upper_bound(arc.begin(),arc.end(),d)-arc.begin()-1;
-        P a=at(i,1.9f,1.55f),b=at(i+1,1.9f,1.55f);
+        P a=at(i,1.9f-Track::slim*.4f,1.55f),b=at(i+1,1.9f-Track::slim*.4f,1.55f);
         float t=(d-arc[i])/(arc[i+1]-arc[i]);
         return {a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t};
     }

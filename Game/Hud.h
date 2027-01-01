@@ -28,7 +28,7 @@ struct Hud {
             if(Race::lapChoice[r.laps]*r.track.length()-d.progress(r.track.length())<d.car.speed*.3f) drive=false;
         }
         shown=toward(shown,drive?1.f:0.f,dt*(drive?3.f:7.f));
-        wash=toward(wash,!r.paused && (r.phase==Race::Menu || (r.phase==Race::Done && r.board))?1.f:0.f,dt*3.5f);
+        wash=toward(wash,!r.paused && ((r.phase==Race::Menu && r.leaving<0) || (r.phase==Race::Done && r.board))?1.f:0.f,dt*3.5f);
         hints=toward(hints,drive && r.clock<9?1.f:0.f,dt*2);
         dial+=(std::clamp((r.phase==Race::Off || r.field.empty()?0.f:r.me().car.rpm-2000)/(Machine::limit-2000.f),0.f,1.f)-dial)*(1-expf(-22*dt));
     }
@@ -41,15 +41,16 @@ struct Hud {
         Brush q=b;
         q.alpha=b.alpha*wash;
         const float x=96;
-        q.text(x,104,18,"ALPINE GRAND PRIX",mint,Brush::Left,.10f,6);
-        q.text(x-4,126,88,"Lac Serein",white,Brush::Left,.08f);
+        const Map &land=Map::at(r.land);
+        q.text(x,104,18,land.head,mint,Brush::Left,.10f,6);
+        q.text(x-4,126,88,land.name,white,Brush::Left,.08f);
         ribbon(q,x,236,390,Brush::faded(white,.75f));
-        float at=x+q.text(x,276,19,"9.57 KM",white)+26;
-        at+=q.text(at,276,19,"16 CORNERS",white)+26;
-        if(r.bestLap) q.text(at,276,19,"BEST LAP  "+Race::stamp(r.bestLap),amber);
-        const int rows=r.mode==Race::Duel?6:4;
-        static constexpr const char *names[]={"MODE","CAR","LAPS","RIVALS","",""};
-        float y=344;
+        float at=x+q.text(x,276,19,land.length,white)+26;
+        at+=q.text(at,276,19,land.corners,white)+26;
+        if(r.bestLap && r.land==Map::chosen) q.text(at,276,19,"BEST LAP  "+Race::stamp(r.bestLap),amber);
+        const int rows=r.rows();
+        static constexpr const char *names[]={"MODE","CAR","LAPS","RIVALS","","","CIRCUIT","WEATHER"};
+        float y=rows>6?332.f:344.f;
         for(int k=0;k<rows;k++) {
             const int what=r.item(k),id=Race::touchRow+what;
             const bool on=k==r.row;
@@ -58,8 +59,10 @@ struct Hud {
                 if(on) q.picture("glow",x-70,y-40,440,144,Brush::faded(mint,.30f));
                 q.round(on?"pill":"frame",x,y,300,62,on?mint:Brush::faded(white,.6f),13);
                 q.icon("race",x+22,y+13,36,on?Canvas::ink:white);
+                const bool stay=r.land==Map::chosen;
                 q.text(x+74,y+17,25,"START",on?Canvas::ink:white,Brush::Left,.24f,1,on?0.f:.7f);
                 q.key("ENTER",x+206,y+17,28,on?white:Brush::faded(white,.75f));
+                if(!stay) q.text(x+326,y+21,17,"Loads the other circuit first, up to a minute.",dim);
                 q.touch(x,y,300,62,id);
                 y+=88;
                 continue;
@@ -79,6 +82,8 @@ struct Hud {
             q.touch(x-24,y-15,640,54,id,-1);
             q.text(x,y+3,17,names[what],on?white:dim,Brush::Left,.08f,1.5f);
             const float left=x+146;
+            if(what==Race::Land) q.choice(left,y-1,22,{Map::at(0).shout,Map::at(1).shout},r.land,on,id);
+            if(what==Race::Sky) q.choice(left,y,20,r.skies,r.sky(),on,id);
             if(what==Race::Kind) q.choice(left,y-1,22,{Race::modes,Race::modes+3},r.mode,on,id);
             if(what==Race::Laps) q.choice(left,y-1,22,{"1","2","3","5"},r.laps,on,id);
             if(what==Race::Rivals) q.choice(left,y-1,22,{Race::levels,Race::levels+3},r.level,on,id);
@@ -317,6 +322,31 @@ struct Hud {
     }
     void draw(const Brush &b,const Race &r) const {
         if(r.phase==Race::Off || r.paused) return;
+        if(r.card>0 || r.dim>0) {
+            Brush q=b;
+            q.alpha=1;
+            scene(q,r);
+            poster(q,r.land,r.card,r.summary(),r.waiting || r.land!=Map::chosen?"LOADING":"");
+            if(r.dim>0) q.rule(-1,-1,q.W+2,Brush::H+2,Brush::faded({0,0,0,1},r.dim));
+            return;
+        }
+        scene(b,r);
+    }
+    // The picture of a circuit fills the screen. Its name stands in the lower left corner, so another shape of screen loses the other edges.
+    static void poster(const Brush &b,int land,float strength,const std::string &line,const std::string &below) {
+        if(strength<=0) return;
+        const auto &picture=b.art.posters[land%Map::Places];
+        b.rule(-1,-1,b.W+2,Brush::H+2,{.024f,.039f,.047f,strength});
+        if(picture.IsValid()) {
+            const float w=std::max(b.W,Brush::H*16/9),h=w*9/16;
+            wi::image::Params p(0,(Brush::H-h)*b.u,w*b.u,h*b.u,{1,1,1,strength});
+            p.blendFlag=wi::enums::BLENDMODE_ALPHA;
+            wi::image::Draw(&picture.GetTexture(),p,b.cmd);
+        }
+        b.text(b.W-96,930,30,line,Brush::faded(white,strength),Brush::Right,.1f,1);
+        b.text(b.W-96,982,30,below,Brush::faded(mint,strength),Brush::Right,.1f,3);
+    }
+    void scene(const Brush &b,const Race &r) const {
         if(r.phase==Race::Menu) {warm(b); menu(b,r); return;}
         if(r.phase==Race::Done) results(b,r);
         if(shown<=0 || r.shown==2) return;

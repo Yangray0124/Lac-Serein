@@ -1,6 +1,6 @@
 // Cars. Game/Car.h sets userdata.x to "CAR" and the finish, userdata.y to the place on the circuit in panoramas of Skyline.png.
 // Everything is drawn in the axes of the moving part: +x right, +y up, +z nose, metres. Tools/car.py lists the finishes.
-#if !defined(PREPASS) && !defined(DEPTHONLY) && !defined(UNLIT) && !defined(WATER) && defined(OBJECTSHADER_USE_INSTANCEINDEX) && defined(OBJECTSHADER_USE_UVSETS) && defined(OBJECTSHADER_USE_NORMAL)
+#if (defined(CLEARCOAT) || defined(TERRAINBLENDED) || defined(ENVMAPRENDERING)) && !defined(PREPASS) && !defined(DEPTHONLY) && defined(OBJECTSHADER_USE_INSTANCEINDEX) && defined(OBJECTSHADER_USE_UVSETS) && defined(OBJECTSHADER_USE_NORMAL)
 [branch] if((material.userdata.x & 0xffffff00u)==0x43415200u) {
     const uint finish=material.userdata.x & 0xffu;
     const float4x4 frame=(float4x4)meshinstance.transformRaw.GetMatrix();
@@ -194,7 +194,7 @@
 
     // The land around the circuit in the paint: panoramas from Tools/skyline.py, and the road below the car.
     [branch] if(material.textures[SHEENCOLORMAP].IsValid()) {
-        const float3 sky=GetAmbient(float3(0,1,0)), sun=GetSunColor()*(1-.7*GetZenithColor().y)/PI;
+        const float3 sky=GetAmbient(float3(0,1,0)), sun=GetSunColor()*(1-.7*GetZenithColor().y)/PI*(rtRoomHolds(surface.P)?0:1);
         const float sunUp=saturate(GetSunDirection().y);
         // Sunlit ground lights the flanks and the tail from below.
         surface.emissiveColor+=surface.baseColor.rgb*(1-.8*surfaceMap.b)*(.5-.5*surface.N.y)*surface.occlusion*(float3(.125,.128,.110)*sun*sunUp+.05*sky);
@@ -226,5 +226,20 @@
             if(k) rtLandCoat=float4(shine,land.a); else rtLandBase=float4(shine,land.a);
         }
     }
+}
+#endif
+// Everything in the garage mirrors the garage.
+#if (defined(CLEARCOAT) || defined(TERRAINBLENDED) || defined(ENVMAPRENDERING)) && !defined(PREPASS) && !defined(DEPTHONLY)
+[branch] if(rtRoomHolds(surface.P)) {
+    const float3 here=rtRoomTurn(surface.P-rtFocus().xyz), back=rtRoomTurn(reflect(-surface.V,surface.N));
+    rtRoom=float4(rtRoomSoft(surface.N.y),1);
+    // The car keeps the tubes from the floor below it.
+    float open_=1;
+    if(here.y<.12) {
+        if(back.y>.02) open_=lerp(.12,1,smoothstep(.9,2.1,length(here.xz+back.xz*(.45/back.y))));
+        rtRoom.rgb*=lerp(.45,1,smoothstep(.7,2.4,length(here.xz)));
+    }
+    rtLandBase=float4(rtRoomRay(here,back,.62*saturate(surfaceMap.g*material.GetRoughness()))*open_,1);
+    rtLandCoat=float4(rtRoomRay(here,rtRoomTurn(reflect(-surface.V,normalize(surface.N+rtCoatBend))),.006+.2*rtCoatDirt),1);
 }
 #endif

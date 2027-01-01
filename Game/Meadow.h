@@ -217,7 +217,7 @@ struct Meadow {
     // A built rectangle: centre, direction across the road, half length along the road and half depth.
     struct Plot {Point at,right; float along,deep;};
     void create(Scene &s,const std::vector<Plot> &built) {
-        std::ifstream in("Serein/Meadow.bin",std::ios::binary);
+        std::ifstream in(Map::own("Meadow.bin"),std::ios::binary);
         in.exceptions(std::ios::badbit|std::ios::failbit|std::ios::eofbit);
         char tag[4];
         in.read(tag,4);

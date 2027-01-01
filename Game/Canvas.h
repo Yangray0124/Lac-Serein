@@ -1,5 +1,6 @@
 #pragma once
 #include "WickedEngine.h"
+#include "Map.h"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -28,7 +29,7 @@ struct Canvas {
     static constexpr float scale=2,edge=12,face=98;
     static constexpr Color white{.976f,.988f,.988f,1},mint{.60f,1,.88f,1},amber{1,.81f,.36f,1},red{1,.33f,.25f,1},ink{.03f,.09f,.12f,1},shade{.012f,.035f,.050f,1};
     std::map<std::string,Cell> cells;
-    wi::Resource sheets[3],map;
+    wi::Resource sheets[3],map,posters[Map::Places];
     // The typeface of Tools/typeface.py, upright and leaning.
     int upright=0,leaning=0;
     void fonts() {
@@ -43,8 +44,9 @@ struct Canvas {
             sheets[k]=wi::resourcemanager::Load("Serein/"+files[k]);
             if(!sheets[k].IsValid()) throw std::runtime_error("Missing Serein/"+files[k]);
         }
-        map=wi::resourcemanager::Load("Serein/Minimap.png");
-        if(!map.IsValid()) throw std::runtime_error("Missing Serein/Minimap.png");
+        for(int k=0;k<Map::Places;k++) if(const auto file=std::string(Map::at(k).folder)+"/Poster.jpg";std::filesystem::exists(file)) posters[k]=wi::resourcemanager::Load(file);
+        map=wi::resourcemanager::Load(Map::own("Minimap.png"));
+        if(!map.IsValid()) throw std::runtime_error("Missing "+Map::own("Minimap.png"));
         std::ifstream in("Serein/Hud.txt");
         std::string name,sheet;
         for(Cell c;in>>name>>sheet>>c.x>>c.y>>c.w>>c.h;) {

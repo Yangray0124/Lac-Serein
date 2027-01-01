@@ -62,8 +62,8 @@ struct Moods {
         }
         if(list.empty()) throw std::runtime_error("No moods");
         skies.resize(list.size()); grades.resize(list.size()); shadows.resize(list.size());
-        relief=load("Serein/Relief.png");
-        rock=load("Serein/Rock.png");
+        relief=load(Map::own("Relief.png"));
+        rock=load(Map::own("Rock.png"));
         blocks=load("Serein/Blocks.png");
     }
     static wi::Resource load(const std::string &path,wi::resourcemanager::Flags flags=wi::resourcemanager::Flags::NONE) {
@@ -75,13 +75,21 @@ struct Moods {
     void attach(wi::scene::Scene &s,wi::ecs::Entity material) {
         shaded.push_back(material);
         auto &tex=s.materials.GetComponent(material)->textures[wi::scene::MaterialComponent::SHEENCOLORMAP];
-        tex.name="Serein/Relief.png";
+        tex.name=Map::own("Relief.png");
         tex.resource=relief;
+    }
+    // The maple pass and the garage are drawn by a shader of their own, see the head of SurfacePolicy.hlsli.
+    static void separate(wi::scene::Scene &s,const std::vector<wi::ecs::Entity> &room) {
+        using Mat=wi::scene::MaterialComponent;
+        auto guest=[](Mat &m) {if(m.shaderType==Mat::SHADERTYPE_PBR) m.shaderType=Mat::SHADERTYPE_PBR_TERRAINBLENDED;};
+        if(!Map::alps()) for(size_t k=0;k<s.materials.GetCount();k++) guest(s.materials[k]);
+        for(auto id:room) if(const auto *o=s.objects.GetComponent(id)) if(const auto *m=s.meshes.GetComponent(o->meshID))
+            for(auto &part:m->subsets) if(auto *skin=s.materials.GetComponent(part.materialID)) guest(*skin);
     }
     // Fine normals, cracks and stains for walls whose mesh is simplified by distance.
     void attachRock(wi::scene::Scene &s,wi::ecs::Entity material) {
         auto &tex=s.materials.GetComponent(material)->textures[wi::scene::MaterialComponent::CLEARCOATNORMALMAP];
-        tex.name="Serein/Rock.png";
+        tex.name=Map::own("Rock.png");
         tex.resource=rock;
     }
     // Broken faces for steep rock, projected from the sides by the shader. Plain PBR leaves this slot unused.
@@ -96,17 +104,17 @@ struct Moods {
         auto &sky=s.weathers[0];
         if(!skies[current].IsValid()) {
             skies[current]=load("Sky/"+m.sky);
-            grades[current]=load("Serein/Grade-"+m.name+".png",wi::resourcemanager::Flags::IMPORT_COLORGRADINGLUT);
-            shadows[current]=load("Serein/Sun-"+m.name+".png");
+            grades[current]=load(Map::own("Grade-"+m.name+".png"),wi::resourcemanager::Flags::IMPORT_COLORGRADINGLUT);
+            shadows[current]=load(Map::own("Sun-"+m.name+".png"));
         }
         sky.skyMapName="Sky/"+m.sky;
         sky.skyMap=skies[current];
-        sky.colorGradingMapName="Serein/Grade-"+m.name+".png";
+        sky.colorGradingMapName=Map::own("Grade-"+m.name+".png");
         sky.colorGradingMap=grades[current];
         for(auto id:shaded) {
             auto &mat=*s.materials.GetComponent(id);
             auto &tex=mat.textures[wi::scene::MaterialComponent::CLEARCOATMAP];
-            tex.name="Serein/Sun-"+m.name+".png";
+            tex.name=Map::own("Sun-"+m.name+".png");
             tex.resource=shadows[current];
             mat.SetDirty();
         }
@@ -120,7 +128,7 @@ struct Moods {
         sky.SetOverrideFogColor(m.haze.x>=0);
         if(m.haze.x>=0) sky.horizon=m.haze;
         // The photographic sky never reads zenith. SurfacePolicy.hlsli gets wetness, cloud drift and the strength of the lamps from it.
-        sky.zenith={m.wet,m.drift,std::max(m.flood,m.night*.01f)};
+        sky.zenith={m.wet+(Map::alps()?0.f:2.f),m.drift,std::max(m.flood,m.night*.01f)};
         sky.windSpeed=m.wind;
         auto &tr=*s.transforms.GetComponent(sun);
         tr.ClearTransform();

@@ -16,7 +16,8 @@ function(swap file count from to)
     file(WRITE "${dir}/${file}" "${code}")
 endfunction()
 # Reflections of the sky make room for the land.
-swap(lightingHF.hlsli 1 "inline half3 EnvironmentReflection_Global(in Surface surface)" "#include \"Surround.hlsli\"\ninline half3 EnvironmentReflection_Global(in Surface surface)")
+swap(lightingHF.hlsli 1 "inline half3 GetAmbient(in float3 N)" "#include \"Surround.hlsli\"\ninline half3 GetAmbient(in float3 N)")
+swap(lightingHF.hlsli 1 "	ambient += GetAmbientColor();" "	ambient += GetAmbientColor();\n	ambient = lerp(ambient, rtRoom.rgb, rtRoom.a);")
 swap(lightingHF.hlsli 1 "envColor = cubemap.SampleLevel(sampler_linear_clamp, surface.R, MIP).rgb * surface.F;"
     "envColor = lerp(cubemap.SampleLevel(sampler_linear_clamp, surface.R, MIP).rgb, rtLandBase.rgb, rtLandBase.a) * surface.F;")
 swap(lightingHF.hlsli 1 "envColor += cubemap.SampleLevel(sampler_linear_clamp, surface.clearcoat.R, MIP).rgb * surface.clearcoat.F;"
@@ -24,6 +25,8 @@ swap(lightingHF.hlsli 1 "envColor += cubemap.SampleLevel(sampler_linear_clamp, s
 swap(SurfaceObject.hlsli 1 "#include \"SurfacePolicy.hlsli\"" "#include \"SurfacePolicy.hlsli\"\n#include \"Bodywork.hlsli\"")
 swap(SurfaceObject.hlsli 1 "surface.clearcoat.N = normalize(surface.clearcoat.N);"
     "surface.clearcoat.N = normalize(surface.clearcoat.N + rtCoatBend);\n\tsurface.clearcoat.roughness += .3 * rtCoatDirt;\n\tsurface.clearcoat.factor *= rtCoatShare;")
+# SurfacePolicy.hlsli uses this kind of material for the maple pass, the garage and the cars.
+swap(SurfaceObject.hlsli 2 "#ifdef TERRAINBLENDED" "#if 0 // TERRAINBLENDED")
 # Pictures in front of lamps have numbers that need more than 16 bits. The headlights stayed dark.
 swap(ShaderInterop_Renderer.h 1 "inline min16uint GetTextureIndex()" "inline uint GetTextureIndex()")
 # A wheel at speed looks the same from frame to frame. Antialiasing must not follow its rotation, or the tyre smears into the road.
@@ -49,8 +52,31 @@ swap(motionblurCS.hlsl 1 "	//color = float4(sum.www, 1);" "#endif // Blur.hlsli"
 swap(temporalaaCS.hlsl 1 "	if (length(velocity) > 0.01 && abs(depth_current - depth_history) > 1)" "	const float3 rtHere = reconstruct_position(uv, texture_depth[DTid.xy]), rtCar = rtFocus().xyz;
 	const float4 rtBefore = mul(GetCamera().previous_view_projection, float4(rtHere, 1));
 	const bool rtStill = length(clipspace_to_uv(rtBefore.xy / rtBefore.w) - uv - velocity) < 0.0015;
-	const bool rtHidden = rtStill && abs(rtHere.y - rtCar.y) < 0.6 && distance(rtHere.xz, rtCar.xz) < 12 && depth_history < rtBefore.w - max(0.2, 0.015 * rtBefore.w);
+	const bool rtClose = rtStill && abs(rtHere.y - rtCar.y) < 0.6 && distance(rtHere.xz, rtCar.xz) < 12;
+	bool rtHidden = rtClose && depth_history < rtBefore.w - max(0.2, 0.015 * rtBefore.w);
+	// The road right beside the outline of the car has taken on some of its colour. Carried along, that would draw the outline on the road again.
+	if (rtClose && !rtHidden)
+	{
+		float rtNearest = 0;
+		for (int rtSide = 0; rtSide < 8; ++rtSide)
+		{
+			const float2 rtStep = float2(rtSide < 3 ? -1 : rtSide < 5 ? 0 : 1, rtSide == 0 || rtSide == 3 || rtSide == 5 ? -1 : rtSide == 1 || rtSide == 6 ? 0 : 1);
+			rtNearest = max(rtNearest, texture_depth_history.SampleLevel(sampler_point_clamp, prevUV + 1.5 * rtStep * postprocess.resolution_rcp, 0));
+		}
+		rtHidden = compute_lineardepth(rtNearest) < rtBefore.w - 0.06 && rtOnCar(reconstruct_position(prevUV, rtNearest, GetCamera().previous_inverse_view_projection));
+	}
 	if (rtHidden || length(velocity) > 0.01 && abs(depth_current - depth_history) > 1)")
+swap(temporalaaCS.hlsl 1 "	blendfactor = is_saturated(prevUV) ? blendfactor : 1.0;" "	blendfactor = is_saturated(prevUV) ? blendfactor : 1.0;
+	if (rtStill)
+		blendfactor = max(blendfactor, rtFresh(rtHere, length(velocity * GetCamera().internal_resolution)));")
+# Dust and spray of Game/Debris.h cover much of the picture. One look at the shadow map is enough for them, and right in front of the lens they
+# would only cost time.
+swap(emittedparticlePS_soft_lighting.hlsl 1 "//#define DISABLE_SOFT_SHADOWMAP" "#define DISABLE_SOFT_SHADOWMAP")
+swap(emittedparticlePS_soft.hlsl 1 "	opacity = saturate(opacity);" "	if (material.userdata.x == 0x44555354u)
+		opacity *= smoothstep(0.8, 3.2, input.pos.w);
+	opacity = saturate(opacity);
+	if (opacity < 0.003)
+		return 0;")
 foreach(file motionblurCS temporalaaCS)
     swap(${file}.hlsl 1 "#include \"globals.hlsli\"" "#include \"globals.hlsli\"\n#include \"Focus.hlsli\"")
 endforeach()

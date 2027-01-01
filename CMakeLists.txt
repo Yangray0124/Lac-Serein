@@ -240,3 +240,15 @@ add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Vegetation/Shrubs.png"
 add_custom_target(BiomeMaps DEPENDS ${tree_files} "${CMAKE_BINARY_DIR}/Vegetation/Shrubs.png")
 add_dependencies(BiomeMaps FoliageMaps)
 add_dependencies(LakeViewer BiomeMaps)
+# The maple pass. Its tools borrow those of the first circuit, which need not build it again after a change of their own.
+file(GLOB maple_tools CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Tools/momiji*.py")
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Momiji/Ready.txt"
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Tools/momiji.py" "${CMAKE_BINARY_DIR}/Momiji" all
+    DEPENDS ${maple_tools} VERBATIM)
+add_custom_target(Momiji DEPENDS "${CMAKE_BINARY_DIR}/Momiji/Ready.txt")
+add_dependencies(Momiji BiomeMaps Skyline RaceData)
+add_dependencies(LakeViewer Momiji)
+# Pictures on the screens of the garage.
+foreach(land Serein Momiji)
+    configure_file("Assets/Posters/${land}.jpg" "${land}/Poster.jpg" COPYONLY)
+endforeach()
