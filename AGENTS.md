@@ -61,3 +61,5 @@ run-performance.cmd 啟用 upscale，run.cmd 保留原生解析度。Game/Main.c
 木屋平台、旅館露台等蓋住草地的地板要推進 Carpentry::floors，否則草會長穿。帳篷的位置同時寫在 Raceway.h 與 transit.py 的 TENTS，和看台一樣要一起改。
 窗玻璃由 SurfacePolicy.hlsli 的 GLAS 區塊畫出室內、窗簾、貨架與山景倒影。頂點色的綠色存窗戶大小，15 格寬代表辦公室，全滿（1）保留給列車、纜車的深色車窗，不可混用。全景圖放在 SHEENROUGHNESSMAP，因為 SHEENCOLORMAP 已被 Relief.png 佔用。
 夜間照明：Tools/lamps.py 決定燈桿位置並寫出 Lamps.bin，Game/Lighting.h 只把鏡頭 340 公尺內的燈做成真的光源，更遠的由 Tools/daylight.py 烘進 Sun-*.png 的綠、藍色版。FULL（16）與 260、340 公尺這三個數字在 lamps.py、Lighting.h 與 SurfacePolicy.hlsli 要一致。引擎的光強度上限是 65504，超過會溢位。夜間檢查用 racetest night。
+
+效能用 racetest pace 量（Game/PaceTest.h，寫法見 README.md），瓶頸在顯示卡。使用者要幀率，但不接受畫面細節變少。比較前後版本時著色器也要是各自的版本，兩個執行檔共用 Build/shaders，曾因此把少畫了山壁貼圖的畫面當成原版，量出假的 70 FPS。暫時的測試開關不可留在使用者會玩的執行檔裡，也不可借用引擎預設不為 0 的欄位（weather.stars 預設 0.5）。會改變大小的文字用 Brush::text 的 grow 縮放，不可逐格改字級，引擎會每格重畫字形，一格多花約 20 ms。比賽用到的大字由 Hud::warm 先準備好。

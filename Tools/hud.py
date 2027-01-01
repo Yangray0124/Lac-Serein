@@ -254,6 +254,7 @@ def icons() -> dict[str, Image.Image]:
     out['lamp'] = make(lambda line, arc, fill: (line((20, 10), (20, 38)), arc(20, 24, 14, 90, 270), [line((27, y), (42, y+3)) for y in (11, 19.7, 28.3, 37)]))
     out['blur'] = make(lambda line, arc, fill: (arc(32, 24, 10), [line((4+d, y), (19, y)) for y, d in ((15, 5), (24, 0), (33, 5))]))
     out['picture'] = make(lambda line, arc, fill: (line((5, 9), (43, 9), (43, 39), (5, 39), (5, 9)), line((5, 35), (17, 22), (26, 31), (32, 25), (43, 35)), arc(33, 17, 3.2, fill=True)))
+    out['rate'] = make(lambda line, arc, fill: (line((5, 41), (43, 41)), line((5, 31), (14, 20), (22, 27), (32, 9), (43, 21))))
     out['window'] = make(lambda line, arc, fill: [line((24+a*18, 24+b*7), (24+a*18, 24+b*15), (24+a*9, 24+b*15)) for a in (-1, 1) for b in (-1, 1)])
     return out
 

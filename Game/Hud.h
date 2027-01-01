@@ -272,7 +272,7 @@ struct Hud {
             m.alpha=q.alpha*std::min(1.f,r.noteAge/.18f)*std::min(1.f,r.message/.4f);
             if(r.note=="GO") {
                 const float grow=1+.25f*ramp(0,1.2f,r.noteAge);
-                m.text(q.W/2,250-60*grow,130*grow,"GO",r.noteColor,Brush::Middle,.3f,6);
+                m.text(q.W/2,250-60*grow,130,"GO",r.noteColor,Brush::Middle,.3f,6,.75f,grow);
             } else {
                 const float y=132,w=m.width(r.note,31,.12f,1);
                 m.text(q.W/2,y,31,r.note,r.noteColor,Brush::Middle,.12f,1);
@@ -305,9 +305,20 @@ struct Hud {
         x=q.hint(x,y,{"R"},"BACK TO TRACK");
         q.hint(x,y,{"ESC"},"MENU");
     }
+    // Pictures a second, above the map. It turns yellow and red when the movement begins to stutter.
+    static void rate(const Brush &b,int pictures) {
+        if(pictures<=0) return;
+        const float x=b.W-44,y=17;
+        const float w=b.text(x,y+5,14,"FPS",Brush::faded(white,.72f),Brush::Right,.10f,1);
+        b.text(x-w-7,y,22,std::to_string(pictures),pictures<30?red:pictures<45?amber:white,Brush::Right,.18f);
+    }
+    // Has the large letters made before the race, which would stop for a moment at each new one.
+    static void warm(const Brush &b) {
+        for(auto [size,letters]:{std::pair{130.f,"GO"},std::pair{116.f,"123456"},std::pair{92.f,"0123456789"},std::pair{70.f,"0123456789:."},std::pair{64.f,"123456789RN"},std::pair{50.f,"WRONG WAY"}}) b.width(letters,size);
+    }
     void draw(const Brush &b,const Race &r) const {
         if(r.phase==Race::Off || r.paused) return;
-        if(r.phase==Race::Menu) {menu(b,r); return;}
+        if(r.phase==Race::Menu) {warm(b); menu(b,r); return;}
         if(r.phase==Race::Done) results(b,r);
         if(shown<=0 || r.shown==2) return;
         Brush q=b;

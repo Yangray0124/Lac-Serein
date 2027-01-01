@@ -6,6 +6,7 @@
 #include "Cliffs.h"
 #include "Cableway.h"
 #include "RaceTest.h"
+#include "PaceTest.h"
 #include "Hud.h"
 #include "PagesTest.h"
 #include "Film.h"
@@ -13,6 +14,7 @@
 #include <cstdio>
 #include <chrono>
 #include <numeric>
+#include <set>
 #include <sstream>
 #include <runtime/Runtime.h>
 using namespace DirectX;
@@ -28,6 +30,7 @@ struct Viewer final : runtime::View
     alpine::Flags flags;
     alpine::Race race;
     alpine::RaceTest raceTest;
+    alpine::PaceTest paceTest;
     alpine::Canvas canvas_;
     alpine::Hud display;
     alpine::Pages pages;
@@ -49,6 +52,7 @@ struct Viewer final : runtime::View
     static constexpr int stretch=140,settling=50;
     std::array<std::vector<float>,10> spans;
     bool pipelineReady=false;
+    double born=GetTickCount64()/1000.;
     std::ofstream timings;
     std::chrono::steady_clock::time_point last;
     bool clouds = false;
@@ -71,7 +75,10 @@ struct Viewer final : runtime::View
     alpine::Vegetation plants;
     bool foliage = true, trees = true, grass = true;
     // Drawn in full, or in two thirds of the size and enlarged.
-    bool fast=false;
+    bool fast=false,showRate=true;
+    // Pictures since the last count and the time they took. The number on the screen is the average of half a second.
+    int counted=0,pictures=0;
+    float counting=0;
     void sharpen(bool full) {
         fast=!full;
         wi::renderer::SetShadowProps2D(fast?1152:1536);
@@ -85,6 +92,7 @@ struct Viewer final : runtime::View
         auto toggle=[](bool &value) {return std::pair{std::function<int()>([&value] {return value?0:1;}),std::function<void(int)>([&value](int v) {value=v==0;})};};
         auto [help,setHelp]=toggle(race.help);
         auto [line,setLine]=toggle(race.guide);
+        auto [rate,setRate]=toggle(showRate);
         std::vector<std::string> loud,weather;
         for(int k=0;k<=10;k++) loud.push_back(k?std::to_string(k*10)+" %":"OFF");
         for(auto &m:moods.list) {weather.push_back(m.label); std::transform(weather.back().begin(),weather.back().end(),weather.back().begin(),::toupper);}
@@ -98,7 +106,8 @@ struct Viewer final : runtime::View
             {"lamp","HEADLIGHTS","Auto: they burn at night, at dusk and in the wet. The key H switches them.",{"AUTO","ON","OFF"},[this] {return race.beams;},[this](int v) {race.beams=v;}},
             {"blur","MOTION BLUR","Streaks at high speed.",{"ON","OFF"},[this] {return getMotionBlurEnabled()?0:1;},[this](int v) {setMotionBlurEnabled(v==0);}},
             {"picture","PICTURE","Sharp: full resolution. Smooth: more frames a second, a little softer.",{"SHARP","SMOOTH"},[this] {return fast?1:0;},[this](int v) {wi::graphics::GetDevice()->WaitForGPU(); sharpen(v==0);},false,false},
-            {"window","WINDOW","The same as Alt and Enter.",{"FULL SCREEN","WINDOW"},[this] {return window && (GetWindowLongPtrW(window,GWL_STYLE)&WS_CAPTION)==WS_CAPTION?1:0;},[this](int) {PostMessageW(window,WM_SYSKEYDOWN,VK_RETURN,0);},false,false}};
+            {"window","WINDOW","The same as Alt and Enter.",{"FULL SCREEN","WINDOW"},[this] {return window && (GetWindowLongPtrW(window,GWL_STYLE)&WS_CAPTION)==WS_CAPTION?1:0;},[this](int) {PostMessageW(window,WM_SYSKEYDOWN,VK_RETURN,0);},false,false},
+            {"rate","FPS","Pictures a second, in the upper right corner of the race.",{"ON","OFF"},rate,setRate}};
         pages.act=[this](alpine::Pages::Act a) {
             using Act=alpine::Pages;
             if(a==Act::Begin) {route.touring=false; race.open(*scene);}
@@ -106,6 +115,118 @@ struct Viewer final : runtime::View
             if(a==Act::Lobby) race.open(*scene);
             if(a==Act::Tour) race.close(*scene);
         };
+    }
+    // Everything in the scene by name: how many there are, how many are drawn, how many the lake shows and how many may cast a shadow.
+    void census(std::ostream &out) const {
+        struct Row { int all=0,drawn=0,mirror=0,shade=0; double triangles=0,mirrored=0,shaded=0; std::set<size_t> meshes; };
+        std::map<std::string,Row> rows;
+        const auto weight=[this](const wi::scene::ObjectComponent &o) {
+            uint32_t a=0,b=0;
+            double n=0;
+            const auto &m=scene->meshes[o.mesh_index];
+            m.GetLODSubsetRange(o.lod,a,b);
+            for(;a<b;a++) n+=m.subsets[a].indexCount/3;
+            return n;
+        };
+        const auto row=[&](size_t i)->Row& {
+            auto *name=scene->names.GetComponent(scene->objects.GetEntity(i));
+            return rows[name?name->name:"?"];
+        };
+        for(size_t i=0;i<scene->objects.GetCount();i++) {
+            auto &r=row(i);
+            const auto &o=scene->objects[i];
+            r.all++;
+            if(!o.IsRenderable() || !o.IsCastingShadow() || o.mesh_index>=scene->meshes.GetCount()) continue;
+            if(wi::math::Distance(camera->Eye,o.center)>std::min(720.f,o.draw_distance)+o.radius) continue;
+            r.shade++; r.shaded+=weight(o);
+        }
+        for(const bool lake:{false,true}) {
+            const auto &v=lake?visibility_reflection:visibility_main;
+            if(lake && !visibility_main.planar_reflection_visible) continue;
+            for(uint32_t k=0;k<v.object_counter.load();k++) {
+                const auto i=v.visibleObjects[k];
+                const auto &o=scene->objects[i];
+                if(!o.IsRenderable() || (lake?o.IsNotVisibleInReflections():o.IsNotVisibleInMainCamera() || scene->occlusion_results_objects[i].IsOccluded())) continue;
+                if(wi::math::Distance(v.camera->Eye,o.center)>o.fadeDistance+o.radius) continue;
+                auto &r=row(i);
+                (lake?r.mirror:r.drawn)++; (lake?r.mirrored:r.triangles)+=weight(o);
+                if(!lake) r.meshes.insert(o.mesh_index*8ull+o.lod);
+            }
+        }
+        // The cars part by part: how far away, which level and how many triangles.
+        for(uint32_t k=0;k<visibility_main.object_counter.load();k++) {
+            const auto i=visibility_main.visibleObjects[k];
+            const auto &o=scene->objects[i];
+            auto *name=scene->names.GetComponent(scene->objects.GetEntity(i));
+            if(!name || name->name!="Car" || !o.IsRenderable() || scene->occlusion_results_objects[i].IsOccluded()) continue;
+            out<<"  car part at "<<int(wi::math::Distance(camera->Eye,o.center)*10)/10.f<<" m, radius "<<o.radius<<", level "<<o.lod<<": "<<int(weight(o))<<std::endl;
+        }
+        out<<scene->objects.GetCount()<<" objects, "<<scene->transforms.GetCount()<<" transforms, "<<scene->meshes.GetCount()<<" meshes, "<<scene->materials.GetCount()<<" materials, "<<scene->lights.GetCount()<<" lights"<<std::endl;
+        for(auto &[name,r]:rows) out<<"  "<<name<<": "<<r.all<<", drawn "<<r.drawn<<" in "<<r.meshes.size()<<" kinds with "<<int(r.triangles/1000)<<"k triangles, lake "<<r.mirror<<" with "<<int(r.mirrored/1000)<<"k, shadow up to "<<r.shade<<" with "<<int(r.shaded/1000)<<"k"<<std::endl;
+    }
+    // What racetest pace cost leaves out, one after the other. The first is nothing.
+    std::vector<alpine::PaceTest::Part> parts() {
+        auto named=[this](std::vector<std::string> words) {
+            return [this,words](bool out) {
+                for(size_t i=0;i<scene->objects.GetCount();i++) {
+                    auto *mesh=scene->names.GetComponent(scene->objects[i].meshID);
+                    auto *own=scene->names.GetComponent(scene->objects.GetEntity(i));
+                    for(auto &w:words) if((mesh && mesh->name.find(w)!=std::string::npos) || (own && own->name.find(w)!=std::string::npos)) {
+                        // Only what was visible comes back.
+                        static std::set<wi::ecs::Entity> hidden;
+                        const auto id=scene->objects.GetEntity(i);
+                        if(out && scene->objects[i].IsRenderable()) {hidden.insert(id); scene->objects[i].SetRenderable(false);}
+                        else if(!out && hidden.erase(id)) scene->objects[i].SetRenderable(true);
+                        break;
+                    }
+                }
+            };
+        };
+        auto size=[this](float scale) {return [this,scale](bool out) {wi::graphics::GetDevice()->WaitForGPU(); resolutionScale=out?scale:1.f; setFSREnabled(out);};};
+        // Coarser shading for some materials, named by their mark in SurfacePolicy.hlsli. Outlines stay sharp.
+        auto coarse=[this](std::vector<uint32_t> marks,wi::graphics::ShadingRate rate=wi::graphics::ShadingRate::RATE_2X2) {
+            return [this,marks,rate](bool out) {
+                for(size_t i=0;i<scene->materials.GetCount();i++) {
+                    auto &m=scene->materials[i];
+                    for(auto mark:marks) if(mark==1 || (mark==0x80000000u?m.userdata.x>=mark:mark==0x43415200u?(m.userdata.x&0xffffff00u)==mark:m.userdata.x==mark)) m.shadingRate=out?rate:wi::graphics::ShadingRate::RATE_1X1;
+                }
+            };
+        };
+        if(wi::arguments::HasArgument("rates")) return {{"nothing",[](bool) {}},
+            {"coarse grass",coarse({0x47524153u})},
+            {"coarse trees",coarse({0x4e454544u,0x54524545u})},
+            {"coarse ground",coarse({0x80000000u})},
+            {"coarse road",coarse({0x41535048u})},
+            {"coarse cars",coarse({0x43415200u})},
+            {"coarse everything",coarse({1})},
+            {"village",named({"Village"})},
+            {"ground",named({"Rock"})},
+            {"shrubs and boulders",named({"Shrubs","Outcrop"})},
+            {"people and props",named({"Crowd","Seats","Prop"})},
+            {"meadow",[this](bool out) {grass=!out; plants.visible(*scene,true,!out);}},
+            {"trees",[this](bool out) {trees=!out; plants.visible(*scene,!out,true);}},
+            {"cars",named({"Car"})},
+            {"reflection of the lake",[this](bool out) {wi::graphics::GetDevice()->WaitForGPU(); setReflectionsEnabled(!out);}},
+            {"shadows",[this](bool out) {setShadowsEnabled(!out);}}};
+        return {{"nothing",[](bool) {}},
+            {"waiting for the screen",[](bool out) {wi::eventhandler::SetVSync(!out);}},
+            {"shadows",[this](bool out) {setShadowsEnabled(!out);}},
+            {"reflection of the lake",[this](bool out) {wi::graphics::GetDevice()->WaitForGPU(); setReflectionsEnabled(!out);}},
+            {"trees",[this](bool out) {trees=!out; plants.visible(*scene,!out,true);}},
+            {"meadow",[this](bool out) {grass=!out; plants.visible(*scene,true,!out);}},
+            {"AO",[this](bool out) {wi::graphics::GetDevice()->WaitForGPU(); setAO(out?AO_DISABLED:AO_HBAO);}},
+            {"motion blur",[this](bool out) {wi::graphics::GetDevice()->WaitForGPU(); setMotionBlurEnabled(!out);}},
+            {"bloom",[this](bool out) {wi::graphics::GetDevice()->WaitForGPU(); setBloomEnabled(!out);}},
+            {"TAA",[](bool out) {wi::renderer::SetTemporalAAEnabled(!out);}},
+            {"village",named({"Village"})},
+            {"raceway",named({"Raceway"})},
+            {"cars",named({"Car"})},
+            {"people and props",named({"Kit","Seats","Person","Prop"})},
+            {"shrubs",named({"Shrubs","Outcrop"})},
+            {"occlusion test",[](bool out) {wi::renderer::SetOcclusionCullingEnabled(!out);}},
+            {"1600x900",size(1600/1920.f)},
+            {"1280x720",size(2/3.f)},
+            {"nearly all pixels",size(.12f)}};
     }
     void home()
     {
@@ -300,6 +421,8 @@ struct Viewer final : runtime::View
         // A film sets the time itself. The race can wait while everything else moves.
         const float real=std::max(dt,.0001f);
         float raceTime=dt;
+        counted++; counting+=dt;
+        if(counting>=.5f) {pictures=int(counted/counting+.5f); counted=0; counting=0;}
         if(film.on) {
             race.mood=&moods.list[moods.current];
             for(int k=0;k<40 && film.hurry();k++) {
@@ -314,6 +437,7 @@ struct Viewer final : runtime::View
             dt=all; raceTime=ride;
             fade=film.rolling?film.light():-1;
         }
+        if(paceTest.on) raceTime=paceTest.beat(dt);
         // The page behind Escape keeps all keys while it is open.
         const bool paged=pages.update(race,input,dt);
         const bool racing=race.phase!=alpine::Race::Off;
@@ -396,7 +520,9 @@ struct Viewer final : runtime::View
             fly.update(*camera,{},0);
         } else if(race.phase==alpine::Race::Off) fly.update(*camera,paged?runtime::Input{}:input,dt);
         race.mood=&moods.list[moods.current];
+        auto range=wi::profiler::BeginRangeCPU("Game: race");
         race.update(*scene,input,raceTime,pages.pointer,lighting);
+        wi::profiler::EndRange(range);
         if(film.on) {
             wi::renderer::SetGameSpeed((film.taking()?race.tempo:1)/film.fps/real);
             if(film.taking() || film.hurry()) race.sound.expose(alpine::Mixer::rate/film.fps);
@@ -405,8 +531,13 @@ struct Viewer final : runtime::View
         pages.settle();
         pages.hide=!pages.open && race.phase>alpine::Race::Menu && !(race.phase==alpine::Race::Done && race.board);
         if(race.phase!=alpine::Race::Off) race.apply(*camera,fly);
+        range=wi::profiler::BeginRangeCPU("Game: flags");
         flags.update(*scene,dt*pace,fly.pos);
+        wi::profiler::EndRange(range);
+        range=wi::profiler::BeginRangeCPU("Game: lights");
         lighting.update(*scene,moods.list[moods.current],fly.pos,racing && !race.field.empty()?XMFLOAT3{float(race.me().car.x),race.me().car.y,float(race.me().car.z)}:fly.pos);
+        wi::profiler::EndRange(range);
+        range=wi::profiler::BeginRangeCPU("Game: trees");
         if (foliage && trees) {
             auto mode=alpine::Vegetation::TreeView::Auto;
             // Two views, one with the sun behind the camera and one against it.
@@ -414,7 +545,10 @@ struct Viewer final : runtime::View
                 mode=readyFrames<90 || (readyFrames>360 && readyFrames<=480) ? alpine::Vegetation::TreeView::Detailed : alpine::Vegetation::TreeView::Distant;
             plants.streamTrees(*scene,fly.pos,mode);
         }
+        wi::profiler::EndRange(range);
+        range=wi::profiler::BeginRangeCPU("Game: meadow");
         if (foliage && grass) plants.meadow.stream(*scene,{fly.pos,fly.yaw,fly.pitch,camera->width/std::max(1.f,camera->height)});
+        wi::profiler::EndRange(range);
         if(race.phase==alpine::Race::Off) {
             camera->zNearP = 0.3f;
             camera->zFarP = 10000;
@@ -441,6 +575,7 @@ struct Viewer final : runtime::View
             wi::font::Params loading(32,42,34);
             loading.style=canvas_.leaning;
             wi::font::Draw("Lac Serein   /   Preparing scenery",loading,cmd);
+            alpine::Hud::warm({canvas_,cmd,GetLogicalWidth(),GetLogicalHeight(),pages.pointer});
             return;
         }
         wi::RenderPath3D::Compose(cmd);
@@ -452,6 +587,7 @@ struct Viewer final : runtime::View
         pages.pointer.hits.clear();
         const alpine::Brush brush(canvas_,cmd,GetLogicalWidth(),GetLogicalHeight(),pages.pointer);
         if(hud && race.phase!=alpine::Race::Off) display.draw(brush,race);
+        if(hud && showRate && race.phase!=alpine::Race::Off && !film.on) alpine::Hud::rate(brush,pictures);
         if(hud && race.phase==alpine::Race::Off && !pages.open) tour(brush);
         pages.draw(brush,race,input);
     }
@@ -467,7 +603,7 @@ struct Viewer final : runtime::View
         b.text(48,122,18,height?"ELEVATION    /    0 - 1,000 M":"SWISS ALPS    /    9.57 KM",dim);
         b.text(48,150,18,moods.list[moods.current].label+(autoMood?"    /    changing":""),dim);
         char line[160];
-        snprintf(line,sizeof line,"%.0f FPS    /    X %.0f    Y %.0f    Z %.0f m    /    %.0f m/s",fps,fly.pos.x,fly.pos.y,fly.pos.z,route.touring?32.f:fly.speed);
+        snprintf(line,sizeof line,"%d FPS    /    X %.0f    Y %.0f    Z %.0f m    /    %.0f m/s",pictures,fly.pos.x,fly.pos.y,fly.pos.z,route.touring?32.f:fly.speed);
         b.text(48,972,17,line,dim);
         float x=48;
         x=b.hint(x,1010,{"ENTER"},"RACE",C::mint);
@@ -490,7 +626,7 @@ struct Viewer final : runtime::View
         if(!pipelineReady) {
             if(!wi::renderer::IsPipelineCreationActive()) {
                 pipelineReady=true;
-                log<<"pipeline ready after "<<frames<<" loading frames"<<std::endl;
+                log<<"pipeline ready after "<<frames<<" loading frames, "<<GetTickCount64()/1000.-born<<" s"<<std::endl;
             }
             return;
         }
@@ -657,6 +793,15 @@ struct Viewer final : runtime::View
                 size_t limits=0;
                 for(int i=0;i<race.track.count();i++) limits+=race.track.high[i]<9 || race.track.low[i]>-9;
                 log<<"Car "<<race.garage.file<<" triangles, "<<race.garage.triangles<<" in the finest level, limited width at "<<limits<<" of "<<race.track.count()<<", "<<race.solidParts<<" solid points on "<<race.track.rails.tiles.size()+race.track.rest.tiles.size()<<" tiles"<<std::endl;
+            }
+            if(wi::arguments::HasArgument("pace")) {
+                if(readyFrames==262) {
+                    paceTest.parts=parts();
+                    paceTest.census=[this,&log] {census(log);};
+                    paceTest.start(race,*scene);
+                }
+                if(readyFrames>262 && !paceTest.step(race,log)) PostMessage(h,WM_CLOSE,0,0);
+                return;
             }
             if(readyFrames==260) runtime::capture("race-menu.jpg");
             if(readyFrames==262) raceTest.start(race,*scene,input,log,moods,[this](size_t k) {wi::graphics::GetDevice()->WaitForGPU(); moods.apply(*scene,*this,k);});

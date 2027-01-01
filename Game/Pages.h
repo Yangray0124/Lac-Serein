@@ -270,14 +270,15 @@ struct Pages {
         q.text(x,128,21,"SETTINGS",white,Brush::Left,.2f,2);
         q.rule(x,162,q.width("SETTINGS",21,.2f,2),3,mint);
         float y=206;
+        const float pitch=std::min(70.f,710.f/settings.size());
         for(int k=0;k<int(settings.size());k++) {
             const auto &s=settings[k];
             const bool on=inside && k==row;
             if(on) {
-                q.picture("fade",x-20,y-13,w+20,62,Brush::faded(mint,.20f));
-                q.rule(x-20,y-13,4,62,mint);
+                q.picture("fade",x-20,y-13,w+20,pitch-8,Brush::faded(mint,.20f));
+                q.rule(x-20,y-13,4,pitch-8,mint);
             }
-            q.touch(x-20,y-13,w+40,62,touchRow+k,-1);
+            q.touch(x-20,y-13,w+40,pitch-8,touchRow+k,-1);
             q.icon(s.icon,x,y,36,on?mint:white);
             q.text(x+58,y+7,20,s.name,on?white:Brush::faded(white,.85f),Brush::Left,on?.16f:.06f,1);
             const float left=x+330;
@@ -290,7 +291,7 @@ struct Pages {
                 q.text(left+long_+34,y+7,20,s.options[v],on?mint:white,Brush::Left,.1f);
                 q.touch(left-14,y-8,long_+28,52,touchRow+k,-2);
             } else q.choice(left,y+5,20,s.options,s.get(),on,touchRow+k);
-            y+=70;
+            y+=pitch;
         }
         const auto &s=settings[row];
         if(inside) q.text(x,y+18,19,s.about,dim);

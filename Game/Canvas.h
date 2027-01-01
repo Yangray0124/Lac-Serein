@@ -86,11 +86,13 @@ struct Brush {
     }
     float width(const std::string &t,float size,float bold=0,float gap=0) const {return wi::font::TextWidth(t,type(size,bold,gap))/u;}
     // Returns the width. The soft shadow keeps light text readable on snow and sky.
-    float text(float x,float y,float size,const std::string &t,Color c,Align align=Left,float bold=0,float gap=0,float shadow=.75f) const {
+    float text(float x,float y,float size,const std::string &t,Color c,Align align=Left,float bold=0,float gap=0,float shadow=.75f,float grow=1) const {
         const float a=c.w*alpha;
         if(a<=.004f || t.empty()) return 0;
         auto p=type(size,bold,gap);
-        const float wide=wi::font::TextWidth(t,p)/u;
+        // The engine draws every letter anew for every size, which takes 20 ms for large ones. Text that changes its size is stretched.
+        p.scaling=grow;
+        const float wide=wi::font::TextWidth(t,p)*grow/u;
         if(align==Middle) x-=wide/2; else if(align==Right) x-=wide;
         p.posX=x*u; p.posY=y*u;
         p.color=wi::Color::fromFloat4({c.x,c.y,c.z,std::min(1.f,a)});
