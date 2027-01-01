@@ -79,8 +79,8 @@ struct Viewer final : runtime::View
     // Pictures since the last count and the time they took. The number on the screen is the average of half a second.
     int counted=0,pictures=0;
     float counting=0;
-    // Half seconds in a row in which a race ran slowly, and whether that was mentioned.
-    int slow=0;
+    // Half seconds in a row in which a race ran slowly or had time to spare, and whether the first was mentioned.
+    int slow=0,ample=0;
     bool advised=false;
     // What the quality can change while the game runs. The rest is made at the start.
     void sharpen() {
@@ -88,12 +88,12 @@ struct Viewer final : runtime::View
         wi::renderer::SetShadowProps2D(q.shadow);
         // A cover is drawn larger and scaled down.
         resolutionScale=q.lines>0?std::clamp(alpine::Quality::lines()/std::max(1,GetSystemMetrics(SM_CYSCREEN)),.34f,1.f):wi::arguments::HasArgument("cover")?1.5f:1.f;
-        setFSRSharpness(.28f);
-        setFSREnabled(resolutionScale<1);
+        // A smaller picture is put together from the last ones, which brings back fine detail.
+        setFSR2Sharpness(.5f);
+        setFSR2Enabled(resolutionScale<1);
+        alpine::Quality::focus(resolutionScale);
         setReflectionsEnabled(q.lake);
         setAO(q.corners?AO_HBAO:AO_DISABLED);
-        // A picture of half the size has coarser steps along its edges.
-        setFXAAEnabled(alpine::Quality::level==alpine::Quality::Low);
     }
     // Pictures and timings must not depend on what somebody has set by hand.
     static bool unattended() {
@@ -103,14 +103,12 @@ struct Viewer final : runtime::View
     // The settings behind Escape. The window belongs to the command that started the game, so it is not saved.
     void prepare() {
         auto toggle=[](bool &value) {return std::pair{std::function<int()>([&value] {return value?0:1;}),std::function<void(int)>([&value](int v) {value=v==0;})};};
-        auto [help,setHelp]=toggle(race.help);
         auto [line,setLine]=toggle(race.guide);
         auto [rate,setRate]=toggle(showRate);
         std::vector<std::string> loud,weather;
         for(int k=0;k<=10;k++) loud.push_back(k?std::to_string(k*10)+" %":"OFF");
         for(auto &m:moods.list) {weather.push_back(m.label); std::transform(weather.back().begin(),weather.back().end(),weather.back().begin(),::toupper);}
         pages.settings={
-            {"wheel","STEERING","Assisted: the car follows the bends and the keys choose the side of the road. Free: the keys turn the car, and it goes straight on when you let go.",{"ASSISTED","FREE"},help,setHelp},
             {"line","RACING LINE","Arrows on the road. Yellow and red ask for less speed.",{"ON","OFF"},line,setLine},
             {"camera","CAMERA","Where the race is seen from. The same as the key C.",{alpine::Race::views,alpine::Race::views+alpine::Race::Views},[this] {return int(race.view);},[this](int v) {race.view=alpine::Race::View(v);}},
             {"sound","SOUND","Engines, tyres, wind and signals.",loud,[this] {return race.muted?0:race.loud;},[this](int v) {race.muted=v==0; if(v) race.loud=v;},true},
@@ -215,7 +213,7 @@ struct Viewer final : runtime::View
                 }
             };
         };
-        auto size=[this](float scale) {return [this,scale](bool out) {wi::graphics::GetDevice()->WaitForGPU(); resolutionScale=out?scale:1.f; setFSREnabled(out);};};
+        auto size=[this](float scale) {return [this,scale](bool out) {wi::graphics::GetDevice()->WaitForGPU(); resolutionScale=out?scale:1.f; setFSR2Enabled(out);};};
         // Coarser shading for some materials, named by their mark in SurfacePolicy.hlsli. Outlines stay sharp.
         auto coarse=[this](std::vector<uint32_t> marks,wi::graphics::ShadingRate rate=wi::graphics::ShadingRate::RATE_2X2) {
             return [this,marks,rate](bool out) {
@@ -458,12 +456,14 @@ struct Viewer final : runtime::View
         counted++; counting+=dt;
         if(counting>=.5f) {
             pictures=int(counted/counting+.5f); counted=0; counting=0;
-            slow=race.phase==alpine::Race::Run && !race.paused && pictures<25?slow+1:0;
-            if(slow>=5 && (!pages.readOnly || wi::arguments::HasArgument("adapt")) && alpine::Quality::level==alpine::Quality::Low && alpine::Quality::step<alpine::Quality::steps) {
+            const bool running=race.phase==alpine::Race::Run && !race.paused,low=alpine::Quality::level==alpine::Quality::Low;
+            const int fit=running && low?alpine::Quality::fit(pictures):alpine::Quality::size;
+            slow=running && (low?fit>alpine::Quality::size:pictures<25)?slow+1:0;
+            ample=fit<alpine::Quality::size?ample+1:0;
+            if(low && (slow>=5 || ample>=6) && (!pages.readOnly || wi::arguments::HasArgument("adapt"))) {
                 wi::graphics::GetDevice()->WaitForGPU();
-                alpine::Quality::step++; slow=0;
+                alpine::Quality::resize(fit); slow=ample=0;
                 sharpen();
-                std::ofstream("quality.txt",std::ios::app)<<"below 25 frames a second, smaller picture: "<<int(alpine::Quality::lines())<<" lines"<<std::endl;
             }
             if(slow>=12 && !advised && !pages.readOnly && alpine::Quality::level>alpine::Quality::Low) {advised=true; race.say("RUNS SLOWLY?   ESC   SETTINGS   QUALITY",7);}
         }

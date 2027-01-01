@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <unordered_set>
 #pragma comment(lib,"dxgi.lib")
 // Windows calls a char small.
 #undef small
@@ -36,7 +37,7 @@ struct Quality {
         int picture;            // Largest width of a texture.
     };
     static constexpr Share shares[]={
-        {540,768,false,false,.24f,.42f,.55f,.8f,.42f,144,2.1f,1.5f,.6f,2.6f,14,.15f,1024},
+        {720,1024,false,false,.24f,.42f,.55f,.8f,.42f,144,2.1f,1.5f,.6f,2.6f,14,.15f,1024},
         {720,1152,true,true,.66f,.82f,.72f,.8f,1,72,0,0,1,.8f,8,.3f,1<<20},
         {0,1536,true,true,1,1,1,1,1,72,0,0,1,0,0,0,1<<20}};
     // built is what the scene was made for at the start. level can change while the game runs.
@@ -45,10 +46,27 @@ struct Quality {
     static const Share &now() {return shares[level];}
     static const Share &made() {return shares[built];}
 
-    // LOW gives up more of the size, a sixth at a time, when a computer is still too slow for it.
-    static constexpr int steps=2;
-    static inline int step=0;
-    static float lines() {return now().lines*(level==Low?powf(.833f,float(step)):1.f);}
+    // LOW looks for the size that suits the computer. It begins with 720 lines, goes down when a race is slow and up when there is time
+    // to spare. A size that turned out to be too much is not tried again.
+    static constexpr float sizes[]={1080,864,720,600,500,400};
+    static constexpr int usual=2,smallest=int(std::size(sizes))-1;
+    static inline int size=usual,largest=0;
+    static inline bool raised=false;
+    static float lines() {return level==Low?sizes[size]:now().lines;}
+    // The next size for the average of the last seconds, or the same one.
+    static int fit(int pictures) {
+        if(pictures<(raised?42:25)) return std::min(size+1,smallest);
+        if(pictures<57) return size;
+        // The next size takes up to 100 MB more, and a card that is full is slower than one that draws more.
+        const auto use=wi::graphics::GetDevice()->GetMemoryUsage();
+        return use.usage+150e6<use.budget?std::max(size-1,largest):size;
+    }
+    static void resize(int to) {
+        raised=to<size;
+        if(!raised) largest=to;
+        size=to;
+        std::ofstream("quality.txt",std::ios::app)<<(raised?"time to spare, larger":"too slow, smaller")<<" picture: "<<int(lines())<<" lines"<<std::endl;
+    }
     static void choose(int value) {chosen=value; level=value>0?Level(value-1):fitting;}
     // Memory of the card in use, in GB. Built-in graphics have next to none of their own.
     static double memory() {
@@ -83,7 +101,7 @@ struct Quality {
         if(HasArgument("low")) value=Low+1;
         choose(value);
         built=level;
-        if(HasArgument("smallest")) step=steps;
+        if(HasArgument("smallest")) size=smallest;
         std::ofstream("quality.txt")<<wi::graphics::GetDevice()->GetAdapterName()<<", "<<room<<" GB, fits "<<fitting<<", drawn in "<<built<<std::endl;
         if(made().picture<8192) shrink(made().picture);
     }
@@ -183,8 +201,8 @@ struct Quality {
                     p[(size_t(y)*w+x)*parts+c]=uint8_t((p[from]+p[from+parts]+p[from+row]+p[from+row+parts]+2)/4);
                 }
             };
-            // The advertisements are read, not only seen.
-            const int most=names[a.jobIndex].find("Boards")!=std::string::npos?2*widest:widest;
+            // The advertisements are read, not only seen, and the print on the cars is a long strip.
+            const int most=names[a.jobIndex].find("Car_print")!=std::string::npos?4*widest:names[a.jobIndex].find("Boards")!=std::string::npos?2*widest:widest;
             while(std::max(w,h)>most && w%8==0 && h%8==0) halve();
             const int wide=w,high=h,block=parts==4?16:8;
             uint32_t levels=0;
@@ -233,15 +251,17 @@ struct Quality {
     // Land and buildings are two thirds of all meshes in graphics memory. LOW leaves out their finest level. That has to wait until the
     // places a car can hit are measured, which must be the same in every quality, so these meshes are only sent to the card afterwards.
     static bool waits() {return built==Low;}
+    // Pieces of the road, see Game/Sectors.h. They keep all levels: in the coarser ones the grain of the asphalt is drawn out into streaks.
+    static inline std::unordered_set<wi::ecs::Entity> roads;
     // How many of the finest levels a mesh gives up.
-    static int excess(const std::string &mesh) {return !waits()?0:mesh=="Village sector" || mesh=="Rock sector"?1:mesh=="boulder_01"?2:0;}
+    static int excess(wi::ecs::Entity id,const std::string &mesh) {return !waits() || roads.count(id)?0:mesh=="Village sector" || mesh=="Rock sector"?1:mesh=="boulder_01"?2:0;}
     static void trim(wi::scene::Scene &s) {
         if(!waits()) return;
         wi::jobsystem::context jobs;
         wi::jobsystem::Dispatch(jobs,uint32_t(s.meshes.GetCount()),1,[&](wi::jobsystem::JobArgs a) {
             auto *name=s.names.GetComponent(s.meshes.GetEntity(a.jobIndex));
             auto &m=s.meshes[a.jobIndex];
-            const size_t n=name?m.subsets_per_lod*excess(name->name):0;
+            const size_t n=name?m.subsets_per_lod*excess(s.meshes.GetEntity(a.jobIndex),name->name):0;
             if(!n) return;
             if(m.subsets.size()<=n) throw std::runtime_error("No level of detail is left of "+name->name);
             uint32_t from=~0u;
@@ -264,7 +284,7 @@ struct Quality {
         wi::jobsystem::Wait(jobs);
         for(size_t i=0;i<s.meshes.GetCount();i++) {
             auto *name=s.names.GetComponent(s.meshes.GetEntity(i));
-            if(name && excess(name->name)) s.meshes[i].CreateRenderData();
+            if(name && excess(s.meshes.GetEntity(i),name->name)) s.meshes[i].CreateRenderData();
         }
     }
     // The engine draws a box around every object to see whether something hides it. For a patch of grass the box takes longer than the grass.
@@ -286,21 +306,25 @@ struct Quality {
             auto &o=s.objects[i];
             auto *name=s.names.GetComponent(s.objects.GetEntity(i));
             const std::string title=name?name->name:"";
-            o.lod_bias+=title=="Outcrop"?q.boulder:title=="Car"?-2.f:title=="Rock sector"?q.land:q.coarse;
+            o.lod_bias+=title=="Outcrop"?q.boulder:title=="Car"?-2.f:title=="Rock sector"?q.land:roads.count(o.meshID)?0.f:q.coarse;
             // Without the finest levels the count starts later.
-            if(auto *mesh=s.names.GetComponent(o.meshID)) o.lod_bias-=excess(mesh->name);
+            if(auto *mesh=s.names.GetComponent(o.meshID)) o.lod_bias-=excess(o.meshID,mesh->name);
             if(o.draw_distance<1000) o.draw_distance*=q.reach;
         }
         if(built!=Low) return;
         // What nobody asked for can go. The shadows of the other moods are asked for later.
         for(auto it=kept.begin();it!=kept.end();) if(it->first.find("Sun-")==std::string::npos) it=kept.erase(it); else ++it;
-        // Half as many pixels to each side would also read textures in half their size. The ground keeps its grain this way.
-        wi::graphics::SamplerDesc d;
-        d.filter=wi::graphics::Filter::ANISOTROPIC;
-        d.address_u=d.address_v=d.address_w=wi::graphics::TextureAddressMode::WRAP;
-        d.max_anisotropy=4;
-        d.mip_lod_bias=-.5f;
+    }
+    // A smaller picture would also read smaller textures. What is put together from several pictures needs the grain of the full size.
+    static void focus(float scale) {
+        static const wi::graphics::SamplerDesc normal=wi::renderer::GetSampler(wi::enums::SAMPLER_OBJECTSHADER)->GetDesc();
+        static bool changed=false;
+        if(level==High && !changed) return;
+        auto d=normal;
+        if(level!=High && scale<1) d.mip_lod_bias+=log2f(scale)-.4f;
+        if(level==Low) d.max_anisotropy=8;
         wi::renderer::ModifyObjectSampler(d);
+        changed=true;
     }
     // Tells Game/SurfacePolicy.hlsli to spare the ground some of its texture reads. The bit is not part of the texture numbers beside it.
     static void mark(wi::scene::MaterialComponent &ground) {

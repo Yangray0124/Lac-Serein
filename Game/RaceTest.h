@@ -68,13 +68,13 @@ struct RaceTest {
             std::filesystem::remove(race.records);
             // The keys reach the pedals and the wheel.
             input.keys['W']=input.keys['A']=true;
-            for(int k=0;k<20;k++) race.controls(input,.02f);
+            for(int k=0;k<20;k++) {race.controls(input,.02f); race.me().car.steer=race.keys.steer(race.me().car,race.turning,.02f);}
             log<<"keys W and A: throttle "<<race.me().car.throttle<<", brake "<<race.me().car.brake<<", wheel "<<race.keys.held<<std::endl;
             input.keys['W']=input.keys['A']=false;
         },-20.f-11*moods.list.size(),4});
     }
     void drift(Race &race,wi::scene::Scene &s,runtime::Input &input,std::ostream &log,Moods &moods,std::function<void(size_t)> mood) {
-        race.automatic=false; race.help=false;
+        race.automatic=false;
         race.mode=Race::Free; race.view=Race::Chase;
         race.begin(s);
         // Bend from a to b, speed at its start and the moment on the clock.
@@ -185,7 +185,7 @@ struct RaceTest {
         for(size_t k=1;k<moods.list.size();k++) steps.push_back({"car-"+moods.list[k].name,[&race,mood,k] {race.still=views[k%2?0:2].at; mood(k);},t+=.2f,110});
     }
     void land(Race &race,wi::scene::Scene &s,runtime::Input &input,std::ostream &log) {
-        race.automatic=false; race.help=false;
+        race.automatic=false;
         race.mode=Race::Free; race.view=Race::Chase;
         race.begin(s);
         auto put=[&race](float s,float side,float v) {race.me().car.put(race.track,s,side,v); race.keys={}; race.yaw=race.behind=race.me().car.yaw;};

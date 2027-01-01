@@ -129,8 +129,9 @@ struct Moods {
         auto &light=*s.lights.GetComponent(sun);
         light.color=m.light;
         light.intensity=m.intensity;
-        // Under the floodlights moonlight hardly shows, so two maps are enough for its shadows.
-        light.cascade_distances=m.flood>.5f || Quality::built==Quality::Low?std::vector<float>{60,720}:std::vector<float>{34,170,720};
+        // Under the floodlights moonlight hardly shows, so two maps are enough for its shadows. In LOW as well, but there the first one has to
+        // stay short: the engine moves shadows back by a few pixels of the map, and with coarse pixels that is more than a car is high.
+        light.cascade_distances=Quality::built==Quality::Low?std::vector<float>{28,720}:m.flood>.5f?std::vector<float>{60,720}:std::vector<float>{34,170,720};
         path.setEyeAdaptionKey(m.key);
         path.setLightShaftsEnabled(m.shafts>0);
         path.setLightShaftsStrength(m.shafts);

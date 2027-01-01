@@ -198,6 +198,7 @@ struct Sectors {
                 simplify(m,.035f,.013f,true,fixed);
             }
             made.push_back(id);
+            if(road) Quality::roads.insert(id);
         }
         // References stay valid from here on: no more meshes are added.
         wi::jobsystem::context work;
@@ -206,7 +207,7 @@ struct Sectors {
         });
         wi::jobsystem::Wait(work);
         for(auto id:made) {
-            if(!Quality::waits()) scene.meshes.GetComponent(id)->CreateRenderData();
+            if(!Quality::waits() || road) scene.meshes.GetComponent(id)->CreateRenderData();
             auto obj=scene.Entity_CreateObject(land?"Rock sector":"Village sector");
             auto &o=*scene.objects.GetComponent(obj);
             o.meshID=id;

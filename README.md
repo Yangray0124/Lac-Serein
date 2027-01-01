@@ -22,10 +22,10 @@ It needs Windows 10 or 11, 64 bit, a processor with AVX and F16C, as in most sin
 | Quality | Chosen for | RTX 4060 Laptop, 1920 x 1080 |
 | --- | --- | --- |
 | HIGH | 8 GB of graphics memory | about 51 frames a second, 45 at night |
-| MEDIUM | 6 GB | about 75 |
-| LOW | less, and graphics built into the processor | over 130 |
+| MEDIUM | 6 GB | about 70 |
+| LOW | less, and graphics built into the processor | about 125 with 720 lines |
 
-LOW draws fewer lines, which shrink further on a very slow computer, with less grass and no reflections in the lake. On the graphics built into a Core i9-13900H it reaches 23 to 29 frames a second.
+LOW has less grass and no reflections in the lake. It looks for the size of the picture that suits the computer, from 1080 lines down to 400, and begins with 720. MEDIUM and LOW are enlarged to the screen by FidelityFX Super Resolution 2. On the graphics built into a Core i9-13900H LOW reaches about 19 frames a second with 720 lines and 23 to 28 once it has chosen its size.
 
 The program is not signed, so Windows may warn about an unknown publisher. Choose More info, then Run anyway.
 
@@ -72,11 +72,11 @@ Press Enter in the viewer, or start with `SereinViewer.exe dx12 race`. The menu 
 | M | | Sound |
 | T | | Next mood |
 
-With STEERING on ASSISTED the car follows the bends by itself and the keys choose the line. FREE hands over the whole wheel. There a key turns the car only while it is down. When it is let go the car goes straight on in the direction it points, and the other key turns it back. The gamepad always steers directly. Holding Space sets the tail loose above 40 km/h: the direction keys then choose the angle of the drift, the other key swings the car over, and after letting go it grips again and drives where its nose points. Drifting tyres leave marks and smoke, and the exhaust spits flames when the gears change, when the throttle closes and while the wheels spin. The best time trial lap is kept in Build/records.bin. A lap with a reset does not count.
+A key turns the car only while it is down. When it is let go the car goes straight on in the direction it points, and the other key turns it back. The gamepad always steers directly. Holding Space sets the tail loose above 40 km/h: the direction keys then choose the angle of the drift, the other key swings the car over, and after letting go it grips again and drives where its nose points. Drifting tyres leave marks and smoke, and the exhaust spits flames when the gears change, when the throttle closes and while the wheels spin. The best time trial lap is kept in Build/records.bin. A lap with a reset does not count.
 
 The guard rail stands only along the lake, above steep ground, on bridges and in the shelters. Everywhere else the car can leave the road and drive over the land until a trunk, a rock, a building or a steep bank stops it. A time trial lap does not count once the car is more than 9.3 m from the middle of the road. A shortcut of over 120 m puts the car back where it left the road, except in free driving, and so does the lake after a moment.
 
-Escape opens the same page everywhere, during the tour, in the race menu and in a race. CONTROLS shows all keys on a keyboard and a gamepad, SETTINGS holds steering, racing line, camera, sound, display, weather, headlights, motion blur, quality and window, and QUIT GAME asks once before it closes the program. Arrow keys, mouse and gamepad all work. Settings are kept in Build/settings.txt, except weather and window. QUALITY changes the size of the picture, the shadows and the reflections at once. Grass, trees and textures follow at the next start.
+Escape opens the same page everywhere, during the tour, in the race menu and in a race. CONTROLS shows all keys on a keyboard and a gamepad, SETTINGS holds racing line, camera, sound, display, weather, headlights, motion blur, quality and window, and QUIT GAME asks once before it closes the program. Arrow keys, mouse and gamepad all work. Settings are kept in Build/settings.txt, except weather and window. QUALITY changes the size of the picture, the shadows and the reflections at once. Grass, trees and textures follow at the next start.
 
 Engine, wind, tyres, gravel and crowd are [recordings](Assets/Audio/README.md). The engine is by EvanBoyerman under CC BY 4.0, everything else is CC0. The typeface is drawn by Tools/typeface.py.
 
@@ -84,7 +84,7 @@ The weather NIGHT RACE lights the circuit with floodlights, lamps in the stands 
 
 ## Circuit detail and performance
 
-`run.cmd` renders at the window's native size. `run-performance.cmd` starts in MEDIUM: 720 lines enlarged by FidelityFX Super Resolution after temporal antialiasing, smaller shadow maps and fewer blades of grass. The words `low`, `medium` and `high` on the command line go before the setting, and `igpu` uses the graphics of the processor. Tests are drawn in HIGH unless one of these words says otherwise. Every start notes its choice in Build/quality.txt. All launch in borderless full screen, so the output matches the monitor. Use R to start the camera tour.
+`run.cmd` renders at the window's native size. `run-performance.cmd` starts in MEDIUM: 720 lines enlarged by FidelityFX Super Resolution 2, smaller shadow maps and fewer blades of grass. The words `low`, `medium` and `high` on the command line go before the setting, and `igpu` uses the graphics of the processor. Tests are drawn in HIGH unless one of these words says otherwise. Every start notes its choice in Build/quality.txt, and LOW adds every new size of the picture. All launch in borderless full screen, so the output matches the monitor. Use R to start the camera tour.
 
 Run these commands separately from Build after a successful Release build. Each test exits automatically and replaces viewer.log and log.txt. Archive lap.csv between fixed-distance runs.
 

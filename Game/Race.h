@@ -17,7 +17,7 @@ struct Race {
     enum Phase { Off, Menu, Grid, Run, Done };
     enum Mode { Duel, Trial, Free };
     enum View { Chase, Far_, Roll, Helmet, Trackside, Views };
-    enum Row { Kind, Paint, Wheel, Laps, Rivals, Start, Leave };
+    enum Row { Kind, Paint, Laps, Rivals, Start, Leave };
     struct Driver {
         Machine car;
         Pilot pilot;
@@ -49,7 +49,7 @@ struct Race {
     Color noteColor{};
     // Seconds since the message appeared, negative while it waits.
     float noteAge=0;
-    bool paused=false,muted=false,back=false,automatic=false,help=true,guide=true;
+    bool paused=false,muted=false,back=false,automatic=false,guide=true;
     // Headlights: by themselves in the dark and in the wet, always, or never.
     int beams=0;
     const Mood *mood=nullptr;
@@ -61,6 +61,9 @@ struct Race {
     float after=0,lens=-5.2f,tempo=1;
     bool board=false;
     Keyboard keys;
+    // What the arrow keys ask for, and whether they steer and not the gamepad.
+    float turning=0;
+    bool keyed=false;
     // Arrows on the road along the racing line. Yellow and red ask for less speed.
     static constexpr int arrows=26;
     float arrowGap=8;
@@ -423,13 +426,9 @@ struct Race {
         c.throttle=std::max(gas,toward(c.throttle,push,dt*(push>c.throttle?5.f:9.f)));
         c.brake=std::max(stop,toward(c.brake,slow,dt*(slow>c.brake?6.f:10.f)));
         c.hand=toward(c.hand,loose?1.f:0.f,dt*12);
-        c.coast=!help && turn==0 && fabsf(stick.x)<=.08f;
-        if(fabsf(stick.x)>.08f) {
-            const float x=(fabsf(stick.x)-.08f)/.92f;
-            c.steer=(stick.x>0?1.f:-1.f)*powf(x,1.6f);
-        } else {
-            c.steer=keys.steer(track,c,turn,help,dt);
-        }
+        c.coast=turn==0 && fabsf(stick.x)<=.08f;
+        turning=turn; keyed=fabsf(stick.x)<=.08f;
+        if(!keyed) c.steer=(stick.x>0?1.f:-1.f)*powf((fabsf(stick.x)-.08f)/.92f,1.6f);
     }
     void follow(Driver &d,float before,float dt) {
         const float length=track.length();
@@ -508,6 +507,7 @@ struct Race {
             for(auto &d:field) {
                 d.car.held=wait;
                 const bool self=d.human && !automatic && !d.finish;
+                if(self && keyed) d.car.steer=keys.steer(d.car,turning,h);
                 if(!self) {
                     d.car.hand=0; d.car.coast=false;
                     // The field stays together a little: leaders ease off, stragglers push.
@@ -571,9 +571,9 @@ struct Race {
     // Numbers of the places that react to the mouse: rows of the menu, then the two buttons below the results.
     static constexpr int touchRow=400,touchNext=450,touchAgain=451;
     void menu(Scene &s,runtime::Input &input,const Pointer &mouse) {
-        const int rows=mode==Duel?7:5;
+        const int rows=mode==Duel?6:4;
         const auto *hit=mouse.under();
-        const bool over=hit && hit->id>=touchRow && hit->id<touchRow+7;
+        const bool over=hit && hit->id>=touchRow && hit->id<touchRow+6;
         auto up=[&] {return pressed(input,VK_UP,wi::input::GAMEPAD_BUTTON_UP) || input.taps['W'];};
         auto down=[&] {return pressed(input,VK_DOWN,wi::input::GAMEPAD_BUTTON_DOWN) || input.taps['S'];};
         const int step=int(pressed(input,VK_RIGHT,wi::input::GAMEPAD_BUTTON_RIGHT) || input.taps['D'])-int(pressed(input,VK_LEFT,wi::input::GAMEPAD_BUTTON_LEFT) || input.taps['A']);
@@ -585,10 +585,9 @@ struct Race {
         if(what<Start && (step || pick>=0)) {
             if(what==Kind) mode=Mode(cycle(mode,3));
             if(what==Paint) team=cycle(team,Garage::teams);
-            if(what==Wheel) help=pick>=0?pick==0:!help;
             if(what==Laps) laps=cycle(laps,int(std::size(lapChoice)));
             if(what==Rivals) level=cycle(level,3);
-            for(int r=0;r<(mode==Duel?7:5);r++) if(item(r)==what) row=r;
+            for(int r=0;r<(mode==Duel?6:4);r++) if(item(r)==what) row=r;
             garage.dress(s,0,team);
             beep(990,.04f);
         }
@@ -597,7 +596,7 @@ struct Race {
         else if(enter || (over && mouse.click && what==Start)) {beep(1320,.12f); begin(s);}
     }
     // What a row of the menu is. Laps and rivals only matter in a race.
-    int item(int r) const {return mode==Duel || r<3?r:r+2;}
+    int item(int r) const {return mode==Duel || r<2?r:r+2;}
 
     static float ease(float now,float goal,float rate,float dt) {return now+(goal-now)*(1-expf(-rate*dt));}
     void camera(float dt) {

@@ -570,13 +570,12 @@ struct Machine {
     }
 };
 
-// Turns the two states of a key into steering. Without help a key turns the car, and as soon as it is let go the car
-// goes straight on in the direction it points. It never turns back by itself: that takes the other key.
+// Turns the two states of a key into steering. A key turns the car, and as soon as it is let go the car goes straight on
+// in the direction it points. Nothing ever turns it back along the road.
 struct Keyboard {
     float held=0;
-    // Place on the road the car keeps with help while no key is down, and the direction it keeps without.
-    float lane=0,course=0,way=0;
-    bool keeping=false;
+    // Direction the car keeps while no key is down.
+    float course=0;
     // Steering angle for a turn rate, as a share of the full lock.
     static float wheel(const Machine &car,float rate) {
         const float v=std::max(car.speed,4.f),pull=9.81f+Machine::lift*v*v/Machine::mass;
@@ -585,46 +584,25 @@ struct Keyboard {
         const float curve=rate/v,lean=curve*v*v/pull;
         return std::clamp((atanf(Machine::base*curve)+lean*.042f-(car.turn-rate)*.085f)/car.steering(),-1.f,1.f);
     }
-    // turn is -1, 0 or 1. With help the bends of the road are taken care of and the keys choose the line.
-    // Without it the keys turn the wheel, and letting go only puts the wheel back to the middle.
-    float steer(const Track &track,const Machine &car,float turn,bool help,float dt) {
+    // turn is -1, 0 or 1. Belongs in every step of the physics: once a picture is too late on a slow computer, and the car would sway.
+    float steer(const Machine &car,float turn,float dt) {
         const float v=fabsf(car.speed),aid=ramp(4,12,v)*(car.speed>0);
         // A touch answers at once. After that the wheel turns more slowly, or holding the key a moment
         // too long would throw the car across the road.
-        const float rate=turn*held<0?14.f:turn==0?11.f:car.hand>.1f?6.f:help?4.5f:fabsf(held)<.30f-.17f*ramp(18,75,v)?9.f:2.f-1.6f*ramp(18,75,v);
+        const float rate=turn*held<0?14.f:turn==0?11.f:car.hand>.1f?6.f:fabsf(held)<.30f-.17f*ramp(18,75,v)?9.f:2.f-1.6f*ramp(18,75,v);
         held+=std::clamp(turn-held,-rate*dt,rate*dt);
-        const float road=track.heading(car.at.s),off=wrapAngle(car.yaw-road);
-        // How fast the car moves across the road.
-        const float across=car.speed*sinf(off)+car.slide*cosf(off);
         // The direction gives way as soon as the nose is pushed off it, so nothing is ever turned back.
-        const float drift=wrapAngle(car.yaw-course);
-        if(turn!=0 || fabsf(drift)>.6f) course=car.yaw;
-        else course=wrapAngle(car.yaw-std::clamp(drift,-.004f,.004f));
-        if(turn!=0) {way=turn; keeping=false;}
-        else if(!keeping) {
-            // The place to keep is where the way across has come to a stop.
-            lane=car.at.side;
-            keeping=across*way<.25f;
-        }
-        const float raw=(held<0?-1.f:1.f)*powf(fabsf(held),help?1.f:1.2f);
+        const float off=wrapAngle(car.yaw-course);
+        if(turn!=0 || fabsf(off)>.6f) course=car.yaw;
+        else course=wrapAngle(car.yaw-std::clamp(off,-.004f,.004f));
         // In a drift the keys give the angle, and the direction of the nose afterwards stays.
-        if(car.hand>.1f || car.drift>.25f) {course=car.yaw; keeping=false; way=across<0?-1.f:1.f; return held;}
-        if(aid<=0) return raw;
-        if(!help || car.wild) {
-            if(turn!=0) return raw;
-            // Only a tail that slides out is caught.
-            const float slip=car.slide/std::max(v,8.f),over=car.sliding?0:slip-std::clamp(slip,-.05f,.05f);
-            const float straight=wheel(car,wrapAngle(course-car.yaw)*6.5f+over*4);
-            return raw+(straight-raw)*aid;
-        }
-        if(fabsf(off)>(car.sliding?1.5f:.8f)) return raw;
-        // Up to five and a half metres a second to the side, off the road as well if the driver wants to.
-        float want;
-        if(turn!=0) want=held*std::min(5.5f,v*.24f); else want=std::clamp((lane-car.at.side)*2.2f,-2.5f,2.5f);
-        const float ahead=car.at.s+v*.11f,step=std::max(6.f,v*.10f);
-        const float bend=wrapAngle(track.heading(ahead+step)-track.heading(ahead-step))/(2*step);
-        const float aim=wheel(car,bend*v+(want-across)/std::max(v,6.f)*7.5f);
-        return raw+(aim-raw)*aid;
+        if(car.hand>.1f || car.drift>.25f) {course=car.yaw; return held;}
+        const float raw=(held<0?-1.f:1.f)*powf(fabsf(held),1.2f);
+        if(aid<=0 || turn!=0) return raw;
+        // Only a tail that slides out is caught.
+        const float slip=car.slide/std::max(v,8.f),over=car.sliding?0:slip-std::clamp(slip,-.05f,.05f);
+        const float straight=wheel(car,wrapAngle(course-car.yaw)*6.5f+over*4);
+        return raw+(straight-raw)*aid;
     }
 };
 

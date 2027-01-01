@@ -47,8 +47,8 @@ struct Hud {
         float at=x+q.text(x,276,19,"9.57 KM",white)+26;
         at+=q.text(at,276,19,"16 CORNERS",white)+26;
         if(r.bestLap) q.text(at,276,19,"BEST LAP  "+Race::stamp(r.bestLap),amber);
-        const int rows=r.mode==Race::Duel?7:5;
-        static constexpr const char *names[]={"MODE","CAR","STEERING","LAPS","RIVALS","",""};
+        const int rows=r.mode==Race::Duel?6:4;
+        static constexpr const char *names[]={"MODE","CAR","LAPS","RIVALS","",""};
         float y=344;
         for(int k=0;k<rows;k++) {
             const int what=r.item(k),id=Race::touchRow+what;
@@ -80,7 +80,6 @@ struct Hud {
             q.text(x,y+3,17,names[what],on?white:dim,Brush::Left,.08f,1.5f);
             const float left=x+146;
             if(what==Race::Kind) q.choice(left,y-1,22,{Race::modes,Race::modes+3},r.mode,on,id);
-            if(what==Race::Wheel) q.choice(left,y-1,22,{"ASSISTED","FREE"},r.help?0:1,on,id);
             if(what==Race::Laps) q.choice(left,y-1,22,{"1","2","3","5"},r.laps,on,id);
             if(what==Race::Rivals) q.choice(left,y-1,22,{Race::levels,Race::levels+3},r.level,on,id);
             if(what==Race::Paint) {
