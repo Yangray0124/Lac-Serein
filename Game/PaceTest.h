@@ -12,7 +12,7 @@ namespace alpine {
 //   racetest pace cost     stands still at some of the moments and leaves out one thing after the other, to see what it costs.
 //                          With "profile" the engine's timings without each part are in pace-0-trees.jpg and so on
 // "stills" takes a picture of every moment as pace-0.jpg and so on, which shows the same thing in every version of the program.
-// "brief" takes a third of the moments. A mood on the command line sets the weather.
+// "brief" takes a third of the moments, with "cost" only two. A mood on the command line sets the weather.
 struct PaceTest {
     using Clock=std::chrono::steady_clock;
     struct Part { std::string name; std::function<void(bool)> leave; };
@@ -98,7 +98,8 @@ struct PaceTest {
         return next(race) || report(race,log);
     }
     bool next(Race &race) {
-        moment+=(cost || wi::arguments::HasArgument("brief")) && moment>=0?3:1;
+        const bool brief=wi::arguments::HasArgument("brief");
+        moment+=moment<0?1:cost && brief?6:cost || brief?3:1;
         if(moment>=int(std::size(moments))) return false;
         spans.resize(moment+1); costs.resize(moment+1);
         costs[moment].resize(parts.size());

@@ -1,5 +1,6 @@
 #pragma once
 #include "WickedEngine.h"
+#include "Quality.h"
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -129,7 +130,7 @@ struct Moods {
         light.color=m.light;
         light.intensity=m.intensity;
         // Under the floodlights moonlight hardly shows, so two maps are enough for its shadows.
-        light.cascade_distances=m.flood>.5f?std::vector<float>{60,720}:std::vector<float>{34,170,720};
+        light.cascade_distances=m.flood>.5f || Quality::built==Quality::Low?std::vector<float>{60,720}:std::vector<float>{34,170,720};
         path.setEyeAdaptionKey(m.key);
         path.setLightShaftsEnabled(m.shafts>0);
         path.setLightShaftsStrength(m.shafts);

@@ -335,6 +335,9 @@ bool charted=all(abs(surface.P.xz)<2495);
 #endif
 [branch] if ((material.userdata.x & 0x80000000u) != 0) {
     float3 P=surface.P, N=normalize(surface.N), tint=surface.baseColor.rgb;
+    // Low quality (Game/Quality.h) reads the close maps over a third of the distance only. Otherwise reach is one.
+    bool plain=(material.userdata.y & 0x80000000u)!=0;
+    float reach=plain?.3:1;
     // Shares of the west, top and north projections. Rock structure uses these, so walls never stretch it.
     float3 side=pow(abs(N),6);
     side=max(side/(side.x+side.y+side.z)-.14,0);
@@ -382,10 +385,10 @@ bool charted=all(abs(surface.P.xz)<2495);
     LayerSample stone=(LayerSample)0, grass=(LayerSample)0, gravel=(LayerSample)0, ice=(LayerSample)0;
     // Close maps repeat every three metres and average out far away. Read that average directly there.
     // The side-projected faces take over from there.
-    float closeUp=1-smoothstep(150,260,dist);
-    [branch] if(closeUp>0 && (cliff>0 || dist<155)) stone=projectLayerGrad(material.userdata.x,q/2.7,N,dqdx/2.7,dqdy/2.7);
+    float closeUp=1-smoothstep(150*reach,260*reach,dist);
+    [branch] if(closeUp>0 && (cliff>0 || dist<155*reach)) stone=projectLayerGrad(material.userdata.x,q/2.7,N,dqdx/2.7,dqdy/2.7);
     [branch] if(cliff<1) grass=projectLayerGrad(material.userdata.y,q/15,N,dqdx/15,dqdy/15);
-    [branch] if(closeUp>0 && (shore>0 || scree>0 || dist<155)) gravel=projectLayerGrad(material.userdata.z,q/2.5,N,dqdx/2.5,dqdy/2.5);
+    [branch] if(closeUp>0 && (shore>0 || scree>0 || dist<155*reach)) gravel=projectLayerGrad(material.userdata.z,q/2.5,N,dqdx/2.5,dqdy/2.5);
     [branch] if(closeUp>0 && snow>0) ice=projectLayerGrad(material.userdata.w,q/2,N,dqdx/2,dqdy/2);
     LayerSample stoneMean=(LayerSample)0;
     [branch] if(closeUp<1) {
@@ -407,9 +410,9 @@ bool charted=all(abs(surface.P.xz)<2495);
     float4 fracture=float4(.45,.45,.45,.5);
     float3 broken=0;
     float hollow=0, shade=0, blocky=smoothstep(0,.45,cliff)*smoothstep(4,30,dist);
-    float nearby=1-smoothstep(130,260,dist);
+    float nearby=1-smoothstep(130*reach,260*reach,dist);
     [branch] if(blocky>0 && material.textures[SHEENROUGHNESSMAP].IsValid()) {
-        fracture=0;
+        [branch] if(!plain) fracture=0;
         [loop] for(int face=0;face<3;++face) {
             [branch] if(side[face]<=0) continue;
             float3 U=face==0?float3(0,0,1):float3(1,0,0), V=face==1?float3(0,0,1):float3(0,1,0);
@@ -427,7 +430,7 @@ bool charted=all(abs(surface.P.xz)<2495);
             broken+=side[face]*(U*a.x+V*a.y);
             hollow+=side[face]*(large.b-.6+.75*(small.b-.6));
             shade+=side[face]*(large.a-.5+.75*(small.a-.5));
-            fracture+=side[face]*bindless_textures[NonUniformResourceIndex(descriptor_index(material.userdata.x & 65535u))].SampleGrad(sampler_linear_wrap,at/87+warp*.075,ax/87,ay/87);
+            [branch] if(!plain) fracture+=side[face]*bindless_textures[NonUniformResourceIndex(descriptor_index(material.userdata.x & 65535u))].SampleGrad(sampler_linear_wrap,at/87+warp*.075,ax/87,ay/87);
         }
     }
     float4 drift=bindless_textures[NonUniformResourceIndex(descriptor_index(material.userdata.w & 65535u))].Sample(sampler_aniso_wrap,driftUV);
@@ -472,7 +475,7 @@ bool charted=all(abs(surface.P.xz)<2495);
     }
     // Break up polished-looking cliffs with a second world-space fracture scale.
     LayerSample ledge=(LayerSample)0;
-    float ledgeUp=1-smoothstep(150,260,dist);
+    float ledgeUp=1-smoothstep(150*reach,260*reach,dist);
     [branch] if(cliff>0 && ledgeUp>0) ledge=projectLayerGrad(material.userdata.x,q/19.5,N,dqdx/19.5,dqdy/19.5);
     [branch] if(ledgeUp<1) {
         #define closeUp ledgeUp
@@ -522,11 +525,12 @@ bool charted=all(abs(surface.P.xz)<2495);
     #undef RT_SIDE
     float worn=smoothstep(.55,.85,.52*fine+.28*patchiness+.2*grit);
     // Little light reaches the soil between the blades of Game/Meadow.h.
-    float under=(1-smoothstep(150,350,dist))*smoothstep(.60,.77,N.y)*smoothstep(2,5,P.y);
+    float under=(1-(plain?smoothstep(54,150,dist):smoothstep(150,350,dist)))*smoothstep(.60,.77,N.y)*smoothstep(2,5,P.y);
     worn*=1-under;
     meadow*=1+turf*(.62*(grit-.5)+.42*(stone.height-.5));
     meadow=lerp(meadow,gravel.albedo*float3(.79,.69,.52),turf*worn*.54);
-    meadow*=1-under*lerp(.46,.24,smoothstep(8,60,dist));
+    // LOW has a quarter of the blades, so more light gets in.
+    meadow*=1-under*(plain?.4:1)*lerp(.46,.24,smoothstep(8,60,dist));
     grass.bump+=turf*(.48*gravel.bump+.32*stone.bump);
     grass.ao*=1-.32*turf*(1-grit);
     // Blades cover a grassy bank. With the sun low over it, the relief of the soil would show between them as fine slanting lines.

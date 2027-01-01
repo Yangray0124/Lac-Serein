@@ -1,5 +1,6 @@
 #pragma once
 #include "WickedEngine.h"
+#include "Quality.h"
 #include <fstream>
 #include <map>
 #include <random>
@@ -25,7 +26,7 @@ struct Shrubs {
             {.46f,.78f,10,.18f,1.20f,.05f,.07f},{.86f,.92f,9,.66f,1.02f,.10f,.42f}};
         const int kind=std::clamp(int(r.kind),0,4);
         const auto &f=form[kind];
-        static const float share=wi::arguments::HasArgument("upscale")?.72f:1.f;
+        const float share=Quality::made().bush;
         const int sprays=int(f.sprays*share+.5f);
         const float tall=f.tall*r.size*(.85f+.3f*random()), wide=f.wide*r.size*(.85f+.3f*random()), lobe=6.283f*random(), hue=random();
         for(int i=0;i<sprays;i++) {

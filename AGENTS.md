@@ -31,7 +31,7 @@ Phase 3 將地形、道路和設施改由 Game/Sectors.h 分區，地形共用�
 
 風在 Game/Wind.hlsli，由 Tools/wind.cmake 換掉 Build 內著色器的引擎風函式。陣風隨平均風速移動，樹幹與枝條是有阻尼的彈簧，擺動頻率依樹高計算。userdata.y 分辨 0 草與灌木、1 樹葉、2 遠景片、3 樹幹。第二組貼圖座標存柔軟度、相位與樹高，不可挪作他用。風速是 moods.txt 的 wind（公尺／秒）。從 Build 執行 SereinViewer.exe dx12 alwaysactive specimens 會拍八種樹的近照 specimen-0 至 7，以及晴天與風雨的連拍 wind-day、wind-storm 各 30 張。
 
-近景草地由 Tools/meadow.py 與 Game/Meadow.h 負責。meadow.py 烘出地面高度和草、碎石的覆蓋範圍，Meadow.h 用整塊的草葉網格沿坡面鋪滿四級，到 330 公尺，不用貼圖卡片。每根草有 0 到 1 的排序，各自在不同距離升起或沉下，並隨距離變寬到約一個像素，所以沒有整圈的交界。排序與高度存在第二組貼圖座標，計算在 Wind.hlsli 的 rtPresence，必須和 Meadow.h 的 share 一致。改級距時前後兩級的進出距離要相同，數值取 1.5 公尺的倍數。碎石用同一套，大石頭最後消失。草葉用雙面材質、單份三角形，引擎會把背面法線翻下去，由 GRAS 區塊翻回來，少了這步一半的草會變暗。建築用地以 Vegetation.h 的 plots 矩形清空，樹木用較大的 sites 避讓。upscale 模式改用較少、較寬的草葉。
+近景草地由 Tools/meadow.py 與 Game/Meadow.h 負責。meadow.py 烘出地面高度和草、碎石的覆蓋範圍，Meadow.h 用整塊的草葉網格沿坡面鋪滿四級，到 330 公尺，不用貼圖卡片。每根草有 0 到 1 的排序，各自在不同距離升起或沉下，並隨距離變寬到約一個像素，所以沒有整圈的交界。排序與高度存在第二組貼圖座標，計算在 Wind.hlsli 的 rtPresence，必須和 Meadow.h 的 share 一致。改級距時前後兩級的進出距離要相同，數值取 1.5 公尺的倍數。碎石用同一套，大石頭最後消失。草葉用雙面材質、單份三角形，引擎會把背面法線翻下去，由 GRAS 區塊翻回來，少了這步一半的草會變暗。建築用地以 Vegetation.h 的 plots 矩形清空，樹木用較大的 sites 避讓。MEDIUM 與 LOW 改用較少、較寬的草葉。
 
 灌木與蕨類由 Tools/shrubs.py 成群配置，Tools/shrub_atlas.py 畫枝葉貼圖，Game/Shrubs.h 建網格。蕨類只種在樹蔭下。針葉與草的反射率在 SurfacePolicy.hlsli 隨距離降低（NEED、GRAS），否則逆光時整片枝葉會反光發白。螢幕空間接觸陰影已關閉，它需要的全畫面法線每幀約 3 ms。
 
@@ -39,7 +39,7 @@ Game/Scenery.h 的 Frame::panel 決定建築表面。大片木牆用 Cladding，
 
 遊船沿橢圓航線等速前進，船身高度與傾斜讀引擎的 GetOceanPosAt。本地 +x 是船頭，+v 是左舷，朝向 (dx,dz) 的 yaw 為 atan2(-dz,dx)。船尾浪花和船波由 Tools/water.cmake 加進水面著色器，Boats.h 借用未使用的 rain_length、rain_speed、rain_scale、rain_splash_scale 傳船位、航向和轉彎率，日後要做下雨須先換傳遞方式。
 
-run-performance.cmd 啟用 upscale，run.cmd 保留原生解析度。Game/Main.cpp 的 laptest、tourtest、survey 驗證方式見 README.md。Tools/lap_report.py 讀取整圈幀時間，Tools/validate_scenery.py 檢查場景錨點與路線距離。
+run-performance.cmd 以 MEDIUM 啟動（參數 medium，舊名 upscale 也通），run.cmd 依顯示卡自動選擇。Game/Main.cpp 的 laptest、tourtest、survey 驗證方式見 README.md。Tools/lap_report.py 讀取整圈幀時間，Tools/validate_scenery.py 檢查場景錨點與路線距離。
 
 鐵路與纜車的路線、橋墩、隧道、車站用地都由 Tools/transit.py 決定，整地、植被避讓、檢查與畫面讀同一份（路線在 Transit.bin，整平後的用地高度在 Sites.bin）。Game/Transit.h 讀取並挖出洞口，Railway.h 建橋、隧道與行駛的列車，Cableway.h 建車站與循環纜車。要在路邊清出空地，加在 transit.py 的 pads、stops 或 stands，再重建並跑三支 validate。
 
@@ -67,3 +67,7 @@ run-performance.cmd 啟用 upscale，run.cmd 保留原生解析度。Game/Main.c
 發行用 python -B Tools/package.py，會把 Build 裡遊戲要讀的檔案包成 Build/LacSerein.zip（附 Play.cmd、C++ 執行檔元件、授權與作者）。先編譯並啟動過一次，讓編好的著色器一起放進去。新增遊戲要讀的資料夾時要加進 PARTS。包好後解壓到專案外的資料夾試跑，viewer.log 的 missing 要是 0。README 開頭的 GIF 在 Media，從 film.mp4 剪出，每張取同一個鏡頭內的 3 到 4 秒，單檔不超過 10 MB。
 
 遠處的建築、車和石頭有簡化級別，平均省約 15% 的幀時間。建築與設施用 Sectors.h 的 pare：70、135、270、540 公尺各換一級，先去掉比半個像素窄的側面與小零件，圓的和大片的形狀交給簡化器，並把紋理座標列入限制，否則貼圖會滑動。道路在 Circuit.h 的 split 傳 true，維持舊的 thin，因為路面貼圖和胎膠一滑動就看得出來。百葉窗葉片後面有一片擋板（Scenery.h），遠處葉片拿掉時由它代替。擋板要離木牆壓條 7 公釐，貼在同一平面會閃爍。overlaps.py 對這 14 對仍會誤報，實際距離用 faces.bin 量過。Crags.h 先把重複的頂點接起來才能簡化，最近一級是原始掃描。Car.h 有 10 級。改級別後要跑 racetest pace stills，和前一版逐張比對，晴天、night、storm 都要看，並確認照片是 1920x1080。
+
+畫質分 LOW、MEDIUM、HIGH，全部數值在 Game/Quality.h 的 shares。HIGH 就是遊戲原本的樣子，每一項都是 1 或 0，改動時不可讓它的畫面有任何不同，要和前一版的 racetest pace stills 逐張比對。自動選擇看顯示記憶體：7 GB 以上 HIGH，4.6 GB 以上 MEDIUM，其餘與內顯 LOW。測試一律用 HIGH，除非參數有 low 或 medium。弱顯示卡的瓶頸是三角形與物件數量，不是像素，省的時候先看這兩樣。
+LOW 會去掉大網格最細的級別（Quality::trim），必須等 Race::obstacles 量完碰撞位置才能做，否則各畫質的碰撞會不同。模型的記憶體以 256 MB 為一塊、每個網格至少佔 64 KB，所以樹叢在 LOW 用 144 公尺分區。貼圖由 Quality::shrink 在處理器上壓縮後才送上顯示卡，交給引擎壓縮會留下約 450 MB 收不回來的空洞。LOW 的目標是總共不超過 1.7 GB（GTX 1050 只有 2 GB）。
+Quality::mend 取消引擎的 CACHE_COHERENT_UMA 標記，否則內建顯示晶片建不出任何網格。引擎以 USE_FMADD=OFF 編譯（CMakeLists.txt），讓沒有 FMA3 的處理器（如 i7-3770）也能啟動。用 racetest pace low igpu 可以在內顯上測試，加 smallest 是自動縮到最小時的樣子。

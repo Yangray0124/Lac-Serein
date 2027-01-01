@@ -19,13 +19,15 @@ PLAY = '@echo off\r\ncd /d "%~dp0"\r\nstart "" SereinViewer.exe dx12 fullscreen{
 NOTES = """LAC SEREIN - ALPINE GRAND PRIX
 
 Start
-  Play.cmd            full picture quality
-  Play smoother.cmd   more frames a second, a little softer
+  Play.cmd                  chooses the quality that suits the graphics card
+  Play in low quality.cmd   the lightest quality, if the first one is slow or does not start
   Unpack the whole folder first. The first start takes a minute or two.
   Windows may warn about an unknown publisher. Choose "More info", then "Run anyway".
 
 Needs
-  Windows 10 or 11, 64 bit, and a graphics card with DirectX 12. Made on an RTX 4060 Laptop.
+  Windows 10 or 11, 64 bit, and a graphics card with DirectX 12 and shader model 6.
+  A processor with AVX and F16C, as in most desktop and laptop processors since 2012.
+  Esc, SETTINGS, QUALITY changes between LOW, MEDIUM and HIGH. Made on an RTX 4060 Laptop.
 
 Keys
   Enter race   W S throttle and brake   A D or arrows steer   Space drift   C camera
@@ -74,7 +76,7 @@ def main(target: Path) -> None:
         for name, file in content.items():
             pack.write(file, f'{FOLDER}/{name}')
         pack.writestr(f'{FOLDER}/Play.cmd', PLAY.format(''))
-        pack.writestr(f'{FOLDER}/Play smoother.cmd', PLAY.format(' upscale'))
+        pack.writestr(f'{FOLDER}/Play in low quality.cmd', PLAY.format(' low'))
         pack.writestr(f'{FOLDER}/README.txt', NOTES.replace('\n', '\r\n'))
     whole = sum(file.stat().st_size for file in content.values())
     print(f'{target}: {len(content)+3} files, {whole/1e6:.0f} MB unpacked, {target.stat().st_size/1e6:.0f} MB to download')

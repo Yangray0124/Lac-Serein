@@ -1,3 +1,4 @@
+#include "Quality.h"
 #include "Terrain.h"
 #include "Circuit.h"
 #include "Boats.h"
@@ -74,20 +75,32 @@ struct Viewer final : runtime::View
     alpine::Circuit route;
     alpine::Vegetation plants;
     bool foliage = true, trees = true, grass = true;
-    // Drawn in full, or in two thirds of the size and enlarged.
-    bool fast=false,showRate=true;
+    bool showRate=true;
     // Pictures since the last count and the time they took. The number on the screen is the average of half a second.
     int counted=0,pictures=0;
     float counting=0;
-    void sharpen(bool full) {
-        fast=!full;
-        wi::renderer::SetShadowProps2D(fast?1152:1536);
+    // Half seconds in a row in which a race ran slowly, and whether that was mentioned.
+    int slow=0;
+    bool advised=false;
+    // What the quality can change while the game runs. The rest is made at the start.
+    void sharpen() {
+        const auto &q=alpine::Quality::now();
+        wi::renderer::SetShadowProps2D(q.shadow);
         // A cover is drawn larger and scaled down.
-        resolutionScale=fast?2.f/3.f:wi::arguments::HasArgument("cover")?1.5f:1.f;
+        resolutionScale=q.lines>0?std::clamp(alpine::Quality::lines()/std::max(1,GetSystemMetrics(SM_CYSCREEN)),.34f,1.f):wi::arguments::HasArgument("cover")?1.5f:1.f;
         setFSRSharpness(.28f);
-        setFSREnabled(fast);
+        setFSREnabled(resolutionScale<1);
+        setReflectionsEnabled(q.lake);
+        setAO(q.corners?AO_HBAO:AO_DISABLED);
+        // A picture of half the size has coarser steps along its edges.
+        setFXAAEnabled(alpine::Quality::level==alpine::Quality::Low);
     }
-    // The settings behind Escape. Picture and window belong to the command that started the game, so they are not saved.
+    // Pictures and timings must not depend on what somebody has set by hand.
+    static bool unattended() {
+        for(const char *word:{"review","roadside","forestcheck","look","boats","specimens","survey","laptest","tourtest","racetest","shots","verify","pages","film"}) if(wi::arguments::HasArgument(word)) return true;
+        return false;
+    }
+    // The settings behind Escape. The window belongs to the command that started the game, so it is not saved.
     void prepare() {
         auto toggle=[](bool &value) {return std::pair{std::function<int()>([&value] {return value?0:1;}),std::function<void(int)>([&value](int v) {value=v==0;})};};
         auto [help,setHelp]=toggle(race.help);
@@ -105,7 +118,7 @@ struct Viewer final : runtime::View
             {"weather","WEATHER","Time of day, light and wind. The same as the key T.",weather,[this] {return int(fade>0?nextMood:moods.current);},[this](int v) {changeMood(v);},false,false},
             {"lamp","HEADLIGHTS","Auto: they burn at night, at dusk and in the wet. The key H switches them.",{"AUTO","ON","OFF"},[this] {return race.beams;},[this](int v) {race.beams=v;}},
             {"blur","MOTION BLUR","Streaks at high speed.",{"ON","OFF"},[this] {return getMotionBlurEnabled()?0:1;},[this](int v) {setMotionBlurEnabled(v==0);}},
-            {"picture","PICTURE","Sharp: full resolution. Smooth: more frames a second, a little softer.",{"SHARP","SMOOTH"},[this] {return fast?1:0;},[this](int v) {wi::graphics::GetDevice()->WaitForGPU(); sharpen(v==0);},false,false},
+            {"picture","QUALITY",std::string("Auto chooses what suits this graphics card: ")+std::array{"low","medium","high"}[alpine::Quality::fitting]+". Grass, trees and textures follow at the next start.",{"AUTO","LOW","MEDIUM","HIGH"},[] {return alpine::Quality::chosen;},[this](int v) {wi::graphics::GetDevice()->WaitForGPU(); alpine::Quality::choose(v); sharpen();}},
             {"window","WINDOW","The same as Alt and Enter.",{"FULL SCREEN","WINDOW"},[this] {return window && (GetWindowLongPtrW(window,GWL_STYLE)&WS_CAPTION)==WS_CAPTION?1:0;},[this](int) {PostMessageW(window,WM_SYSKEYDOWN,VK_RETURN,0);},false,false},
             {"rate","FPS","Pictures a second, in the upper right corner of the race.",{"ON","OFF"},rate,setRate}};
         pages.act=[this](alpine::Pages::Act a) {
@@ -161,6 +174,26 @@ struct Viewer final : runtime::View
             if(!name || name->name!="Car" || !o.IsRenderable() || scene->occlusion_results_objects[i].IsOccluded()) continue;
             out<<"  car part at "<<int(wi::math::Distance(camera->Eye,o.center)*10)/10.f<<" m, radius "<<o.radius<<", level "<<o.lod<<": "<<int(weight(o))<<std::endl;
         }
+        // Memory of the graphics card: meshes by name, then every texture of the materials once.
+        std::map<std::string,std::pair<int,double>> meshes;
+        double held=0;
+        for(size_t i=0;i<scene->meshes.GetCount();i++) {
+            auto *name=scene->names.GetComponent(scene->meshes.GetEntity(i));
+            auto &m=meshes[name?name->name:"?"];
+            m.first++; m.second+=scene->meshes[i].GetMemoryUsageGPU()/1e6;
+            held+=(scene->meshes[i].GetMemoryUsageGPU()+65535)/65536*65536/1e6;  // The engine hands out 64 KB at a time.
+        }
+        std::vector<std::pair<std::string,std::pair<int,double>>> sizes(meshes.begin(),meshes.end());
+        std::sort(sizes.begin(),sizes.end(),[](auto &a,auto &b) {return a.second.second>b.second.second;});
+        double all=0,pictures=0;
+        for(auto &m:sizes) all+=m.second.second;
+        std::map<std::string,double> textures;
+        for(size_t i=0;i<scene->materials.GetCount();i++) for(auto &t:scene->materials[i].textures) if(t.resource.IsValid() && t.resource.GetTexture().IsValid())
+            textures[t.name]=wi::graphics::ComputeTextureMemorySizeInBytes(t.resource.GetTexture().GetDesc())/1e6;
+        for(auto &t:textures) pictures+=t.second;
+        const auto use=wi::graphics::GetDevice()->GetMemoryUsage();
+        out<<"graphics memory "<<use.usage/1e6<<" of "<<use.budget/1e6<<" MB, meshes "<<all<<" MB in "<<held<<" MB, "<<textures.size()<<" textures of materials "<<pictures<<" MB"<<std::endl;
+        for(size_t i=0;i<std::min<size_t>(18,sizes.size());i++) out<<"  "<<sizes[i].first<<": "<<sizes[i].second.first<<" meshes, "<<sizes[i].second.second<<" MB"<<std::endl;
         out<<scene->objects.GetCount()<<" objects, "<<scene->transforms.GetCount()<<" transforms, "<<scene->meshes.GetCount()<<" meshes, "<<scene->materials.GetCount()<<" materials, "<<scene->lights.GetCount()<<" lights"<<std::endl;
         for(auto &[name,r]:rows) out<<"  "<<name<<": "<<r.all<<", drawn "<<r.drawn<<" in "<<r.meshes.size()<<" kinds with "<<int(r.triangles/1000)<<"k triangles, lake "<<r.mirror<<" with "<<int(r.mirrored/1000)<<"k, shadow up to "<<r.shade<<" with "<<int(r.shaded/1000)<<"k"<<std::endl;
     }
@@ -252,7 +285,7 @@ struct Viewer final : runtime::View
     void Load() override
     {
         wi::renderer::SetOcclusionCullingEnabled(true);
-        fast=wi::arguments::HasArgument("upscale");
+        alpine::Quality::start(unattended(),alpine::Pages::file);
         profile=wi::arguments::HasArgument("profile");
         if(profile) wi::profiler::SetEnabled(true);
         setExposure(1.04f);
@@ -266,16 +299,14 @@ struct Viewer final : runtime::View
         setBloomThreshold(2.0f);
         setBloomEnabled(true);
         setShadowsEnabled(true);
-        setAO(AO_HBAO);
         setAOPower(1.18f);
         setAORange(2.4f);
         // Contact shadows need normals for the whole screen first, 3.8 ms a frame. HBAO grounds objects for .1 ms.
         wi::renderer::SetScreenSpaceShadowsEnabled(false);
-        setReflectionsEnabled(true);
         setSSREnabled(false);
         setFXAAEnabled(false);
         wi::renderer::SetTemporalAAEnabled(true);
-        sharpen(!fast);
+        sharpen();
         canvas_.fonts();
         wi::RenderPath3D::Load();
         lakeStart();
@@ -283,7 +314,7 @@ struct Viewer final : runtime::View
     void start() override
     {
         setEyeAdaptionEnabled(true);
-        setMotionBlurEnabled(true);
+        setMotionBlurEnabled(alpine::Quality::built>alpine::Quality::Low);
         // Films and tests run beside other programs. What a stage of the loading leaves behind goes back to Windows before the next one.
         const bool spare=wi::arguments::HasArgument("film") || wi::arguments::HasArgument("racetest") || wi::arguments::HasArgument("pages");
         const auto rest=[spare] {if(spare) alpine::Film::rest();};
@@ -297,9 +328,11 @@ struct Viewer final : runtime::View
             throw std::runtime_error("Expected summit at 1000 m");
         layers.bind(*scene->materials.GetComponent(terrain.materialID),
             {"Surfaces/rock_face_03","Surfaces/aerial_grass_rock","Surfaces/gravelly_sand","Surfaces/snow_02"}, true);
+        alpine::Quality::mark(*scene->materials.GetComponent(terrain.materialID));
         rest();
         cliffs.create(*scene,terrain.materialID);
         ridges.create(*scene,"Serein/Ridges.bin");
+        alpine::Quality::pare(*scene,ridges.meshID);
         auto &outer = *scene->materials.GetComponent(ridges.materialID);
         outer.userdata = scene->materials.GetComponent(terrain.materialID)->userdata;
         outer.SetOcclusionEnabled_Primary(true);
@@ -322,6 +355,7 @@ struct Viewer final : runtime::View
         plants.create(*scene,route);
         rest();
         race.create(*scene,route,plants);
+        alpine::Quality::trim(*scene);
         rest();
         flags.create(*scene);
         for(auto id:{terrain.materialID,ridges.materialID,alpine::Crags::material}) moods.attach(*scene,id);
@@ -400,10 +434,10 @@ struct Viewer final : runtime::View
         }
         if(look || specimens || !shots.empty()) setMotionBlurEnabled(false);
         raceTest.on=wi::arguments::HasArgument("racetest");
+        alpine::Quality::finish(*scene);
         canvas_.load();
         prepare();
-        // Pictures and timings must not depend on what somebody has set by hand.
-        pages.readOnly=review || roadside || forestCheck || look || harbour || specimens || survey || bench || raceTest.on || !shots.empty() || wi::arguments::HasArgument("verify") || wi::arguments::HasArgument("pages") || wi::arguments::HasArgument("film");
+        pages.readOnly=unattended();
         pages.read();
         if(wi::arguments::HasArgument("film")) {
             film.cover=wi::arguments::HasArgument("cover");
@@ -422,7 +456,17 @@ struct Viewer final : runtime::View
         const float real=std::max(dt,.0001f);
         float raceTime=dt;
         counted++; counting+=dt;
-        if(counting>=.5f) {pictures=int(counted/counting+.5f); counted=0; counting=0;}
+        if(counting>=.5f) {
+            pictures=int(counted/counting+.5f); counted=0; counting=0;
+            slow=race.phase==alpine::Race::Run && !race.paused && pictures<25?slow+1:0;
+            if(slow>=5 && (!pages.readOnly || wi::arguments::HasArgument("adapt")) && alpine::Quality::level==alpine::Quality::Low && alpine::Quality::step<alpine::Quality::steps) {
+                wi::graphics::GetDevice()->WaitForGPU();
+                alpine::Quality::step++; slow=0;
+                sharpen();
+                std::ofstream("quality.txt",std::ios::app)<<"below 25 frames a second, smaller picture: "<<int(alpine::Quality::lines())<<" lines"<<std::endl;
+            }
+            if(slow>=12 && !advised && !pages.readOnly && alpine::Quality::level>alpine::Quality::Low) {advised=true; race.say("RUNS SLOWLY?   ESC   SETTINGS   QUALITY",7);}
+        }
         if(film.on) {
             race.mood=&moods.list[moods.current];
             for(int k=0;k<40 && film.hurry();k++) {
@@ -501,7 +545,7 @@ struct Viewer final : runtime::View
             wire = !wire;
             wi::renderer::SetWireframeMode(wire ? wi::renderer::WIREFRAME_ONLY : wi::renderer::WIREFRAME_DISABLED);
         }
-        if (taps[VK_F3])
+        if (taps[VK_F3] && !alpine::Quality::waits())
         {
             height = !height;
             wi::graphics::GetDevice()->WaitForGPU();
@@ -566,6 +610,7 @@ struct Viewer final : runtime::View
         flags.upload(*scene);
         race.fx.upload(*scene);
         lighting.upload(*scene);
+        alpine::Quality::spare(*scene,visibility_main);
         wi::RenderPath3D::Render();
         if(film.taking()) film.shoot([this](wi::graphics::CommandList cmd) {Compose(cmd);});
     }
@@ -642,7 +687,7 @@ struct Viewer final : runtime::View
                 RECT r{}; GetClientRect(h,&r);
                 auto size=GetInternalResolution();
                 log<<"lap "<<r.right<<"x"<<r.bottom<<" internal "<<size.x<<"x"<<size.y<<std::endl;
-                if(r.right!=1920 || r.bottom!=1080 || size.x!=(fast?1280u:1920u) || size.y!=(fast?720u:1080u)) {
+                if(r.right!=1920 || r.bottom!=1080 || size.x!=uint32_t(1920*resolutionScale) || size.y!=uint32_t(1080*resolutionScale)) {
                     log<<"lap rejected, unexpected render size"<<std::endl;
                     bench=false;
                     route.touring=false;

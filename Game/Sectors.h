@@ -1,4 +1,5 @@
 #pragma once
+#include "Quality.h"
 #include <runtime/Terrain.h>
 #include <Utility/meshoptimizer/meshoptimizer.h>
 #include <map>
@@ -205,7 +206,7 @@ struct Sectors {
         });
         wi::jobsystem::Wait(work);
         for(auto id:made) {
-            scene.meshes.GetComponent(id)->CreateRenderData();
+            if(!Quality::waits()) scene.meshes.GetComponent(id)->CreateRenderData();
             auto obj=scene.Entity_CreateObject(land?"Rock sector":"Village sector");
             auto &o=*scene.objects.GetComponent(obj);
             o.meshID=id;

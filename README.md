@@ -15,9 +15,17 @@ All recorded in the game.
 
 ## Play
 
-Download LacSerein.zip from the [releases](https://github.com/Yangray0124/Lac-Serein/releases), unpack the whole folder and start `Play.cmd`. Nothing has to be installed. `Play smoother.cmd` draws at two thirds of the size and gives more frames a second. The first start takes a minute or two.
+Download LacSerein.zip from the [releases](https://github.com/Yangray0124/Lac-Serein/releases), unpack the whole folder and start `Play.cmd`. Nothing has to be installed. The first start takes a minute or two.
 
-It needs Windows 10 or 11, 64 bit, and a graphics card with DirectX 12. On an RTX 4060 Laptop a race runs at about 47 frames a second in 1920 x 1080, 42 at night.
+It needs Windows 10 or 11, 64 bit, a processor with AVX and F16C, as in most since 2012, and graphics with DirectX 12 and shader model 6. The game looks at the graphics card and chooses one of three qualities. QUALITY in the settings changes it, and `Play in low quality.cmd` starts in the lightest one.
+
+| Quality | Chosen for | RTX 4060 Laptop, 1920 x 1080 |
+| --- | --- | --- |
+| HIGH | 8 GB of graphics memory | about 51 frames a second, 45 at night |
+| MEDIUM | 6 GB | about 75 |
+| LOW | less, and graphics built into the processor | over 130 |
+
+LOW draws fewer lines, which shrink further on a very slow computer, with less grass and no reflections in the lake. On the graphics built into a Core i9-13900H it reaches 23 to 29 frames a second.
 
 The program is not signed, so Windows may warn about an unknown publisher. Choose More info, then Run anyway.
 
@@ -68,7 +76,7 @@ With STEERING on ASSISTED the car follows the bends by itself and the keys choos
 
 The guard rail stands only along the lake, above steep ground, on bridges and in the shelters. Everywhere else the car can leave the road and drive over the land until a trunk, a rock, a building or a steep bank stops it. A time trial lap does not count once the car is more than 9.3 m from the middle of the road. A shortcut of over 120 m puts the car back where it left the road, except in free driving, and so does the lake after a moment.
 
-Escape opens the same page everywhere, during the tour, in the race menu and in a race. CONTROLS shows all keys on a keyboard and a gamepad, SETTINGS holds steering, racing line, camera, sound, display, weather, headlights, motion blur, picture and window, and QUIT GAME asks once before it closes the program. Arrow keys, mouse and gamepad all work. Settings are kept in Build/settings.txt, except weather, picture and window. PICTURE on SMOOTH renders two thirds of the size like run-performance.cmd, but keeps the density of grass the program was started with.
+Escape opens the same page everywhere, during the tour, in the race menu and in a race. CONTROLS shows all keys on a keyboard and a gamepad, SETTINGS holds steering, racing line, camera, sound, display, weather, headlights, motion blur, quality and window, and QUIT GAME asks once before it closes the program. Arrow keys, mouse and gamepad all work. Settings are kept in Build/settings.txt, except weather and window. QUALITY changes the size of the picture, the shadows and the reflections at once. Grass, trees and textures follow at the next start.
 
 Engine, wind, tyres, gravel and crowd are [recordings](Assets/Audio/README.md). The engine is by EvanBoyerman under CC BY 4.0, everything else is CC0. The typeface is drawn by Tools/typeface.py.
 
@@ -76,17 +84,17 @@ The weather NIGHT RACE lights the circuit with floodlights, lamps in the stands 
 
 ## Circuit detail and performance
 
-`run.cmd` renders at the window's native size. `run-performance.cmd` uses spatial FidelityFX Super Resolution with temporal antialiasing, a two-thirds internal resolution on each axis, smaller shadow maps and lighter nearby trees. Both launch in borderless full screen, so the output matches the monitor. Use R to start the camera tour.
+`run.cmd` renders at the window's native size. `run-performance.cmd` starts in MEDIUM: 720 lines enlarged by FidelityFX Super Resolution after temporal antialiasing, smaller shadow maps and fewer blades of grass. The words `low`, `medium` and `high` on the command line go before the setting, and `igpu` uses the graphics of the processor. Tests are drawn in HIGH unless one of these words says otherwise. Every start notes its choice in Build/quality.txt. All launch in borderless full screen, so the output matches the monitor. Use R to start the camera tour.
 
 Run these commands separately from Build after a successful Release build. Each test exits automatically and replaces viewer.log and log.txt. Archive lap.csv between fixed-distance runs.
 
 | Command | Output |
 | --- | --- |
 | `SereinViewer.exe dx12 alwaysactive laptest` | Native 1920×1080, lap.csv every 3 metres |
-| `SereinViewer.exe dx12 alwaysactive laptest upscale` | 1280×720 internal, 1920×1080 output, lap.csv |
+| `SereinViewer.exe dx12 alwaysactive laptest medium` | 1280×720 internal, 1920×1080 output, lap.csv |
 | `SereinViewer.exe dx12 alwaysactive laptest quick` | Ten stretches of 270 metres in half a minute, their average frame times in viewer.log. For comparing two versions, not for the record. With `profile` as profile-0 to profile-9.jpg |
 | `SereinViewer.exe dx12 alwaysactive laptest profile` | Per-pass timings in profile-1 to profile-3.jpg, not a benchmark |
-| `SereinViewer.exe dx12 alwaysactive tourtest upscale` | Continuous 32 m/s tour, tour.csv |
+| `SereinViewer.exe dx12 alwaysactive tourtest medium` | Continuous 32 m/s tour, tour.csv |
 | `SereinViewer.exe dx12 alwaysactive look` | 16 fixed 1920×1080 views as look-day-*.jpg. Add `moods` for all moods, or view names such as `face wall`, `meadow yard verge` or `shelter cafe shop` for only those |
 | `SereinViewer.exe dx12 alwaysactive look scan` | Both roadsides every 400 m as scan-120-left.jpg and so on, 48 images |
 | `SereinViewer.exe dx12 alwaysactive survey` | 17 roadside, transport and harbour JPGs |

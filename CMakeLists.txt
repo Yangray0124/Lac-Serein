@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.26)
 project(LakeViewer LANGUAGES C CXX)
 set(ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Engine" CACHE PATH "Runtime source directory")
+# Processors before 2013 have AVX but no fused multiply-add, and the engine refuses to start without what it was built for.
+set(USE_FMADD OFF CACHE BOOL "Enable FMADD" FORCE)
 add_subdirectory("${ENGINE_DIR}" runtime)
 runtime_app(LakeViewer Game/Main.cpp)
 # Ninja reads header dependencies from compiler messages, which fails when Visual Studio is not in English.

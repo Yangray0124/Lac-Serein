@@ -43,11 +43,12 @@ struct Crags {
             cut.push_back(seen.emplace(std::array{roundf(p.x*1e5f),roundf(p.y*1e5f),roundf(p.z*1e5f),roundf(t.x*1e5f),roundf(t.y*1e5f)},i).first->second);
         }
         m.subsets_per_lod=1;
-        for(float error:{.005f,.01f,.02f,.04f}) {
+        // Shares of the size of the boulder. The seams of its picture may move as well, or every level would keep 42,000 triangles.
+        for(float error:{.002f,.004f,.008f,.016f,.032f}) {
             static constexpr float bend[]={.035f,.035f,.035f};
             std::vector<uint32_t> out(cut.size());
-            out.resize(meshopt_simplifyWithAttributes(out.data(),cut.data(),cut.size(),&m.vertex_positions[0].x,n,sizeof(P),&m.vertex_normals[0].x,sizeof(P),bend,3,nullptr,0,error,0,nullptr));
-            if(out.empty()) throw std::runtime_error("The boulder could not be simplified");
+            out.resize(meshopt_simplifyWithAttributes(out.data(),cut.data(),cut.size(),&m.vertex_positions[0].x,n,sizeof(P),&m.vertex_normals[0].x,sizeof(P),bend,3,nullptr,0,error,meshopt_SimplifyPermissive,nullptr));
+            if(out.empty() || out.size()>.8f*cut.size()) throw std::runtime_error("The boulder could not be simplified");
             auto level=m.subsets.front();
             level.indexOffset=uint32_t(m.indices.size()); level.indexCount=uint32_t(out.size());
             m.subsets.push_back(level);
@@ -76,7 +77,7 @@ struct Crags {
             auto &obj=*s.objects.GetComponent(id);
             obj.meshID=rock;
             obj.draw_distance=std::clamp(420.f*scale,165.f,870.f);
-            obj.lod_bias=-1.2f;
+            obj.lod_bias=-1.95f;  // Every level starts where its error is half a pixel.
             obj.cascadeMask=scale<1.6f?1:0;
             obj.SetNotVisibleInReflections(true);
             float shade=.92f+.09f*sinf(angle*15);

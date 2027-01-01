@@ -45,8 +45,9 @@ struct Garage {
     // The first two are for a camera within arm's reach. From the fifth on the edges between two finishes or pictures may move as well.
     // Without that the simplifier stops at a hundred thousand triangles, for a car that is as wide as a thumbnail.
     static void reduce(SceneMesh &m,std::vector<uint8_t> &light,std::vector<Pile> &piles,const std::vector<Entity> &skins,float extent) {
-        constexpr int levels=10;
-        struct Slice { std::vector<uint32_t> index[levels]; };
+        constexpr int most=10;
+        const int first=Quality::waits()?3:0,levels=most-first;
+        struct Slice { std::vector<uint32_t> index[most]; };
         std::vector<Slice> slices(piles.size());
         std::vector<uint32_t> base(piles.size());
         for(size_t k=0;k<piles.size();k++) {
@@ -57,9 +58,9 @@ struct Garage {
             std::vector<Look> looks(p.at.size());
             for(size_t i=0;i<looks.size();i++) looks[i]={p.normal[i],p.light[i]/255.f};
             for(int level=0;level<levels;level++) {
-                const float error=std::max(extent*.00030f,.0004f)*.25f*float(1<<level);
+                const float error=std::max(extent*.00030f,.0004f)*.25f*float(1<<(level+first));
                 std::vector<uint32_t> out(cut.size());
-                const unsigned options=meshopt_SimplifyErrorAbsolute|(level>3?meshopt_SimplifyPrune|meshopt_SimplifyPermissive:0u);
+                const unsigned options=meshopt_SimplifyErrorAbsolute|(level+first>3?meshopt_SimplifyPrune|meshopt_SimplifyPermissive:0u);
                 // Stripes and letters are thin and flat with a rounded edge. Without a stricter limit they wrinkle like cloth.
                 const float bend=p.flat?.08f:.012f,weights[4]={bend,bend,bend,.016f};
                 const size_t size=meshopt_simplifyWithAttributes(out.data(),cut.data(),cut.size(),&p.at[0].x,p.at.size(),sizeof(P),

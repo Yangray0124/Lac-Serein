@@ -1,5 +1,6 @@
 #pragma once
 #include "WickedEngine.h"
+#include "Quality.h"
 #include "Circuit.h"
 #include "Meadow.h"
 #include "Shrubs.h"
@@ -27,7 +28,9 @@ struct Vegetation {
     float bottom=0,top=1;
     ID bark{}, leaves{};
     std::vector<ID> shaded;
-    static constexpr float groveSize=72.f;
+    // Broader groves are fewer meshes. The margins below allow for the trees in their corners.
+    float groveSize=72.f;
+    float corner() const {return .708f*(groveSize-72);}
     struct TileSet {
         std::vector<Slot> slots;
         } branches;
@@ -96,7 +99,7 @@ struct Vegetation {
         }
         float light=.84f+.16f*part(5), warm=part(6);
         // Tall trees keep their model longer. Luck spreads neighbours apart, so a wood never changes all at once.
-        float swap=std::clamp(9.2f*models[index].height*scale,80.f,185.f)*(.86f+.28f*part(8));
+        float swap=std::clamp(9.2f*models[index].height*scale,80.f,185.f)*(.86f+.28f*part(8))*Quality::made().swap;
         return {p,6.283185f*part(7),scale,index,{light*(.88f+.12f*warm),light,light*(1.f-.14f*warm)},swap};
     }
     void load(Scene &s) {
@@ -107,7 +110,7 @@ struct Vegetation {
         in.read(reinterpret_cast<char*>(&bottom),4); in.read(reinterpret_cast<char*>(&top),4);
         if(memcmp(tag,"TRE2",4) || n[0]>256 || !n[0] || n[1]>4) throw std::runtime_error("Invalid tree models");
         views=n[1]; columns=n[2]; rows=n[3];
-        const bool light=wi::arguments::HasArgument("upscale");
+        const bool light=Quality::made().bough<1;
         for(uint32_t i=0;i<n[0];i++) {
             Model tree;
             uint32_t c[5];
@@ -122,7 +125,7 @@ struct Vegetation {
             for(auto v:sway) m.vertex_windweights.push_back(uint8_t(v));
             std::vector<uint32_t> all(size_t(c[1])+c[2]);
             in.read(reinterpret_cast<char*>(all.data()),std::streamsize(all.size()*4));
-            // Performance mode leaves out the last fifth of the boughs.
+            // Below high quality the last fifth of the boughs is left out.
             uint32_t wood=light?c[3]:c[1], leaf=light?c[4]:c[2];
             m.indices.assign(all.begin(),all.begin()+wood);
             m.indices.insert(m.indices.end(),all.begin()+c[1],all.begin()+c[1]+leaf);
@@ -242,6 +245,7 @@ struct Vegetation {
         }
     }
     void create(Scene &s,const Circuit &road) {
+        groveSize=Quality::made().grove;
         for(float d:{900.f,8970.f}) {
             size_t i=std::lower_bound(road.arc.begin(),road.arc.end(),d)-road.arc.begin();
             sites.push_back({road.at(i,16.27f,0),25.f});
@@ -316,8 +320,8 @@ struct Vegetation {
         for(auto &[cell,g]:forest) {
             if(!g.mass) continue;
             float d=reach({(cell.first+.5f)*groveSize,g.trees.front().at.y,(cell.second+.5f)*groveSize},eye);
-            const bool both=d>520 && d<960;
-            if(!g.modelled) s.objects.GetComponent(g.object)->meshID=d<960?g.coarse:g.mass;
+            const bool both=d>520-corner() && d<960+corner();
+            if(!g.modelled) s.objects.GetComponent(g.object)->meshID=d<960+corner()?g.coarse:g.mass;
             if(both==bool(g.crowd)) continue;
             if(both) {
                 if(spare.empty()) spare.push_back(object(s,g.mass));
@@ -336,7 +340,7 @@ struct Vegetation {
         float span=groveSize;
         auto [cx,cz]=cellOf(eye,span);
         constexpr int radius=4;
-        constexpr float load=268, unload=282;  // The largest swap distance, its fade and half a grove.
+        const float load=211*Quality::made().swap+57+corner(), unload=load+14;  // The largest swap distance, its fade and half a grove.
         auto tileDistance=[&](Cell cell) {
             return reach({(cell.first+.5f)*span,forest.at(cell).trees.front().at.y,(cell.second+.5f)*span},eye);
         };

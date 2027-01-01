@@ -1,5 +1,6 @@
 #pragma once
 #include "WickedEngine.h"
+#include "Quality.h"
 #include <array>
 #include <climits>
 #include <fstream>
@@ -236,11 +237,21 @@ struct Meadow {
                 if(fabsf(dx*n.x+dz*n.z)<deep && fabsf(dx*n.z-dz*n.x)<along) cover[size_t(z)*across*2+x]=0;
             }
         }
-        // Performance mode renders fewer pixels, so fewer and wider blades give the same picture.
-        if(wi::arguments::HasArgument("upscale")) for(size_t k=0;k<4;k++) {
-            const float fewer=k==0?.82f:.66f;
+        // A smaller picture shows the same meadow with fewer and wider blades.
+        const auto &q=Quality::made();
+        for(size_t k=0;k<4;k++) {
+            const float fewer=k==0?q.turfNear:q.turf;
             levels[k].tufts=int(levels[k].tufts*fewer);
             levels[k].width/=fewer;
+        }
+        // In low quality the second level starts at the camera and the third ends the meadow, for the ground has the colour of the
+        // blades. Every tile is an object, so this matters more to the processor than to the graphics card.
+        if(Quality::built==Quality::Low) {
+            levels={levels[1],levels[2],levels[4],levels[5]};
+            levels[0].inFrom=levels[0].inTo=0;
+            levels[0].segments=1;
+            levels[2].outFrom=15; levels[2].outTo=45;
+            levels[3].outFrom=60; levels[3].outTo=150;
         }
         for(size_t k=0;k<levels.size();k++) {
             auto &level=levels[k];
@@ -413,6 +424,7 @@ struct Meadow {
                         auto &made=*s.objects.GetComponent(slot.object);
                         made.SetNotVisibleInReflections(true);
                         made.cascadeMask=1;
+                        if(Quality::built==Quality::Low) made.SetCastShadow(false);
                     } else {slot.object=spare.back(); spare.pop_back();}
                     drawn++; fresh=true;
                 }
