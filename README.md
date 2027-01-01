@@ -15,7 +15,7 @@ All recorded in the game.
 
 ## Play
 
-**[Download LacSerein.zip](https://github.com/Yangray0124/Lac-Serein/releases/download/v0.2/LacSerein.zip)** (519 MB), unpack the whole folder and start `Play.cmd`. Do not take Source code from the [releases](https://github.com/Yangray0124/Lac-Serein/releases), which holds no game to start. Nothing has to be installed. The first start takes a minute or two.
+**[Download LacSerein.zip](https://github.com/Yangray0124/Lac-Serein/releases/download/v0.3/LacSerein.zip)** (519 MB), unpack the whole folder and start `Play.cmd`. Do not take Source code from the [releases](https://github.com/Yangray0124/Lac-Serein/releases), which holds no game to start. Nothing has to be installed. The first start takes a minute or two.
 
 It needs Windows 10 or 11, 64 bit, a processor with AVX and F16C, as in most since 2012, and graphics with DirectX 12 and shader model 6. The game looks at the graphics card and chooses one of three qualities. QUALITY in the settings changes it, and `Play in low quality.cmd` starts in the lightest one.
 
