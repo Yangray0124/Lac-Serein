@@ -5,6 +5,85 @@
 namespace alpine {
 using SceneMesh=wi::scene::MeshComponent;
 using Entity=wi::ecs::Entity;
+// Four coarser levels for a mesh of many separate boards, boxes and bars with one subset per material. Most pieces are boxes
+// whose 52 triangles draw edges rounded by a few millimetres. A simplifier cannot remove those one by one, so sides that
+// are narrower than half a pixel go first, unless a piece has no wider ones. Round things and large shapes are left to the simplifier.
+inline void pare(SceneMesh &m) {
+    using P=DirectX::XMFLOAT3;
+    // Sides narrower than this go, and pieces shorter than that. Narrow pieces go at three times the length: louvres and brackets.
+    struct Level { float narrow,small,error; };
+    static constexpr Level levels[]={{.038f,0,.022f},{.075f,.12f,.08f},{.15f,.30f,.20f},{.30f,.75f,.45f}};
+    // Boxes, bars and single boards have at most this many triangles.
+    static constexpr unsigned simple=60;
+    const auto base=m.subsets;
+    if(base.empty()) return;
+    const auto *at=m.vertex_positions.data();
+    std::vector<unsigned> root(m.vertex_positions.size());
+    struct Piece { unsigned count=0; float widest=0; P low{9e9f,9e9f,9e9f},high{-9e9f,-9e9f,-9e9f}; };
+    struct Shape { std::vector<unsigned> piece; std::vector<float> width,longest; std::vector<Piece> pieces; };
+    std::vector<Shape> shapes(base.size());
+    for(size_t q=0;q<base.size();q++) {
+        const auto *from=m.indices.data()+base[q].indexOffset;
+        const size_t n=base[q].indexCount;
+        auto &shape=shapes[q];
+        // Faces of one piece meet in the same places without sharing vertices.
+        std::vector<unsigned> same(n);
+        meshopt_generateShadowIndexBuffer(same.data(),from,n,&at[0].x,m.vertex_positions.size(),sizeof(P),sizeof(P));
+        for(auto i:same) root[i]=i;
+        auto find=[&](unsigned i) {while(root[i]!=i) i=root[i]=root[root[i]]; return i;};
+        for(size_t i=0;i<n;i+=3) {root[find(same[i])]=find(same[i+1]); root[find(same[i+1])]=find(same[i+2]);}
+        std::map<unsigned,unsigned> number;
+        for(size_t i=0;i<n;i+=3) {
+            const unsigned k=number.emplace(find(same[i]),unsigned(shape.pieces.size())).first->second;
+            if(k==shape.pieces.size()) shape.pieces.emplace_back();
+            auto &piece=shape.pieces[k];
+            const auto a=DirectX::XMLoadFloat3(at+from[i]),b=DirectX::XMLoadFloat3(at+from[i+1]),c=DirectX::XMLoadFloat3(at+from[i+2]);
+            auto length=[](DirectX::XMVECTOR v) {return DirectX::XMVectorGetX(DirectX::XMVector3Length(v));};
+            const auto ab=DirectX::XMVectorSubtract(b,a),ac=DirectX::XMVectorSubtract(c,a);
+            const float longest=std::max({length(ab),length(ac),length(DirectX::XMVectorSubtract(c,b)),1e-6f});
+            const float width=length(DirectX::XMVector3Cross(ab,ac))/longest;
+            shape.piece.push_back(k); shape.width.push_back(width); shape.longest.push_back(longest);
+            piece.count++; piece.widest=std::max(piece.widest,width);
+            auto low=DirectX::XMLoadFloat3(&piece.low),high=DirectX::XMLoadFloat3(&piece.high);
+            for(auto v:{a,b,c}) {low=DirectX::XMVectorMin(low,v); high=DirectX::XMVectorMax(high,v);}
+            DirectX::XMStoreFloat3(&piece.low,low); DirectX::XMStoreFloat3(&piece.high,high);
+        }
+    }
+    // Normal and place in the picture. Sliding a picture by a tenth of its width counts as 5 cm.
+    std::vector<std::array<float,5>> traits(m.vertex_positions.size());
+    for(size_t i=0;i<traits.size();i++) traits[i]={m.vertex_normals[i].x,m.vertex_normals[i].y,m.vertex_normals[i].z,m.vertex_uvset_0[i].x,m.vertex_uvset_0[i].y};
+    for(const auto &level:levels) for(size_t q=0;q<base.size();q++) {
+        auto part=base[q];
+        const auto &shape=shapes[q];
+        std::vector<unsigned> kept,out;
+        for(size_t t=0;t<shape.piece.size();t++) {
+            const auto &piece=shape.pieces[shape.piece[t]];
+            const auto *from=m.indices.data()+part.indexOffset+t*3;
+            if(piece.count<=simple) {
+                const float whole=std::hypot(piece.high.x-piece.low.x,piece.high.y-piece.low.y,piece.high.z-piece.low.z);
+                if(whole<level.small*(piece.widest<level.narrow?3.f:1.f)) continue;
+                if(shape.width[t]<std::min(level.narrow,piece.widest*.6f)) continue;
+                // The ends of a long bar are as wide as its sides, but only dots from here.
+                if(level.small>0 && shape.longest[t]<std::min(level.small,whole*.3f)) continue;
+                out.insert(out.end(),from,from+3);
+            } else kept.insert(kept.end(),from,from+3);
+        }
+        if(!kept.empty()) {
+            std::vector<unsigned> less(kept.size());
+            less.resize(meshopt_simplifyWithAttributes(less.data(),kept.data(),kept.size(),&at[0].x,m.vertex_positions.size(),sizeof(P),
+                traits[0].data(),sizeof(traits[0]),std::array<float,5>{.012f,.012f,.012f,.5f,.5f}.data(),5,nullptr,0,level.error,
+                meshopt_SimplifyErrorAbsolute|meshopt_SimplifyPermissive|meshopt_SimplifyPrune|meshopt_SimplifySparse,nullptr));
+            out.insert(out.end(),less.begin(),less.end());
+        }
+        // All levels need the same number of subsets.
+        if(out.empty()) out.assign(m.indices.begin()+part.indexOffset,m.indices.begin()+part.indexOffset+3);
+        part.indexOffset=uint32_t(m.indices.size());
+        part.indexCount=uint32_t(out.size());
+        m.subsets.push_back(part);
+        m.indices.insert(m.indices.end(),out.begin(),out.end());
+    }
+    m.subsets_per_lod=uint32_t(base.size());
+}
 // Two coarser levels for a mesh of many separate boards, boxes and bars with one subset per material. The rounds go first,
 // then small parts.
 inline void thin(SceneMesh &m) {
@@ -63,7 +142,7 @@ struct Sectors {
         }
         return false;
     }
-    void split(wi::scene::Scene &scene,SceneMesh &src,float span,bool land) {
+    void split(wi::scene::Scene &scene,SceneMesh &src,float span,bool land,bool road=false) {
         struct Cell { std::vector<unsigned> triangles; };
         std::map<Key,Cell> cells;
         for(unsigned i=0;i<src.indices.size();i+=3) {
@@ -122,7 +201,7 @@ struct Sectors {
         // References stay valid from here on: no more meshes are added.
         wi::jobsystem::context work;
         wi::jobsystem::Dispatch(work,uint32_t(made.size()),1,[&](wi::jobsystem::JobArgs args) {
-            if(!land) thin(*scene.meshes.GetComponent(made[args.jobIndex]));
+            if(!land) road?thin(*scene.meshes.GetComponent(made[args.jobIndex])):pare(*scene.meshes.GetComponent(made[args.jobIndex]));
         });
         wi::jobsystem::Wait(work);
         for(auto id:made) {
@@ -130,24 +209,22 @@ struct Sectors {
             auto obj=scene.Entity_CreateObject(land?"Rock sector":"Village sector");
             auto &o=*scene.objects.GetComponent(obj);
             o.meshID=id;
-            // About 1 cm of error from two sector widths on.
-            if(!land) o.lod_bias=.6f;
+            // Buildings change their level at 70, 135, 270 and 540 m, where the largest error is about half a pixel.
+            // The road keeps the old, finer levels: its picture and its rubber show every shift.
+            const float bias=land?0.f:road?.6f:2+log2f(span/280);
+            o.lod_bias=bias;
             // The picture in the lake has a quarter of the size, so it gets a coarser copy of its own.
             o.SetNotVisibleInReflections(true);
-            const float bias=o.lod_bias;
             const auto mirror=scene.Entity_CreateObject(land?"Rock mirror":"Village mirror");
             auto &m=*scene.objects.GetComponent(mirror);
             m.meshID=id;
-            m.lod_bias=bias+(land?1.f:2.f);
+            m.lod_bias=bias+(land?1.f:road?2.f:2.6f);
             m.SetNotVisibleInMainCamera(true);
             m.SetCastShadow(false);
             if(!land) m.draw_distance=1200;
         }
     }
-    void create(wi::scene::Scene &s, runtime::Terrain &base,const std::vector<DirectX::XMFLOAT3> &road) {
-        if(road.empty()) throw std::runtime_error("Terrain needs the road centreline");
-        roadside.clear();
-        for(auto p:road) roadside[roadCell(p.x,p.z)].push_back(p);
+    static SceneMesh take(wi::scene::Scene &s,runtime::Terrain &base) {
         // Moving the CPU mesh out first keeps references valid across registry growth.
         SceneMesh source=std::move(*s.meshes.GetComponent(base.meshID));
         for(size_t i=0;i<s.objects.GetCount();++i) if(s.objects[i].meshID==base.meshID) {
@@ -157,6 +234,13 @@ struct Sectors {
         s.Entity_Remove(base.meshID);
         base.meshID={};
         base.colors.clear();
+        return source;
+    }
+    void create(wi::scene::Scene &s, runtime::Terrain &base,const std::vector<DirectX::XMFLOAT3> &road) {
+        if(road.empty()) throw std::runtime_error("Terrain needs the road centreline");
+        roadside.clear();
+        for(auto p:road) roadside[roadCell(p.x,p.z)].push_back(p);
+        SceneMesh source=take(s,base);
         split(s,source,240,true);
     }
     void heightView(wi::scene::Scene &s,bool enabled) {

@@ -36,9 +36,23 @@ struct Crags {
         m.subsets.resize(1);
         m.subsets[0].materialID=mid;
         m.subsets[0].indexCount=k;
-        simplify(m,.28f,.012f,false);
-        simplify(m,.065f,.035f,false);
-        simplify(m,.018f,.1f,false);
+        std::map<std::array<float,5>,uint32_t> seen;
+        std::vector<uint32_t> cut;
+        for(auto i:m.indices) {
+            const auto &p=m.vertex_positions[i]; const auto &t=m.vertex_uvset_0[i];
+            cut.push_back(seen.emplace(std::array{roundf(p.x*1e5f),roundf(p.y*1e5f),roundf(p.z*1e5f),roundf(t.x*1e5f),roundf(t.y*1e5f)},i).first->second);
+        }
+        m.subsets_per_lod=1;
+        for(float error:{.005f,.01f,.02f,.04f}) {
+            static constexpr float bend[]={.035f,.035f,.035f};
+            std::vector<uint32_t> out(cut.size());
+            out.resize(meshopt_simplifyWithAttributes(out.data(),cut.data(),cut.size(),&m.vertex_positions[0].x,n,sizeof(P),&m.vertex_normals[0].x,sizeof(P),bend,3,nullptr,0,error,0,nullptr));
+            if(out.empty()) throw std::runtime_error("The boulder could not be simplified");
+            auto level=m.subsets.front();
+            level.indexOffset=uint32_t(m.indices.size()); level.indexCount=uint32_t(out.size());
+            m.subsets.push_back(level);
+            m.indices.insert(m.indices.end(),out.begin(),out.end());
+        }
         m.CreateRenderData();
         return id;
     }
@@ -62,7 +76,7 @@ struct Crags {
             auto &obj=*s.objects.GetComponent(id);
             obj.meshID=rock;
             obj.draw_distance=std::clamp(420.f*scale,165.f,870.f);
-            obj.lod_bias=-.25f;
+            obj.lod_bias=-1.2f;
             obj.cascadeMask=scale<1.6f?1:0;
             obj.SetNotVisibleInReflections(true);
             float shade=.92f+.09f*sinf(angle*15);

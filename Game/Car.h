@@ -41,10 +41,11 @@ struct Garage {
     }
     struct Pile { std::vector<P> at,normal; std::vector<DirectX::XMFLOAT2> uv; std::vector<uint32_t> color,index; std::vector<uint8_t> light; bool flat=false; };
 
-    // Eight levels of detail. Every level doubles the allowed error, which stays below a pixel at the size where it is used.
-    // The first two are for a camera within arm's reach.
+    // Ten levels of detail. Every level doubles the allowed error, which stays below a pixel at the size where it is used.
+    // The first two are for a camera within arm's reach. From the fifth on the edges between two finishes or pictures may move as well.
+    // Without that the simplifier stops at a hundred thousand triangles, for a car that is as wide as a thumbnail.
     static void reduce(SceneMesh &m,std::vector<uint8_t> &light,std::vector<Pile> &piles,const std::vector<Entity> &skins,float extent) {
-        constexpr int levels=8;
+        constexpr int levels=10;
         struct Slice { std::vector<uint32_t> index[levels]; };
         std::vector<Slice> slices(piles.size());
         std::vector<uint32_t> base(piles.size());
@@ -58,7 +59,7 @@ struct Garage {
             for(int level=0;level<levels;level++) {
                 const float error=std::max(extent*.00030f,.0004f)*.25f*float(1<<level);
                 std::vector<uint32_t> out(cut.size());
-                const unsigned options=meshopt_SimplifyErrorAbsolute|(level>3?meshopt_SimplifyPrune:0u);
+                const unsigned options=meshopt_SimplifyErrorAbsolute|(level>3?meshopt_SimplifyPrune|meshopt_SimplifyPermissive:0u);
                 // Stripes and letters are thin and flat with a rounded edge. Without a stricter limit they wrinkle like cloth.
                 const float bend=p.flat?.08f:.012f,weights[4]={bend,bend,bend,.016f};
                 const size_t size=meshopt_simplifyWithAttributes(out.data(),cut.data(),cut.size(),&p.at[0].x,p.at.size(),sizeof(P),
@@ -200,7 +201,9 @@ struct Garage {
             auto id=s.Entity_CreateObject("Car");
             auto &o=*s.objects.GetComponent(id);
             o.meshID=p.mesh;
-            o.lod_bias=1;
+            // Errors stay below a third of a pixel. Beyond 170 m the shadow of a car is one dot of the last shadow map.
+            o.lod_bias=2;
+            o.cascadeMask=1;
             o.draw_distance=p.group==Body?1800.f:700.f;
             if(ghost) o.SetCastShadow(false);
             o.vertex_ao.assign(p.light.begin(),p.light.end());

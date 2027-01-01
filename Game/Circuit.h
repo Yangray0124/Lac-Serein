@@ -295,7 +295,7 @@ struct Circuit {
         }
         driven.resize(m.vertex_positions.size());
         m.vertex_uvset_1=std::move(driven);
-        Sectors{}.split(s,m,280,false);
+        Sectors{}.split(s,m,280,false,true);
     }
     std::vector<wi::ecs::Entity> shaded;
     P sample(float distance) const {

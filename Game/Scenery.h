@@ -123,6 +123,8 @@ struct Scenery : Carpentry {
             for(float part:{0.f,1.f}) {
                 const float low=y+.085f+part*(h*.5f-.035f),high=low+h*.5f-.135f;
                 const int n=std::max(2,int((high-low)/.058f));
+                // Takes the place of the louvres at a distance, see pare() in Game/Sectors.h. From close by they hide it. Just in front of the battens.
+                face(f,{mid-.158f,low,z-way*.0110f},{mid+.158f,low,z-way*.0110f},{mid-.158f,high,z-way*.0110f},{mid+.158f,high,z-way*.0110f},{0,.45f,way},{0,.45f,way},color,Paint);
                 for(int k=0;k<n;k++) {
                     const float a=low+(high-low)*k/n,b=a+(high-low)/n*1.15f;
                     face(f,{mid-.158f,a,z+way*.014f},{mid+.158f,a,z+way*.014f},{mid-.158f,b,z-way*.010f},{mid+.158f,b,z-way*.010f},{0,.45f,way},{0,.45f,way},color,Paint);

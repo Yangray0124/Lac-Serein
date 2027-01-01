@@ -2,11 +2,22 @@
 
 A fictional Swiss alpine circuit for Windows x64, to look around or to race on.
 
+![Start of a race in front of the grandstand](Media/start.gif)
+
+| | |
+| --- | --- |
+| ![Into the avalanche gallery at sunset](Media/sunset.gif) | ![Six cars on a wet road after the rain](Media/rain.gif) |
+| Golden hour, seen from the roll hoop | After the rain |
+| ![Night race under floodlights](Media/night.gif) | ![The red train on the viaduct](Media/viaduct.gif) |
+| Night race | The mountain railway |
+
+All recorded in the game.
+
 ## Play
 
 Download LacSerein.zip from the [releases](https://github.com/Yangray0124/Lac-Serein/releases), unpack the whole folder and start `Play.cmd`. Nothing has to be installed. `Play smoother.cmd` draws at two thirds of the size and gives more frames a second. The first start takes a minute or two.
 
-It needs Windows 10 or 11, 64 bit, and a graphics card with DirectX 12. On an RTX 4060 Laptop a race runs at about 40 frames a second in 1920 x 1080.
+It needs Windows 10 or 11, 64 bit, and a graphics card with DirectX 12. On an RTX 4060 Laptop a race runs at about 47 frames a second in 1920 x 1080, 42 at night.
 
 The program is not signed, so Windows may warn about an unknown publisher. Choose More info, then Run anyway.
 

@@ -64,4 +64,6 @@ run-performance.cmd 啟用 upscale，run.cmd 保留原生解析度。Game/Main.c
 
 效能用 racetest pace 量（Game/PaceTest.h，寫法見 README.md），瓶頸在顯示卡。使用者要幀率，但不接受畫面細節變少。比較前後版本時著色器也要是各自的版本，兩個執行檔共用 Build/shaders，曾因此把少畫了山壁貼圖的畫面當成原版，量出假的 70 FPS。暫時的測試開關不可留在使用者會玩的執行檔裡，也不可借用引擎預設不為 0 的欄位（weather.stars 預設 0.5）。會改變大小的文字用 Brush::text 的 grow 縮放，不可逐格改字級，引擎會每格重畫字形，一格多花約 20 ms。比賽用到的大字由 Hud::warm 先準備好。
 
-發行用 python -B Tools/package.py，會把 Build 裡遊戲要讀的檔案包成 Build/LacSerein.zip（附 Play.cmd、C++ 執行檔元件、授權與作者）。先編譯並啟動過一次，讓編好的著色器一起放進去。新增遊戲要讀的資料夾時要加進 PARTS。包好後解壓到專案外的資料夾試跑，viewer.log 的 missing 要是 0。
+發行用 python -B Tools/package.py，會把 Build 裡遊戲要讀的檔案包成 Build/LacSerein.zip（附 Play.cmd、C++ 執行檔元件、授權與作者）。先編譯並啟動過一次，讓編好的著色器一起放進去。新增遊戲要讀的資料夾時要加進 PARTS。包好後解壓到專案外的資料夾試跑，viewer.log 的 missing 要是 0。README 開頭的 GIF 在 Media，從 film.mp4 剪出，每張取同一個鏡頭內的 3 到 4 秒，單檔不超過 10 MB。
+
+遠處的建築、車和石頭有簡化級別，平均省約 15% 的幀時間。建築與設施用 Sectors.h 的 pare：70、135、270、540 公尺各換一級，先去掉比半個像素窄的側面與小零件，圓的和大片的形狀交給簡化器，並把紋理座標列入限制，否則貼圖會滑動。道路在 Circuit.h 的 split 傳 true，維持舊的 thin，因為路面貼圖和胎膠一滑動就看得出來。百葉窗葉片後面有一片擋板（Scenery.h），遠處葉片拿掉時由它代替。擋板要離木牆壓條 7 公釐，貼在同一平面會閃爍。overlaps.py 對這 14 對仍會誤報，實際距離用 faces.bin 量過。Crags.h 先把重複的頂點接起來才能簡化，最近一級是原始掃描。Car.h 有 10 級。改級別後要跑 racetest pace stills，和前一版逐張比對，晴天、night、storm 都要看，並確認照片是 1920x1080。
