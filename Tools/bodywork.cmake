@@ -1,5 +1,5 @@
 # Give cars the surfaces of Game/Bodywork.hlsli and the motion blur of Game/Blur.hlsli. Only the shader copies in Build are changed.
-foreach(file Surround Bodywork Blur Focus)
+foreach(file Surround Bodywork Blur Focus Brook)
     file(COPY "${game}/${file}.hlsli" DESTINATION "${dir}")
 endforeach()
 function(swap file count from to)
@@ -22,7 +22,7 @@ swap(lightingHF.hlsli 1 "envColor = cubemap.SampleLevel(sampler_linear_clamp, su
     "envColor = lerp(cubemap.SampleLevel(sampler_linear_clamp, surface.R, MIP).rgb, rtLandBase.rgb, rtLandBase.a) * surface.F;")
 swap(lightingHF.hlsli 1 "envColor += cubemap.SampleLevel(sampler_linear_clamp, surface.clearcoat.R, MIP).rgb * surface.clearcoat.F;"
     "envColor += lerp(cubemap.SampleLevel(sampler_linear_clamp, surface.clearcoat.R, MIP).rgb, rtLandCoat.rgb, rtLandCoat.a) * surface.clearcoat.F;")
-swap(SurfaceObject.hlsli 1 "#include \"SurfacePolicy.hlsli\"" "#include \"SurfacePolicy.hlsli\"\n#include \"Bodywork.hlsli\"")
+swap(SurfaceObject.hlsli 1 "#include \"SurfacePolicy.hlsli\"" "#include \"SurfacePolicy.hlsli\"\n#include \"Bodywork.hlsli\"\n#include \"Brook.hlsli\"")
 swap(SurfaceObject.hlsli 1 "surface.clearcoat.N = normalize(surface.clearcoat.N);"
     "surface.clearcoat.N = normalize(surface.clearcoat.N + rtCoatBend);\n\tsurface.clearcoat.roughness += .3 * rtCoatDirt;\n\tsurface.clearcoat.factor *= rtCoatShare;")
 # SurfacePolicy.hlsli uses this kind of material for the maple pass, the garage and the cars.

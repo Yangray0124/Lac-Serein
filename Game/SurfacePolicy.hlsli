@@ -165,46 +165,6 @@ bool charted=all(abs(surface.P.xz)<2495) && !rtInside;
         surface.emissiveColor+=surface.baseColor.rgb*lit*step(.001,rtMood.z)*float3(1,.62,.30)*5.2;
     }
 }
-[branch] if(material.userdata.x==0x5354524du) {
-    // A mountain stream. Vertex colour holds the direction of the current and how fast the water falls.
-    float2 along=normalize(input.color.rg*2-1+1e-4), over=float2(-along.y,along.x);
-    bool still=dot(input.color.rg-.5,input.color.rg-.5)<.01;
-    float fast=still?0:saturate(input.color.b*1.25);
-    float edge=abs(uvsets.x), time=GetTime()*lerp(.42,.85,fast), fade=1-smoothstep(50,260,dist);
-    // Two copies of the ripples ride on the current and take turns, so nothing is ever drawn out.
-    float2 lean=0; float white=0, tall=0;
-    [unroll] for(int k=0;k<2;++k) {
-        float turn=frac(time+k*.5), share=1-abs(turn*2-1);
-        float2 p=surface.P.xz-along*(turn-.5)*lerp(2.2,4.5,fast)+k*17.3;
-        float2 q=float2(dot(p,along),dot(p,over));
-        static const float2 size[3]={float2(.34,.95),float2(1.15,2.5),float2(3.7,5.6)};
-        static const float power[3]={.50,.34,.16};
-        float h=0;
-        [unroll] for(int j=0;j<3;++j) {
-            float2 at=q*size[j]+j*9.1, d=float2(.12,0);
-            float here=rtNoise(at);
-            lean+=share*power[j]*(j?fade:1)*(float2(rtNoise(at+d.xy),rtNoise(at+d.yx))-here)/.12*size[j];
-            h+=power[j]*here;
-        }
-        tall+=share*h;
-        white+=share*(.6*rtNoise(q*float2(.8,2.6)+3)+.4*rtNoise(q*float2(3.1,7.9)));
-    }
-    // White water where it falls steeply and where it breaks at the banks.
-    float foam=smoothstep(lerp(.80,.44,fast),lerp(.98,.70,fast),white+.16*(tall-.5)+.10*smoothstep(.62,.84,edge)*(1-still));
-    foam*=still?0:lerp(.35,1,fast);
-    float3 bed=material.textures[BASECOLORMAP].Sample(sampler_objectshader,(surface.P.xz/3.1+.05*lean).xyxy).rgb;
-    float deep=(1-smoothstep(.30,.86,edge))*(.45+.55*rtNoise(surface.P.xz/4.7));
-    float3 water=lerp(bed*float3(.62,.68,.50),float3(.010,.032,.028),saturate(.35+.65*deep));
-    if(still) water=bed*float3(.75,.95,.92)*.7;
-    surface.baseColor.rgb=lerp(water,float3(.72,.78,.80),foam*.85);
-    // Red leaves gather in the slack water along the banks.
-    float heap=smoothstep(.62,.80,rtNoise(surface.P.xz*1.3))*smoothstep(.45,.80,edge)*(1-fast)*(still?0:1);
-    float speck=step(.60,rtNoise(surface.P.xz*17))*heap;
-    surface.baseColor.rgb=lerp(surface.baseColor.rgb,RT_FOLIAGE(.45+.5*rtNoise(surface.P.xz*3.3)),speck);
-    surfaceMap.g=lerp(.055,.60,max(foam,speck));
-    float2 tilt=(along*lean.x+over*lean.y)*lerp(.055,.16,fast)*(still?.25:1);
-    surface.N=normalize(float3(-tilt.x,1,-tilt.y));
-}
 #endif
 [branch] if(material.userdata.x==0x434f4e43u) {
     // Rain runs down the face, so streaks keep their place along the wall however far it leans.
@@ -506,6 +466,20 @@ bool charted=all(abs(surface.P.xz)<2495) && !rtInside;
     float3 q=P+float3(warp.x,patchiness-.5,warp.y)*1.6;
     float4 chart=float4(.3,0,.3,.9);
     [branch] if(charted) chart=material.textures[SHEENCOLORMAP].SampleLevel(sampler_linear_clamp,reliefUV.xyxy,0);
+#ifdef RT_GUEST
+    // The volcano of the maple pass. Above its trees the channel of the crowns holds the snow, see Tools/momiji.py: one half is the edge of it.
+    // Tongues of snow and ribs of cinder run straight down from the crater, much finer than the map could hold them.
+    float cinder=0, capped=0, streak=.5;
+    [branch] if(rtAutumn>0 && P.y>350) {
+        float2 from=P.xz-float2(-760,2080);
+        float away=length(from), turn=atan2(from.x,-from.y), upper=smoothstep(505,515,P.y)*step(away,1500);
+        streak=.50*rtNoise(float2(turn*31,away/260))+.31*rtNoise(float2(turn*83+7,away/150))+.19*rtNoise(float2(turn*190+3,away/70));
+        float field=chart.b*upper;
+        capped=step(.01,field)*smoothstep(.45,.55,field+(streak-.5)*lerp(.62,.30,smoothstep(.55,1,field)));
+        cinder=smoothstep(395,490,P.y+70*(patchiness-.5))*step(away,1500);
+        chart.b*=1-upper;
+    }
+#endif
     // Distant walls take their shape from the baked map, because the mesh loses it to simplification.
     float2 cragUV=(float2(P.x,-P.z)/5000+.5)*(4095./4096.)+.5/4096.;
     float2 cragX=ddx(cragUV), cragY=ddy(cragUV);
@@ -521,6 +495,9 @@ bool charted=all(abs(surface.P.xz)<2495) && !rtInside;
     float scree=saturate(chart.g*1.3+(patchiness-.5)*.55-.12)*(1-smoothstep(.40,.60,1-N.y))*smoothstep(12,40,P.y);
     float shore=1-smoothstep(1.1,8,P.y+(variation-.5)*10);
     float snow=smoothstep(.32,.74,min(tint.r,tint.b)+(patchiness-.5)*.27)*smoothstep(80,265,P.y)*(1-smoothstep(.44,.66,1-N.y+(fine-.5)*.16));
+#ifdef RT_GUEST
+    if(rtAutumn>0) snow=capped*(1-smoothstep(.52,.74,1-N.y+(fine-.5)*.16));
+#endif
     float4 coverage=float4(cliff,1-cliff,0,0)*(1-shore)*(1-snow);
     coverage.xy*=1-scree;
     coverage.z=max(shore,scree)*(1-snow);
@@ -711,11 +688,19 @@ bool charted=all(abs(surface.P.xz)<2495) && !rtInside;
     // Lake pebbles and scree are washed limestone, not orange sand.
     float pebble=dot(gravel.albedo,float3(.30,.52,.18));
     gravel.albedo=lerp(gravel.albedo,pebble*lerp(float3(1.32,1.27,1.16),float3(1.62,1.65,1.68),scree),.85);
+#ifdef RT_GUEST
+    // Below the volcano the stream carries dark lava and mud, with moss where it stays damp.
+    if(rtAutumn>0) gravel.albedo=pebble*lerp(float3(.60,.57,.51),float3(.40,.47,.27),smoothstep(.50,.72,.6*patchiness+.4*fine)*.75);
+#endif
     // Cracks stay dark and runnels stained even when the sun is straight behind the viewer.
     float carving=(.34+1.10*crag.b)*(.46+1.08*crag.a);
     stone.albedo*=lerp(1,carving,carved);
     gravel.albedo*=lerp(1,lerp(1,carving,.45),carved);
     float3 ground=stone.albedo*w.x+meadow*w.y+gravel.albedo*w.z*(.96-.45*wetness)+(ice.albedo*.78+.20)*w.w;
+#ifdef RT_GUEST
+    // Cinders, rust-red in places and grey in others, darker where water has run.
+    ground=lerp(ground,lerp(float3(.118,.072,.056),float3(.082,.073,.071),smoothstep(.35,.65,regional))*(.55+.9*streak)*lerp(1,carving,.6*carved),cinder*(1-w.w));
+#endif
     // Distant forest is a surface of its own: one carpet of crowns that hides the ground beneath it.
     float canopy=smoothstep(.14,.44,chart.b+(patchiness-.5)*.20+(fine-.5)*.14)*farMix;
     float crownScale=lerp(1,2.1,smoothstep(900,2600,dist));

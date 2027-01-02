@@ -134,7 +134,7 @@ add_custom_command(TARGET LakeViewer POST_BUILD COMMAND ${CMAKE_COMMAND}
     "-Ddir=$<TARGET_FILE_DIR:LakeViewer>/shaders" "-Dwind=${CMAKE_CURRENT_SOURCE_DIR}/Game/Wind.hlsli"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/wind.cmake" VERBATIM)
 set_property(TARGET LakeViewer APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Tools/bodywork.cmake"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Game/Surround.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Bodywork.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Blur.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Focus.hlsli")
+    "${CMAKE_CURRENT_SOURCE_DIR}/Game/Surround.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Bodywork.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Blur.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Focus.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/Game/Brook.hlsli")
 add_custom_command(TARGET LakeViewer POST_BUILD COMMAND ${CMAKE_COMMAND}
     "-Ddir=$<TARGET_FILE_DIR:LakeViewer>/shaders" "-Dgame=${CMAKE_CURRENT_SOURCE_DIR}/Game"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/bodywork.cmake" VERBATIM)

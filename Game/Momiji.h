@@ -931,61 +931,77 @@ struct Momiji {
         tr.ClearTransform();
         tr.Translate(eye);
     }
-    // The stream: a strip between the banks. Colour holds the direction of the current and how fast it falls.
+    // The stream: rows from bank to bank, see brook() in Tools/momiji.py. Colour holds the direction of the current and how steeply it falls, the
+    // first picture coordinates hold the depth and the white water behind boulders, the second the metres down the stream and from its middle, so that
+    // ripples follow every bend. Game/Brook.hlsli draws it over the bed.
     void water(Scene &s) {
+        constexpr int across=15;
+        struct Row { P at; float dx,dz,fall,wide,deep[across],foam[across],slip[across]; };
+        static_assert(sizeof(Row)==208);
         std::ifstream in(Map::own("Stream.bin"),std::ios::binary|std::ios::ate);
         in.exceptions(std::ios::badbit|std::ios::failbit);
         const auto bytes=std::streamoff(in.tellg());
-        if(bytes<=0 || bytes%12 || bytes>12*20000) throw std::runtime_error("Bad stream");
-        std::vector<P> p(bytes/12);
+        if(bytes<=0 || bytes%sizeof(Row) || bytes>std::streamoff(sizeof(Row)*20000)) throw std::runtime_error("Bad stream");
+        std::vector<Row> rows(size_t(bytes)/sizeof(Row));
         in.seekg(0);
-        in.read((char*)p.data(),bytes);
+        in.read((char*)rows.data(),bytes);
+        stream=s.Entity_CreateMaterial("Mountain stream");
+        auto &mat=*s.materials.GetComponent(stream);
+        mat.SetUseVertexColors(true); mat.SetDoubleSided(true); mat.SetCastShadow(false);
+        mat.userBlendMode=wi::enums::BLENDMODE_ALPHA;
+        mat.SetRoughness(1); mat.SetReflectance(.02f);
+        mat.userdata.x=0x5354524du; // STRM
+        // Under a name of its own: cars stand on everything that is called a village.
+        auto put=[&](Mesh &m) {
+            if(m.indices.empty()) return;
+            m.SetQuantizedPositionsDisabled(true); m.SetDoubleSided(true);
+            m.subsets.resize(1);
+            m.subsets[0].materialID=stream;
+            m.subsets[0].indexCount=uint32_t(m.indices.size());
+            const Entity id=s.Entity_CreateMesh("Stream");
+            auto &mesh=*s.meshes.GetComponent(id);
+            mesh=std::move(m);
+            mesh.CreateRenderData();
+            auto &o=*s.objects.GetComponent(s.Entity_CreateObject("Stream"));
+            o.meshID=id;
+            o.SetCastShadow(false);
+            m={};
+        };
         Mesh m;
-        constexpr float half=8.6f;
-        constexpr int across=4;
-        auto corner=[&](size_t i,int k) {
-            const P a=p[i?i-1:0],b=p[std::min(i+1,p.size()-1)];
-            const float l=hypotf(b.x-a.x,b.z-a.z),side=half*(2.f*k/across-1);
-            return P{p[i].x+(b.z-a.z)/l*side,p[i].y,p[i].z-(b.x-a.x)/l*side};
-        };
-        auto flow=[&](size_t i) {
-            const P a=p[i>2?i-3:0],b=p[std::min(i+3,p.size()-1)];
-            const float l=hypotf(b.x-a.x,b.z-a.z);
-            return P{.5f+.5f*(b.x-a.x)/l,.5f+.5f*(b.z-a.z)/l,std::clamp((a.y-b.y)/l*2.6f,0.f,1.f)};
-        };
-        for(size_t i=0;i+1<p.size();i++) for(int k=0;k<across;k++) {
-            Circuit::quad(m,corner(i,k),corner(i,k+1),corner(i+1,k),corner(i+1,k+1),{1,1,1});
-            const size_t from=m.vertex_positions.size()-4;
-            for(int q=0;q<4;q++) {
-                m.vertex_normals[from+q]={0,1,0};
-                m.vertex_uvset_0[from+q]={2.f*(k+q%2)/across-1,0};
-                m.vertex_colors[from+q]=wi::Color::fromFloat3(flow(i+q/2)).rgba;
+        // In pieces, so that only those in sight are drawn.
+        constexpr size_t part=90;
+        std::vector<float> run(rows.size());
+        for(size_t i=1;i<rows.size();i++) run[i]=run[i-1]+hypotf(rows[i].at.x-rows[i-1].at.x,rows[i].at.z-rows[i-1].at.z);
+        for(size_t first=0;first+1<rows.size();first+=part) {
+            const size_t last=std::min(first+part,rows.size()-1);
+            for(size_t i=first;i<=last;i++) {
+                const auto &r=rows[i];
+                const float steep=1/sqrtf(1+r.fall*r.fall);
+                for(int k=0;k<across;k++) {
+                    const float side=r.wide*(2.f*k/(across-1)-1);
+                    m.vertex_positions.push_back({r.at.x+r.dz*side+r.dx*r.slip[k],r.at.y,r.at.z-r.dx*side+r.dz*r.slip[k]});
+                    m.vertex_normals.push_back({r.dx*r.fall*steep,steep,r.dz*r.fall*steep});
+                    m.vertex_uvset_0.push_back({r.deep[k],r.foam[k]});
+                    m.vertex_uvset_1.push_back({run[i]+r.slip[k],side});
+                    m.vertex_colors.push_back(wi::Color::fromFloat3({.5f+.5f*r.dx,.5f+.5f*r.dz,std::clamp(r.fall*4.5f,0.f,1.f)}).rgba);
+                }
             }
+            for(size_t i=first;i<last;i++) for(int k=0;k+1<across;k++) {
+                // Where the land stands above the water on all sides there is nothing to draw.
+                const auto &a=rows[i],&b=rows[i+1];
+                if(std::max({a.deep[k],a.deep[k+1],b.deep[k],b.deep[k+1]})<-.02f) continue;
+                const uint32_t v=uint32_t((i-first)*across+k);
+                for(uint32_t q:{v,v+across,v+1,v+1,v+across,v+across+1}) m.indices.push_back(q);
+            }
+            put(m);
         }
         for(auto &b:pools) {
             auto at=[&](float u,float v) {return P{b.at.x+b.way.x*u-b.way.z*v,b.at.y,b.at.z+b.way.z*u+b.way.x*v};};
             Circuit::quad(m,at(-b.half,-b.deep),at(b.half,-b.deep),at(-b.half,b.deep),at(b.half,b.deep),{.5f,.5f,0});
-            for(int q=0;q<4;q++) {m.vertex_normals[m.vertex_normals.size()-4+q]={0,1,0}; m.vertex_uvset_0[m.vertex_uvset_0.size()-4+q]={0,0};}
+            for(int q=0;q<4;q++) m.vertex_uvset_1.push_back({q&1?2*b.half:0,q&2?2*b.deep:0});
+            for(int q=0;q<4;q++) {m.vertex_normals[m.vertex_normals.size()-4+q]={0,1,0}; m.vertex_uvset_0[m.vertex_uvset_0.size()-4+q]={-9,0};}
         }
-        stream=s.Entity_CreateMaterial("Mountain stream");
-        auto &mat=*s.materials.GetComponent(stream);
-        Circuit::map(mat,wi::scene::MaterialComponent::BASECOLORMAP,"gravel_stones_Diffuse.jpg");
-        mat.SetUseVertexColors(true); mat.SetDoubleSided(true);
-        mat.SetRoughness(1); mat.SetReflectance(.02f);
-        mat.userdata.x=0x5354524du; // STRM
-        Scenery::shaded.push_back(stream);
-        m.SetQuantizedPositionsDisabled(true); m.SetDoubleSided(true);
-        m.subsets.resize(1);
-        m.subsets[0].materialID=stream;
-        m.subsets[0].indexCount=uint32_t(m.indices.size());
-        // Under a name of its own: cars stand on everything that is called a village.
-        const Entity id=s.Entity_CreateMesh("Stream");
-        auto &mesh=*s.meshes.GetComponent(id);
-        mesh=std::move(m);
-        mesh.CreateRenderData();
-        auto &o=*s.objects.GetComponent(s.Entity_CreateObject("Stream"));
-        o.meshID=id;
-        o.cascadeMask=~0u;
+        put(m);
     }
 };
 }

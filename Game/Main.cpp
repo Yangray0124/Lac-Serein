@@ -398,7 +398,7 @@ struct Viewer final : runtime::View
         sectors.create(*scene,terrain,alps?transit.anchors(route.line):route.line);
         pictures.wait();
         stage("land");
-        if (terrain.peak != 1000.f)
+        if (alps && terrain.peak != 1000.f)
             throw std::runtime_error("Expected summit at 1000 m");
         layers.bind(*scene->materials.GetComponent(terrain.materialID),
             {"Surfaces/rock_face_03","Surfaces/aerial_grass_rock","Surfaces/gravelly_sand","Surfaces/snow_02"}, true);

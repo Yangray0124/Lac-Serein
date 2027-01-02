@@ -88,7 +88,7 @@ def plant(folder: Path) -> None:
     lane=np.fromfile(folder/'Circuit.bin','<f4').reshape(-1,3)
     fits&=~transit.blocked(flat.astype(float),lane,1)
     out=out[fits]
-    if not 4000<len(out)<40000 or not np.isfinite(out).all():
+    if not 4000<len(out)<45000 or not np.isfinite(out).all():
         raise ValueError(f'Unexpected shrub count {len(out)}')
     out.tofile(folder/'Shrubs.bin')
     print('Shrub groups',len(chosen),'shrubs',len(out),'pine, alpenrose, willow, berry, fern',np.bincount(out[:,3].astype(int),minlength=5))

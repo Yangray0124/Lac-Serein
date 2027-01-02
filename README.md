@@ -1,6 +1,6 @@
 # Lac Serein
 
-Two fictional mountain circuits for Windows x64, to look around or to race on: Lac Serein, 9.57 km around a Swiss lake, and Momiji Pass, 6.77 km of Japanese mountain road among maples.
+Two fictional mountain circuits for Windows x64, to look around or to race on: Lac Serein, 9.57 km around a Swiss lake, and Momiji Pass, 6.77 km of Japanese mountain road among maples, along a stream and below a snow-capped volcano.
 
 ![Start of a race in front of the grandstand](Media/start.gif)
 

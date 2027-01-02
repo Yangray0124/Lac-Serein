@@ -27,7 +27,14 @@ ASPHALT, VERGE, BENCH = 5., 5.85, 7.3
 STREAM = [(1700, 1900), (1480, 1500), (1250, 1150), (1090, 820), (930, 500), (820, 300), (735, 215), (655, 140), (602, 62), (592, -20), (575, -90),
           (535, -210), (500, -345), (515, -460), (545, -600), (440, -730), (250, -800), (0, -805), (-280, -795), (-560, -830), (-900, -960),
           (-1400, -1120), (-1900, -1210), (-2480, -1260)]
-DEPTH, CHANNEL = 13., 7.5      # Road above the water where they meet, half width of the bed.
+DEPTH, CHANNEL = 13., 7.5      # Road above the water where they meet, half width of the bed there.
+# Height of the banks below the last bridge, where the stream leaves the road and passes under the village: x, z, height.
+FALLS = [(515, -460, 45.), (545, -600, 38.), (440, -730, 32.), (250, -800, 28.5), (-560, -830, 23.)]
+# Height of the source, and of the water 110 m before the first bridge above that bridge. The valley above is as flat as rain makes it there. If it
+# were steeper, side streams would cut deeper than the stream itself and leave it on a ridge.
+SOURCE, RUSH = 176., 11.8
+# One row of stream() for every metre and a quarter.
+PACE = 1.25
 START = 262.
 SECTORS = (2460., 4620.)
 # What stands beside the road: kind, metres along the road, side (1 right, -1 left), half length along the road, half depth, metres from the middle
@@ -114,25 +121,96 @@ def stream(road: Field) -> Field:
     return KEPT[key]
 
 
+def wander(at: Field, every: float, rng: np.random.Generator) -> Field:
+    """Smooth random curve between -1 and 1 with a new value after every so many metres."""
+    knots = np.arange(-2*every, at[-1]+3*every, every)
+    return np.clip(CubicSpline(knots, rng.uniform(-1, 1, len(knots)))(at), -1, 1)
+
+
 def flow(road: Field) -> Field:
+    """Rows of x, water level, z, half width of the bed, level where the banks begin, and the shape of the bed: where between -1 and 1 the water is
+    deepest, the share of the bed that is under water, the depth, and how much of a rapid it is. Still pools and rapids take turns."""
+    rng = np.random.default_rng(411)
     knots = np.array(STREAM, float)
     t = np.r_[0, np.cumsum(np.hypot(*np.diff(knots, axis=0).T))]
-    curve = CubicSpline(t, knots)
-    fine = curve(np.linspace(0, t[-1], 8001))
-    run = np.r_[0, np.cumsum(np.hypot(*np.diff(fine, axis=0).T))]
-    at = np.arange(0, run[-1], 3.)
-    p = np.column_stack([np.interp(at, run, fine[:, k]) for k in (0, 1)])
+    fine = CubicSpline(t, knots)(np.linspace(0, t[-1], 12001))
+
+    def paces(line: Field) -> tuple[Field, Field]:
+        run = np.r_[0, np.cumsum(np.hypot(*np.diff(line, axis=0).T))]
+        at = np.arange(0, run[-1], PACE)
+        return at, np.column_stack([np.interp(at, run, line[:, k]) for k in (0, 1)])
+    way = cKDTree(road[:, ::2])
+    at, p = paces(fine)
+    # It winds a little, except under the bridges.
+    ahead = np.gradient(p, axis=0)
+    ahead /= np.linalg.norm(ahead, axis=1, keepdims=True)
+    swing = (6*wander(at, 62, rng)+2.6*wander(at, 27, rng))*ease((way.query(p)[0]-26)/30)
+    at, p = paces(p+np.column_stack((ahead[:, 1], -ahead[:, 0]))*swing[:, None])
     # Near the road the height of the road sets the level. Between the crossings the water falls evenly.
-    away, k = cKDTree(road[:, ::2]).query(p)
-    dips = [i for i in range(1, len(p)-1) if away[i] < 4 and away[i] <= away[max(0, i-20):i+21].min()]
-    marks = [(0., 330.)]
+    away, k = way.query(p)
+    dips = [i for i in range(1, len(p)-1) if away[i] < 4 and away[i] <= away[max(0, i-48):i+49].min()]
+    marks = [(0., SOURCE)]
     for i in dips:
         level = road[k[i], 1]-DEPTH
         if level < marks[-1][1]-1:
+            if len(marks) == 1:
+                marks.append((at[i]-110, level+RUSH))
             marks.append((at[i], level))
-    marks += [(float(at[np.argmin(np.hypot(p[:, 0]+560, p[:, 1]+830))]), 24.), (at[-1], 15.)]
-    level = np.interp(at, *np.array(marks).T)
-    return np.column_stack((p[:, 0], gaussian_filter1d(level, 12, mode='nearest'), p[:, 1]))
+    for x, z, level in FALLS:
+        marks.append((float(at[np.argmin(np.hypot(p[:, 0]-x, p[:, 1]-z))]), level))
+    marks.append((at[-1], 14.))
+    places, heights = np.array(marks).T
+    if (np.diff(places) <= 0).any() or (np.diff(heights) >= 0).any():
+        raise ValueError('The stream would flow uphill')
+    rim = gaussian_filter1d(np.interp(at, places, heights), 36/PACE, mode='nearest')
+    # Pools of ten to twenty metres with a short rapid after each. Where the valley is flat, both are longer.
+    steep = -np.gradient(gaussian_filter1d(rim, 40/PACE, mode='nearest'), PACE)
+    rapid = np.zeros(len(at))
+    here = 0.
+    while here < at[-1]:
+        size = 2-ease((steep[int(here/PACE)]-.02)/.06)
+        pool, drop = rng.uniform(9, 21)*size, rng.uniform(4, 9)*size
+        rapid[(at >= here+pool) & (at < here+pool+drop)] = 1
+        here += pool+drop
+    rapid = gaussian_filter1d(rapid, 2.7/PACE)
+    share = np.r_[0, np.cumsum(.15+.85*rapid)]
+    share = (share[:-1]+share[1:])/2
+    level = gaussian_filter1d(np.interp(share, np.interp(places, at, share), heights), 2.2/PACE, mode='nearest')
+    level = np.minimum(level-.9, rim-.25)
+    wide = CHANNEL+2.1*wander(at, 41, rng)*ease((away-14)/25)
+    wide *= .22+.78*ease(at/700)
+    deep = (1.45-1.0*rapid)*(.55+.45*wide/CHANNEL)*(1+.25*wander(at, 23, rng))
+    return np.column_stack((p[:, 0], level, p[:, 1], wide, rim, .36*wander(at, 47, rng), .84-.16*rapid+.12*wander(at, 33, rng), deep, rapid))
+
+
+ROUGH: dict[float, Field] = {}
+
+
+def rough(x: Field, z: Field, scale: float) -> Field:
+    """The same uneven ground for everybody who asks, between -1 and 1."""
+    if scale not in ROUGH:
+        k = int(SPAN/scale)+8
+        ROUGH[scale] = np.random.default_rng(int(scale*100)).uniform(-1, 1, (k, k))
+    return map_coordinates(ROUGH[scale], [(SPAN/2-z)/scale+3, (x+SPAN/2)/scale+3], order=1, mode='nearest')
+
+
+def bed(side: Field, x: Field, z: Field, rows: Field) -> Field:
+    """Height of the ground above the water, from -1 at the left edge of the bed to 1 at the right one. Gravel banks lie on the shallow side."""
+    half, middle, share, deep, rapid = rows[:, 3], rows[:, 5], rows[:, 6], rows[:, 7], rows[:, 8]
+    q = np.abs(side-middle)/share
+    lie = np.where(q < 1, -deep*(1-q*q), np.minimum(.30*(q-1)*share*half, .75))
+    return lie+(.10+.16*rapid)*rough(x, z, 3.1)+.20*rough(x, z, 8.7)*np.minimum(1, .4+q)
+
+
+def beds(q: Field, water: Field, reach: float) -> tuple[NDArray[np.int64], Field, Field, Field]:
+    """Points within reach of the stream: which ones, their row of stream(), the distance from the edge of the bed and the place across it."""
+    away, k = cKDTree(water[:, [0, 2]]).query(q, distance_upper_bound=reach, workers=3)
+    ids = np.flatnonzero(np.isfinite(away))
+    k = k[ids]
+    ahead = np.gradient(water[:, [0, 2]], axis=0)
+    to = q[ids]-water[k][:, [0, 2]]
+    right = np.sign(ahead[k, 1]*to[:, 0]-ahead[k, 0]*to[:, 1])
+    return ids, water[k], away[ids]-water[k, 3], right*away[ids]/water[k, 3]
 
 
 def benches(road: Field) -> Field:
@@ -165,11 +243,15 @@ def shape(x: Field, y: Field, z: Field, road: Field, water: Field) -> Field:
     right = ahead[k[ids], 1]*to[:, 0]-ahead[k[ids], 0]*to[:, 1] > 0
     level, out = road[k[ids], 1]-.17, np.maximum(away[ids]-benches(road)[k[ids], right.astype(int)], 0)
     y[ids] = np.clip(y[ids], level-out*.62, level+out*1.05)
-    away, k = cKDTree(water[:, ::2]).query(q, distance_upper_bound=90, workers=3)
-    ids = np.flatnonzero(np.isfinite(away))
-    level, out = water[k[ids], 1], away[ids]-CHANNEL
-    bank = np.where(out < 0, level-.5-.9*ease(-out/CHANNEL*1.6), level-.5+np.maximum(out, 0)*.9+.8*ease(out/2.5))
-    y[ids] = np.minimum(y[ids], bank)
+    ids, rows, out, side = beds(q, water, 100)
+    px, pz = q[ids].T
+    inside = bed(np.clip(side, -1, 1), px, pz, rows)+rows[:, 1]
+    beyond = np.maximum(out, 0)
+    wall = rows[:, 4]-.5+beyond*.9+.8*ease(out/2.5)
+    # The gorge, and above all: water never stands higher than the land beside it.
+    y[ids] = np.minimum(y[ids], np.minimum(wall, inside+beyond*1.5))
+    bank = np.where(out < 0, inside, np.maximum(inside, rows[:, 1]+.45)+np.minimum(beyond, 16)*.05-np.maximum(beyond-16, 0)*.5)
+    y[ids] = np.maximum(y[ids], bank)
     return y
 
 
@@ -242,15 +324,20 @@ def courts(road: Field) -> list[Site]:
 
 def blocked(q: Field, road: Field, margin: float, h: Field | None = None) -> Flags:
     """Places that must stay free of plants and rocks."""
-    out = cKDTree(stream(road)[:, ::2]).query(q, distance_upper_bound=CHANNEL+margin+1, workers=3)[0] < CHANNEL+margin-1
+    out = np.zeros(len(q), bool)
+    ids, _, gap, _ = beds(q, stream(road), margin+14)
+    out[ids] = gap < margin-1
     for pad in places(road):
         out |= outside(q, pad) < margin+.8
     return out | paved(q, road, margin)
 
 
 def bare(q: Field, ground: Field, road: Field) -> Flags:
-    """Bed of the stream and paving, where no grass grows."""
-    out = cKDTree(stream(road)[:, ::2]).query(q, distance_upper_bound=CHANNEL+2, workers=3)[0] < CHANNEL+.6
+    """Deep water and paving, where neither grass nor loose stones lie."""
+    out = np.zeros(len(q), bool)
+    ids, rows, gap, side = beds(q, stream(road), 14)
+    px, pz = q[ids].T
+    out[ids] = (gap < 0) & (bed(np.clip(side, -1, 1), px, pz, rows) < -.55)
     for pad in places(road):
         out |= outside(q, pad) < .2
     return out | paved(q, road)
