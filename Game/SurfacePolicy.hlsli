@@ -165,6 +165,77 @@ bool charted=all(abs(surface.P.xz)<2495) && !rtInside;
         surface.emissiveColor+=surface.baseColor.rgb*lit*step(.001,rtMood.z)*float3(1,.62,.30)*5.2;
     }
 }
+[branch] if(material.userdata.x==0x43524942u) {
+    // Concrete that has held a slope for decades, see Game/Cribs.h. q counts metres along the road and up the slope.
+    const float tall=input.color.b, rust=input.color.g, close_=1-smoothstep(35,120,dist), rise=normalize(input.nor).y;
+    const bool level=input.color.r>.5;
+    const float tone=saturate((input.color.r-(level?.54:.06))/.40);
+    const float2 q=uvsets.zw;
+    const float grain=lerp(1,dot(material.textures[BASECOLORMAP].Sample(sampler_objectshader,uvsets.xyxy).rgb,float3(.30,.55,.15))/.245,.9);
+    const float broad=.6*rtNoise(q*float2(.23,.37)+3)+.4*rtNoise(q*float2(.95,1.2)+17);
+    float speck=.5, thread=.5, fleck=.5;
+    [branch] if(close_>0) {
+        speck=lerp(.5,rtNoise(q*23+5),close_);
+        fleck=lerp(.5,rtNoise(q*7.3+7),close_);
+        thread=lerp(.5,rtNoise(float2(q.x*13.7,q.y*1.3+5)),close_);
+    }
+    // Some stretches of the wall lie in the shade of the wood and never dry.
+    const float wet=rtNoise(float2(q.x*.043,q.y*.07+3))-.5, damp=.52*rtNoise(q*.83+41)+.27*rtNoise(q*2.9+13)+.21*fleck;
+    const float3 moss=lerp(float3(.046,.056,.012),float3(.138,.146,.026),.55*speck+.45*fleck)*(.60+.45*grain);
+    float cushion=0;
+    [branch] if(input.color.r<.02 && rust>.5) {
+        // Ferns, some of them already turning.
+        const float turn=smoothstep(.56,.74,rtNoise(q*1.7+53));
+        surface.baseColor.rgb=lerp(float3(.045,.078,.018),float3(.155,.225,.046),tall)*lerp(1,float3(1.9,1.10,.8),turn);
+        // From the road one looks at the undersides, which the engine turns away from the sky. Thin leaves are as bright below as above.
+        // They must not shine: seen from behind such a surface would mirror the sky.
+        surfaceMap=float4(1,1,0,0);
+        surface.N=normalize(input.nor)*(input.nor.y<0?-1:1);
+        surface.N=normalize(surface.N-surface.V*min(dot(surface.N,surface.V)-.05,0));
+    } else [branch] if(input.color.r<.02) {
+        // Earth, moss and the leaves of this autumn.
+        surface.baseColor.rgb=lerp(float3(.040,.030,.021),float3(.092,.071,.048),.5*broad+.5*speck)*grain;
+        surface.baseColor.rgb=lerp(surface.baseColor.rgb,moss*.75,smoothstep(.52,.66,damp+.3*wet)*.8);
+        [branch] if(close_>0) {
+            [unroll] for(int k=0;k<2;++k) {
+                const float2 place=q*(k?11.3:15.7)+k*float2(5.3,2.9), id=floor(place);
+                const float2 off=frac(place)-.5-.34*(float2(rtNoise(id*3.17+5),rtNoise(id*5.71+2))-.5);
+                const float luck=rtNoise(id*7.31+11), turn=luck*40;
+                const float2 lie=float2(off.x*cos(turn)-off.y*sin(turn),(off.x*sin(turn)+off.y*cos(turn))*1.7);
+                const float3 leaf=lerp(float3(.105,.058,.028),RT_FOLIAGE(.34+.34*rtNoise(id*2.3+61)),step(.52,rtNoise(id*4.9+31)));
+                surface.baseColor.rgb=lerp(surface.baseColor.rgb,leaf*(.70+.5*grain),(1-smoothstep(.25,.33,length(lie)))*step(.50,luck)*close_*.9);
+            }
+        }
+    } else [branch] if(rust>.95) {
+        // Plate and nut, once galvanised.
+        surface.baseColor.rgb=lerp(float3(.155,.153,.148),lerp(float3(.045,.026,.018),float3(.105,.052,.027),speck),smoothstep(.28,.52,.5*broad+.5*rtNoise(q*17+9)));
+        surfaceMap.g=.80;
+    } else {
+        // Rain draws a dark film down from every crown and crossing. Faces that look down the slope stay damp and turn nearly black.
+        const float streak=.60*rtNoise(float2(q.x*3.1,q.y*.55+1))+.40*thread;
+        surface.baseColor.rgb=lerp(float3(.176,.163,.142),float3(.262,.248,.220),tone)*lerp(.72,1.20,broad)*grain;
+        const float film=smoothstep(.34,.72,.52*streak+.48*broad+.10*wet);
+        surface.baseColor.rgb*=lerp(1,float3(.40,.385,.355),film*(rise<.05?.28:.80));
+        surface.baseColor.rgb*=lerp(1,float3(.86,.84,.80),smoothstep(.05,-.45,rise));
+        // Lime that water has washed out of cracks.
+        surface.baseColor.rgb=lerp(surface.baseColor.rgb,float3(.40,.39,.36)*grain,smoothstep(.68,.84,rtNoise(float2(q.x*4.1+9,q.y*.7+31)))*(1-film)*step(tall,.9)*.40);
+        // Hair cracks, old brown growth on the upright beams, rust below the bolts, splashed earth at the foot.
+        [branch] if(close_>0) {
+            const float crack=abs(rtNoise(q*float2(1.3,1.9)+.05*fleck+23)-.5);
+            surface.baseColor.rgb*=1-.42*close_*(1-smoothstep(.002,.008,crack))*smoothstep(.46,.60,broad);
+            surface.baseColor.rgb=lerp(surface.baseColor.rgb,float3(.118,.072,.034)*(.6+.5*grain),smoothstep(.58,.70,.6*rtNoise(q*5.3+83)+.4*fleck)*close_*(level?.2:.45));
+        }
+        surface.baseColor.rgb=lerp(surface.baseColor.rgb,float3(.120,.064,.032)*grain,saturate(rust*1.5)*smoothstep(.42,.70,.65*thread+.35*streak)*.70);
+        surface.baseColor.rgb=lerp(surface.baseColor.rgb,float3(.070,.055,.037)*grain,(1-smoothstep(.0,.50,tall+.45*(broad-.5)))*.70);
+        // Moss covers whatever looks at the sky. Beams along the road hold the water and carry it nearly everywhere, upright ones in patches.
+        cushion=smoothstep(.525,.575,damp+(level?.065:-.045)+.36*wet+.20*(speck-.5))*smoothstep(-.10,.42,rise);
+        surface.baseColor.rgb=lerp(surface.baseColor.rgb,moss*lerp(.62,1.08,smoothstep(.2,1,cushion)),cushion*.93);
+    }
+    surfaceMap.r*=lerp(.55,1,smoothstep(0,.7,tall));
+    surface.baseColor.rgb*=1-.38*rtMood.x;
+    surfaceMap.g=saturate(surfaceMap.g)*lerp(1,lerp(.55,.85,cushion),rtMood.x);
+    surfaceMap.a*=.4;
+}
 #endif
 [branch] if(material.userdata.x==0x434f4e43u) {
     // Rain runs down the face, so streaks keep their place along the wall however far it leans.

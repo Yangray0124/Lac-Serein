@@ -1,5 +1,5 @@
 # Give cars the surfaces of Game/Bodywork.hlsli and the motion blur of Game/Blur.hlsli. Only the shader copies in Build are changed.
-foreach(file Surround Bodywork Blur Focus Brook)
+foreach(file Surround Bodywork Blur Focus Brook Sunward)
     file(COPY "${game}/${file}.hlsli" DESTINATION "${dir}")
 endforeach()
 function(swap file count from to)
@@ -98,9 +98,26 @@ swap(emittedparticlePS_soft.hlsl 1 "	opacity = saturate(opacity);" "	if (materia
 	opacity = saturate(opacity);
 	if (opacity < 0.003)
 		return 0;")
+# The shadow of a car begins at its wheels, see Sunward.hlsli.
+swap(objectHF.hlsli 1 "	Out.pos = mul(camera.view_projection, Out.pos);" "	Out.pos = mul(camera.view_projection, Out.pos);
+#if defined(OBJECTSHADER_LAYOUT_SHADOW) || defined(OBJECTSHADER_LAYOUT_SHADOW_TEX)
+	[branch]
+	if ((material.userdata.x & 0xffffff00u) == 0x43415200u)
+		Out.pos.z = rtSunward(Out.pos, camera.view_projection);
+#endif")
+swap(shadowHF.hlsli 1 "#include \"globals.hlsli\"" "#include \"globals.hlsli\"\n#include \"Sunward.hlsli\"")
+swap(lightingHF.hlsli 1 "shadow_2D(light, shadow_pos.z, shadow_uv.xy, best_cascade, surface.pixel)" "shadow_2D(light, shadow_pos.z + rtNearer * rtSunStep, shadow_uv.xy, best_cascade, surface.pixel)")
+swap(lightingHF.hlsli 1 "shadow_2D(light, shadow_pos.z, shadow_uv.xy, fallback_cascade, surface.pixel)" "shadow_2D(light, shadow_pos.z + rtNearer * rtSunStep, shadow_uv.xy, fallback_cascade, surface.pixel)")
+swap(lightingHF.hlsli 2 "			shadow_pos.xyz /= shadow_pos.w;" "			[branch]
+			if (rtNearer > 0)
+				shadow_pos.z = rtSunward(shadow_pos, load_entitymatrix(light.GetMatrixIndex() + 0));
+			shadow_pos.xyz /= shadow_pos.w;")
 foreach(file motionblurCS temporalaaCS)
     swap(${file}.hlsl 1 "#include \"globals.hlsli\"" "#include \"globals.hlsli\"\n#include \"Focus.hlsli\"")
 endforeach()
+# Dust close to a car takes the same step as the car, or the car would seem to stand between it and the sun.
+swap(emittedparticlePS_soft.hlsl 1 "	float3 pos3D = input.GetPos3D();" "	float3 pos3D = input.GetPos3D();
+	rtNearer = 1;")
 # The engine looks at every pixel for water in front of the lens. High above the lake there is none.
 swap(underwaterCS.hlsl 1 "	float2 uv = (DTid.xy + 0.5f) * postprocess.resolution_rcp;" "	[branch]
 	if (GetCamera().position.y > GetWeather().ocean.water_height + 6)

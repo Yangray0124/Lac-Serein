@@ -310,7 +310,7 @@ struct Vegetation {
         load(s);
         auto grow=[&](const char *name,bool orchard,bool check) {
             for(auto p:points(name)) {
-                if(check && occupied(p)) continue;
+                if((check && occupied(p)) || Carpentry::barred(p.x,p.z,.55f)) continue;
                 float room=orchard?4.8f:30.f;
                 // Crowns stay clear of the 6.85 m wide half of the road. In the maple wood they may reach over its edge.
                 const float clear=Map::alps()?8.4f:7.f-Track::slim;

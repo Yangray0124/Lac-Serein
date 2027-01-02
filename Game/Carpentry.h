@@ -291,6 +291,16 @@ struct Carpentry {
     // Places where no grass may grow because a builder has laid a floor: middle, direction of u, half length and half depth.
     struct Floor { P at,way; float half,deep; };
     static inline std::vector<Floor> floors;
+    // Beams that lie on a slope, in groups that belong together. No tree may stand in one.
+    struct Bars { P low{9e9f,0,9e9f},high{-9e9f,0,-9e9f}; std::vector<std::array<P,2>> list; };
+    static inline std::vector<Bars> bars;
+    static bool barred(float x,float z,float room) {
+        for(auto &g:bars) if(x>g.low.x-room && x<g.high.x+room && z>g.low.z-room && z<g.high.z+room) for(auto &[a,b]:g.list) {
+            const float dx=b.x-a.x,dz=b.z-a.z,t=std::clamp(((x-a.x)*dx+(z-a.z)*dz)/std::max(dx*dx+dz*dz,1e-6f),0.f,1.f);
+            if(hypotf(x-a.x-dx*t,z-a.z-dz*t)<room) return true;
+        }
+        return false;
+    }
     // A modelled thing on the ground beside a building. It is left out where the slope is too far off.
     static void setDown(const Frame &f,const char *model,float u,float v,float fu,float fv,float scale=1) {
         const P p=f.pt(u,0,v);

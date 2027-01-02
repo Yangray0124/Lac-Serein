@@ -1,5 +1,6 @@
 #pragma once
 #include "Kit.h"
+#include "Cribs.h"
 
 namespace alpine {
 // What people have built on the maple pass: the street of a hot-spring village, red bridges over the gorge, the tea house at the top,
@@ -586,12 +587,12 @@ struct Momiji {
             last=next;
         }
         bends(route,m,parts);
-        frames(world,route);
         auto flat=s.Entity_CreateMaterial("Maple pass");
         Circuit::finish(*s.materials.GetComponent(flat),.80f);
         Scenery::shaded.push_back(flat);
         Scenery::furnish(s,m,flat,parts,1.25f);
         Sectors{}.split(s,m,280,false);
+        Cribs{}.create(s,route);
         signs=s.Entity_CreateMaterial("Signs");
         auto &mat=*s.materials.GetComponent(signs);
         Circuit::map(mat,wi::scene::MaterialComponent::BASECOLORMAP,"Signs.png");
@@ -818,42 +819,6 @@ struct Momiji {
         sign(32,-7.4f,SignRoute,.85f);
         sign(645,-7.4f,SignSlow,.80f);
         sign(3052,-7.4f,SignPass,1.15f);
-    }
-    // A grid of concrete beams holds steep cuttings beside the road. The grid follows the ground.
-    void frames(const Frame &w,const Circuit &route) {
-        const size_t count=route.line.size();
-        constexpr float near_=8.3f,pitch=2.05f;
-        constexpr int rows=5;
-        auto foot=[&](size_t i,float side) {P p=route.at(i,side,0); p.y=Scenery::land(p.x,p.z); return p;};
-        for(float e:{-1.f,1.f}) {
-            bool before=false;
-            std::array<P,rows+1> last{};
-            float next=650;
-            for(size_t i=0;i<count;i++) {
-                if(route.arc[i]<next) continue;
-                next=route.arc[i]+2.25f;
-                std::array<P,rows+1> here;
-                bool steep=!route.above(i) && !route.above((i+12)%count) && !route.above((i+count-12)%count);
-                for(int k=0;k<=rows;k++) here[k]=foot(i,e*(near_+pitch*.78f*k));
-                // Only where the whole strip climbs, and not too far over the road.
-                steep=steep && here[2].y-here[0].y>1.9f && here[rows].y-here[2].y>2.0f && here[0].y-route.line[i].y>-.5f;
-                const P t=route.right[i];
-                const P n=Scenery::unit({-e*t.x*(here[rows].y-here[0].y)/(pitch*.78f*rows),1,-e*t.z*(here[rows].y-here[0].y)/(pitch*.78f*rows)});
-                auto lift=[&](P p) {return Scenery::sum(p,n,.10f);};
-                if(steep && before) for(int k=0;k<=rows;k++) {
-                    const P a=lift(last[k]),b=lift(here[k]);
-                    if(hypotf(a.x-b.x,a.z-b.z)>4.5f) continue;
-                    const P d=Scenery::unit(Scenery::sum(b,a,-1)),side=Scenery::unit(Scenery::cross(d,n));
-                    Scenery::beam(w,a,b,{side.x*.17f,side.y*.17f,side.z*.17f},{n.x*.19f,n.y*.19f,n.z*.19f},{1,1,1},Scenery::Concrete,false);
-                }
-                if(steep) for(int k=0;k<rows;k++) {
-                    const P a=lift(here[k]),b=lift(here[k+1]);
-                    const P d=Scenery::unit(Scenery::sum(b,a,-1)),side=Scenery::unit(Scenery::cross(d,n)),up=Scenery::unit(Scenery::cross(side,d));
-                    Scenery::beam(w,a,b,{side.x*.17f,side.y*.17f,side.z*.17f},{up.x*.19f,up.y*.19f,up.z*.19f},{1,1,1},Scenery::Concrete,k==rows-1);
-                }
-                before=steep; last=here;
-            }
-        }
     }
     // Steam over the warm water and smoke from the boiler.
     static void steam(Scene &s,P at,P span,float size,float count,float rise,float alpha) {

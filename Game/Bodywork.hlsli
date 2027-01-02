@@ -2,6 +2,7 @@
 // Everything is drawn in the axes of the moving part: +x right, +y up, +z nose, metres. Tools/car.py lists the finishes.
 #if (defined(CLEARCOAT) || defined(TERRAINBLENDED) || defined(ENVMAPRENDERING)) && !defined(PREPASS) && !defined(DEPTHONLY) && defined(OBJECTSHADER_USE_INSTANCEINDEX) && defined(OBJECTSHADER_USE_UVSETS) && defined(OBJECTSHADER_USE_NORMAL)
 [branch] if((material.userdata.x & 0xffffff00u)==0x43415200u) {
+    rtNearer=1;
     const uint finish=material.userdata.x & 0xffu;
     const float4x4 frame=(float4x4)meshinstance.transformRaw.GetMatrix();
     const float3x3 turn=(float3x3)frame;
@@ -241,5 +242,20 @@
     }
     rtLandBase=float4(rtRoomRay(here,back,.62*saturate(surfaceMap.g*material.GetRoughness()))*open_,1);
     rtLandCoat=float4(rtRoomRay(here,rtRoomTurn(reflect(-surface.V,normalize(surface.N+rtCoatBend))),.006+.2*rtCoatDirt),1);
+}
+#endif
+#if defined(UNLIT) && defined(TRANSPARENT) && !defined(ENVMAPRENDERING) && !defined(PREPASS) && !defined(DEPTHONLY) && defined(OBJECTSHADER_USE_INSTANCEINDEX) && defined(OBJECTSHADER_USE_UVSETS) && defined(OBJECTSHADER_USE_COLOR)
+// The soft shade below a car, a sheet that Game/Car.h lays 5 cm above the road to clear the paint on it. Seen from behind, a shade at that height
+// would lie well beside its place, and the foot of every tyre would stand on light ground. So this looks up the place of the road
+// that is seen through the sheet, and asks how dark it is there. Upwards on the tyre it fades out before the sheet cuts through the rubber.
+[branch] if(material.userdata.x==0x53484144u) {
+    const float4x4 sheet=(float4x4)meshinstance.transformRaw.GetMatrix();
+    const float3 road=reconstruct_position(ScreenCoord,texture_depth[uint2(input.pos.xy)]);
+    const float3 at=mul(road-float3(sheet[0].w,sheet[1].w,sheet[2].w),(float3x3)sheet);
+    // SHADE in Tools/car.py: metres across and along that the picture covers.
+    const float2 uv=float2(at.x/3.2+.5,.5-at.z/6.4);
+    const float wide=2*dist/(abs(GetCamera().projection[1][1])*GetCamera().internal_resolution.y);
+    const float dark=material.textures[BASECOLORMAP].SampleLevel(sampler_linear_clamp,uv.xyxy,max(0,log2(wide/.025))).a;
+    surface.baseColor.a=input.color.a*dark*all(uv==saturate(uv))*smoothstep(-.40,-.15,at.y)*smoothstep(0,.028,-at.y);
 }
 #endif

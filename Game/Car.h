@@ -197,9 +197,11 @@ struct Garage {
         Circuit::map(mat,Mat::BASECOLORMAP,"Car_shade.dds");
         mat.SetBaseColor({0,0,0,1});
         mat.SetDoubleSided(true);
+        mat.userdata.x=0x53484144;
         shade=s.Entity_CreateMesh("Shade below cars");
         auto &m=*s.meshes.GetComponent(shade);
-        constexpr float w=1.6f,l=3.2f;
+        // A little larger than what the picture covers, since the road is seen through it at an angle. See the end of Bodywork.hlsli.
+        constexpr float w=1.9f,l=3.6f;
         m.vertex_positions={{-w,0,l},{w,0,l},{-w,0,-l},{w,0,-l}};
         m.vertex_normals.assign(4,{0,1,0});
         m.vertex_uvset_0={{0,0},{1,0},{0,1},{1,1}};
@@ -286,7 +288,7 @@ struct Garage {
             below.color.w=std::max(p.rest,.01f);
             auto &tr=*s.transforms.GetComponent(cars[index].ground);
             XMStoreFloat4(&tr.rotation_local,road);
-            XMStoreFloat3(&tr.translation_local,at+XMVector3Rotate(XMVectorSet(0,.026f,0,0),road));
+            XMStoreFloat3(&tr.translation_local,at+XMVector3Rotate(XMVectorSet(0,.05f,0,0),road));
             tr.SetDirty();
         }
         for(size_t k=0;k<parts.size();k++) {
@@ -295,7 +297,8 @@ struct Garage {
             const bool sprung=g==Body || g==Helm || g==Driver;
             const XMVECTOR frame=sprung?body:road;
             // The body leans around a point near the road.
-            const XMVECTOR where=at+XMVectorSet(0,sprung?p.heave:0,0,0)+XMVector3Rotate(XMLoadFloat3(&c),frame);
+            // The weight of the car presses the tyres flat below. Eight millimetres make a foot of fifteen centimetres instead of a line.
+            const XMVECTOR where=at+XMVectorSet(0,sprung?p.heave:-.008f,0,0)+XMVector3Rotate(XMLoadFloat3(&c),frame);
             XMVECTOR own=XMQuaternionIdentity();
             if(g==Helm) own=XMQuaternionRotationRollPitchYaw(0,0,-p.angle*7);
             if(g==Driver) own=XMQuaternionRotationRollPitchYaw(-p.nod,p.angle*.45f,p.lean);
