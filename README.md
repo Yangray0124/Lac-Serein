@@ -13,6 +13,8 @@ Two fictional mountain circuits for Windows x64, to look around or to race on: L
 
 All recorded in the game.
 
+![Momiji Pass](Assets/Posters/Momiji.jpg)
+
 ## Play
 
 The short way: open PowerShell from the Start menu and paste this line. It downloads the newest release, unpacks it and puts a shortcut on the desktop. The same line later brings the game up to date and leaves settings, records and replays as they are.
@@ -21,15 +23,15 @@ The short way: open PowerShell from the Start menu and paste this line. It downl
 irm https://raw.githubusercontent.com/Yangray0124/Lac-Serein/main/Tools/install.ps1 | iex
 ```
 
-Or **[download LacSerein.zip](https://github.com/Yangray0124/Lac-Serein/releases/latest/download/LacSerein.zip)**, unpack the whole folder and start `Play.cmd`. Do not take Source code from the [releases](https://github.com/Yangray0124/Lac-Serein/releases), which holds no game to start. Nothing has to be installed. The first start takes a minute or two.
+Or take **LacSerein.zip** (646 MB) from the newest of the **[releases](https://github.com/Yangray0124/Lac-Serein/releases)**, unpack the whole folder and start `Play.cmd`. Do not take Source code from there, which holds no game to start. Nothing has to be installed. The first start takes a minute or two.
 
 It needs Windows 10 or 11, 64 bit, a processor with AVX and F16C, as in most since 2012, and graphics with DirectX 12 and shader model 6. The game looks at the graphics card and chooses one of three qualities. QUALITY in the settings changes it, and `Play in low quality.cmd` starts in the lightest one.
 
 | Quality | Chosen for | RTX 4060 Laptop, 1920 x 1080 |
 | --- | --- | --- |
-| HIGH | 8 GB of graphics memory | about 51 frames a second, 45 at night |
-| MEDIUM | 6 GB | about 70 |
-| LOW | less, and graphics built into the processor | about 125 with 720 lines |
+| HIGH | 8 GB of graphics memory | about 61 frames a second, 50 at night |
+| MEDIUM | 6 GB | about 80 |
+| LOW | less, and graphics built into the processor | about 135 with 720 lines |
 
 LOW has less grass and no reflections in the lake. It looks for the size of the picture that suits the computer, from 1080 lines down to 400, and begins with 720. MEDIUM and LOW are enlarged to the screen by FidelityFX Super Resolution 2. On the graphics built into a Core i9-13900H LOW reaches about 19 frames a second with 720 lines and 23 to 28 once it has chosen its size.
 

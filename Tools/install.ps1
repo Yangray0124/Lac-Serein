@@ -37,9 +37,11 @@ function Install-LacSerein([string]$Folder, [string]$Zip, [string]$Desktop) {
     New-Item -ItemType Directory -Force $parent | Out-Null
     if (-not $Zip) {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        $release = Invoke-RestMethod 'https://api.github.com/repos/Yangray0124/Lac-Serein/releases/latest' -Headers @{ 'User-Agent' = 'installer' }
+        # The newest one comes first. "latest" would leave out test versions.
+        $all = Invoke-RestMethod 'https://api.github.com/repos/Yangray0124/Lac-Serein/releases' -Headers @{ 'User-Agent' = 'installer' }
+        $release = $all | Where-Object { -not $_.draft -and $_.assets.name -contains 'LacSerein.zip' } | Select-Object -First 1
+        if (-not $release) { throw 'No release holds a LacSerein.zip.' }
         $asset = $release.assets | Where-Object { $_.name -eq 'LacSerein.zip' } | Select-Object -First 1
-        if (-not $asset) { throw 'The newest release holds no LacSerein.zip.' }
         $version = $release.tag_name
         if ((Test-Path $exe) -and (Test-Path $mark) -and ((Get-Content $mark -TotalCount 1) -eq $version)) {
             Write-Host "Lac Serein $version is installed already, and there is no newer one."
