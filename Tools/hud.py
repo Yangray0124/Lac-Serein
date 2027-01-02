@@ -243,6 +243,7 @@ def icons() -> dict[str, Image.Image]:
     out['settings'] = make(lambda line, arc, fill: [(line((7, y), (41, y)), arc(x, y, 5, fill=True)) for x, y in ((30, 12), (16, 24), (33, 36))])
     out['race'] = make(lambda line, arc, fill: (line((11, 6), (11, 43)), line((11, 8), (39, 8), (39, 28), (11, 28)),
                                                 [fill((11+7*i, 8+6.7*j), (18+7*i, 8+6.7*j), (18+7*i, 14.7+6.7*j), (11+7*i, 14.7+6.7*j)) for i in range(4) for j in range(3) if (i+j) % 2 == 0]))
+    out['film'] = make(lambda line, arc, fill: (arc(24, 24, 18), fill((19, 15), (34, 24), (19, 33)), line((19, 15), (34, 24), (19, 33), (19, 15))))
     out['tour'] = make(lambda line, arc, fill: (line((4, 38), (18, 13), (26, 27), (31, 19), (44, 38), (4, 38)), line((13.5, 21), (18, 25), (22, 20.5))))
     out['quit'] = make(lambda line, arc, fill: (arc(24, 26, 15, -55, 235), line((24, 7), (24, 24))))
     out['wheel'] = make(lambda line, arc, fill: (arc(24, 24, 17), arc(24, 24, 4.5, fill=True), line((8, 22), (24, 24), (40, 22)), line((24, 24), (24, 40))))

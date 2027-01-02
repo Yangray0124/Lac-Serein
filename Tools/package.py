@@ -14,7 +14,7 @@ FOLDER = 'LacSerein'
 PARTS = ['SereinViewer.exe', 'dxcompiler.dll', 'Serein', 'Momiji', 'Sky', 'Surfaces', 'Vegetation', 'shaders', 'shadercache']
 # Left over from earlier versions, or sources of packed pictures.
 UNUSED = {'Serein/Grass.bin', 'Serein/Sky.hdr', 'Momiji/Boughs.npz', 'Momiji/Ready.txt', 'Momiji/Relief.bin'}
-RUNTIME = ['msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll']
+PROGRAMS = ['SereinViewer.exe', 'dxcompiler.dll']
 PLAY = '@echo off\r\ncd /d "%~dp0"\r\nstart "" SereinViewer.exe dx12 fullscreen{}\r\n'
 NOTES = """LAC SEREIN - ALPINE GRAND PRIX
 
@@ -32,6 +32,10 @@ Needs
 Keys
   Enter race   W S throttle and brake   A D or arrows steer   Space drift   C camera
   V look back   R back to the road   T weather   Esc all keys, settings and the way out
+
+Replays
+  Every race, time trial and free drive is recorded by itself. REPLAYS in the menu shows the last 30 from any side and
+  saves videos to your Videos folder.
 
 Credits
   Wicked Engine by Turanszki Janos, MIT licence, see licence-WickedEngine.txt
@@ -61,9 +65,15 @@ def files() -> dict[str, Path]:
             packed_source = name.startswith('Surfaces/') and file.suffix == '.jpg'
             if file.is_file() and name not in UNUSED and not packed_source:
                 out[name] = file
-    runtime = redistributable()
-    for name in RUNTIME:
-        out[name] = runtime/name
+    # Every part of the C++ runtime that the programs ask for. One that is missing keeps the game from starting on a computer without it.
+    code = b''.join((BUILD/name).read_bytes().lower() for name in PROGRAMS)
+    parts = {file.name.lower(): file for file in redistributable().glob('*.dll')}
+    wanted = {name for name in parts if name.encode() in code}
+    for name in sorted(wanted):
+        code = parts[name].read_bytes().lower()
+        wanted |= {other for other in parts if other.encode() in code}
+    for name in sorted(wanted):
+        out[name] = parts[name]
     engine = ROOT.parent/'Engine/ThirdParty/WickedEngine'
     out['licence-WickedEngine.txt'] = engine/'LICENSE.txt'
     out['licences-of-its-parts.txt'] = engine/'third_party_software.txt'

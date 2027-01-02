@@ -279,8 +279,9 @@ struct Debris {
             return o;
         };
         const auto mine=lift(*cars[0]);
+        // Behind the tyres. Born at the place where they touch the road, the puffs would shine in the narrow gap below the rubber.
         for(int k=0;k<2;k++) {
-            blow(s,rear[k],*cars[0],k?.78f:-.78f,-1.80f,.20f,165*mine.dust,180*mine.spray,0,dt);
+            blow(s,rear[k],*cars[0],k?.78f:-.78f,-2.08f,.20f,165*mine.dust,180*mine.spray,0,dt);
             blow(s,front[k],*cars[0],k?.80f:-.80f,1.35f,.13f,45*mine.dust,65*mine.spray,48*mine.earth,dt);
         }
         for(int k=0;k<others;k++) {
@@ -288,7 +289,7 @@ struct Debris {
             if(k>=int(near_.size())) {e.count=0; continue;}
             const auto &c=*cars[near_[k].second];
             const auto l=lift(c);
-            blow(s,wake[k],c,0,-1.8f,.95f,60*l.dust,110*l.spray,55*l.earth,dt,.5f);
+            blow(s,wake[k],c,0,-2.08f,.95f,60*l.dust,110*l.spray,55*l.earth,dt,.5f);
         }
         for(auto &w:swarms) {
             if(w.bits.empty()) continue;

@@ -12,6 +12,7 @@
 #include "Hud.h"
 #include "PagesTest.h"
 #include "Film.h"
+#include "ReplayTest.h"
 #include "Curtain.h"
 #include "Porter.h"
 #include "Shade.h"
@@ -41,6 +42,29 @@ struct Viewer final : runtime::View
     alpine::Pages pages;
     alpine::PagesTest pagesTest;
     mutable alpine::Film film;
+    mutable alpine::Watch watch;
+    alpine::Runs runs;
+    alpine::ReplayTest replayTest;
+    // A picture for a video shows nothing of how it is made.
+    mutable bool clean=false;
+    // Height of the picture that is drawn for, when it is not the screen.
+    int tall=0;
+    // The run to show after a start with the other circuit, and whether a video was asked for.
+    std::string tapeWish;
+    bool tapeVideo=false;
+    void play(const std::filesystem::path &file,int circuit,bool video) {
+        if(circuit!=alpine::Map::chosen) {
+            if(circuit<0 || circuit>=alpine::Map::Places || !alpine::Map::built(circuit)) return;
+            tapeWish=file.filename().string(); tapeVideo=video;
+            race.headline="REPLAY"; race.land=circuit;
+            race.leave();
+            return;
+        }
+        race.headline.clear();
+        race.paused=false; runs.open=false;
+        if(!watch.start(race,*scene,file)) {race.open(*scene); return;}
+        if(video) watch.open();
+    }
     mutable alpine::Porter porter;
     mutable alpine::Lull lull;
     mutable alpine::Shade shade;
@@ -105,7 +129,7 @@ struct Viewer final : runtime::View
         const auto &q=alpine::Quality::now();
         wi::renderer::SetShadowProps2D(q.shadow);
         // A cover is drawn larger and scaled down.
-        resolutionScale=q.lines>0?std::clamp(alpine::Quality::lines()/std::max(1,GetSystemMetrics(SM_CYSCREEN)),.34f,1.f):wi::arguments::HasArgument("cover")?1.5f:1.f;
+        resolutionScale=q.lines>0?std::clamp(alpine::Quality::lines()/std::max(1,tall?tall:GetSystemMetrics(SM_CYSCREEN)),.34f,1.f):wi::arguments::HasArgument("cover")?1.5f:1.f;
         // A smaller picture is put together from the last ones, which brings back fine detail.
         setFSR2Sharpness(.5f);
         setFSR2Enabled(resolutionScale<1);
@@ -146,7 +170,27 @@ struct Viewer final : runtime::View
             if(a==Act::Restart) race.begin(*scene);
             if(a==Act::Lobby) race.open(*scene);
             if(a==Act::Tour) race.close(*scene);
+            if(a==Act::Tapes) {
+                if(race.phase==alpine::Race::Off) {route.touring=false; race.open(*scene);}
+                race.browse();
+            }
         };
+        race.browse=[this] {runs.start(race); race.paused=true;};
+        race.rerun=[this] {
+            race.conclude();
+            race.saved();
+            play(std::filesystem::path(race.shelf)/race.lastRun,alpine::Map::chosen,false);
+        };
+        runs.act=[this](const alpine::Replay::Entry &run,alpine::Runs::Act a) {play(run.file,run.head.circuit,a==alpine::Runs::Video);};
+        watch.moods=int(moods.list.size());
+        watch.leave=[this] {watch.stop(race,*scene); race.browse();};
+        watch.sky=[this](int k) {
+            wanted=-1; fade=0; moodTime=0;
+            if(size_t(k)==moods.current) return;
+            wi::graphics::GetDevice()->WaitForGPU();
+            moods.apply(*scene,*this,size_t(k));
+        };
+        watch.tall=[this](int lines) {wi::graphics::GetDevice()->WaitForGPU(); tall=lines; if(alpine::Quality::now().lines>0) sharpen();};
         // The program ends and wWinMain starts it again with the other circuit.
         race.leave=[this] {
             pages.land=race.land;
@@ -535,7 +579,10 @@ struct Viewer final : runtime::View
             film.weather=[this](const std::string &name) {for(size_t k=0;k<moods.list.size();k++) if(moods.list[k].name==name && k!=moods.current) {wi::graphics::GetDevice()->WaitForGPU(); moods.apply(*scene,*this,k);}};
             film.trains=[this](float t) {railway.time=cableway.time=t;};
         }
-        race.staged=(!raceTest.on || wi::arguments::HasArgument("garage") || wi::arguments::HasArgument("travel")) && !film.on;
+        race.staged=(!raceTest.on || wi::arguments::HasArgument("garage") || wi::arguments::HasArgument("travel") || wi::arguments::HasArgument("replay") || wi::arguments::HasArgument("tape")) && !film.on;
+        // Runs that a test drives are nobody's.
+        race.keeping=!unattended();
+        if(wi::arguments::HasArgument("tape")) race.shelf="Replays-test";
         race.waiting=race.obey(wish)>=0;
         if(wi::arguments::HasArgument("race") || raceTest.on || film.on) race.open(*scene);
         preview = wi::arguments::HasArgument("preview");
@@ -550,7 +597,7 @@ struct Viewer final : runtime::View
         counted++; counting+=dt;
         if(counting>=.5f) {
             pictures=int(counted/counting+.5f); counted=0; counting=0;
-            const bool running=race.phase==alpine::Race::Run && !race.paused,low=alpine::Quality::level==alpine::Quality::Low;
+            const bool running=race.phase==alpine::Race::Run && !race.paused && !watch.job.on,low=alpine::Quality::level==alpine::Quality::Low;
             const int fit=running && low?alpine::Quality::fit(pictures):alpine::Quality::size;
             slow=running && (low?fit>alpine::Quality::size:pictures<25)?slow+1:0;
             ample=fit<alpine::Quality::size?ample+1:0;
@@ -559,7 +606,7 @@ struct Viewer final : runtime::View
                 alpine::Quality::resize(fit); slow=ample=0;
                 sharpen();
             }
-            if(slow>=12 && !advised && !pages.readOnly && alpine::Quality::level>alpine::Quality::Low) {advised=true; race.say("RUNS SLOWLY?   ESC   SETTINGS   QUALITY",7);}
+            if(slow>=12 && !advised && !race.watching && !pages.readOnly && alpine::Quality::level>alpine::Quality::Low) {advised=true; race.say("RUNS SLOWLY?   ESC   SETTINGS   QUALITY",7);}
         }
         if(film.on) {
             race.mood=&moods.list[moods.current];
@@ -577,10 +624,18 @@ struct Viewer final : runtime::View
         }
         if(paceTest.on) raceTime=paceTest.beat(dt);
         // The page behind Escape keeps all keys while it is open.
-        const bool paged=pages.update(race,input,dt);
+        // While a video is made every picture is a sixtieth of a second, however long it takes.
+        if(watch.job.on) dt=raceTime=1.f/alpine::Cinema::fps;
+        // So do the list of runs and a run that is shown again.
+        const bool esc=(watch.on || runs.open) && std::exchange(pages.escape,false),listed=runs.update(race,input,pages.pointer,esc,dt);
+        if(watch.on && !listed) watch.update(race,*scene,input,pages.pointer,esc,dt);
+        const bool away=listed || watch.on,paged=away || pages.update(race,input,dt);
+        if(away) pages.show=std::max(0.f,pages.show-dt*6);
+        if(pages.busy && !watch.job.on && window && GetForegroundWindow()!=window) PostMessageW(window,WM_KILLFOCUS,0,0);
+        pages.busy=watch.job.on;
         const bool racing=race.phase!=alpine::Race::Off;
         // Everything around the cars slows down with them at the finish.
-        const float pace=film.on?race.tempo:wi::renderer::GetGameSpeed();
+        const float pace=film.on || watch.job.on?race.tempo:wi::renderer::GetGameSpeed();
         // The engine blurs by speed in scene time. In slow motion the shutter stays as short as it was.
         setMotionBlurStrength((racing?race.shutter():18.f)*pace);
         if(!racing && taps[VK_RETURN]) {route.touring=false; race.open(*scene); taps[VK_RETURN]=false;}
@@ -675,9 +730,13 @@ struct Viewer final : runtime::View
             wi::renderer::SetGameSpeed((film.taking()?race.tempo:1)/film.fps/real);
             if(film.taking() || film.hurry()) race.sound.expose(alpine::Mixer::rate/film.fps);
         }
+        if(watch.job.on) {
+            wi::renderer::SetGameSpeed(std::max(race.tempo,1e-4f)/alpine::Cinema::fps/real);
+            watch.hear(race);
+        }
         display.update(race,dt);
         pages.settle();
-        pages.hide=!pages.open && race.phase>alpine::Race::Menu && !(race.phase==alpine::Race::Done && race.board);
+        pages.hide=!pages.open && race.phase>alpine::Race::Menu && !(race.phase==alpine::Race::Done && race.board) && !(watch.on && (watch.still || watch.sheet || watch.idle<3.6f));
         if(race.phase!=alpine::Race::Off) race.apply(*camera,fly);
         range=wi::profiler::BeginRangeCPU("Game: flags");
         flags.update(*scene,dt*pace,fly.pos);
@@ -727,6 +786,11 @@ struct Viewer final : runtime::View
         if(calm) lull.end(*scene);
         shade.end(*scene);
         if(film.taking()) film.shoot([this](wi::graphics::CommandList cmd) {Compose(cmd);});
+        if(watch.job.taking) {
+            clean=true;
+            watch.reel.shoot([this](wi::graphics::CommandList cmd) {Compose(cmd);});
+            clean=false;
+        }
     }
     void Compose(wi::graphics::CommandList cmd) const override
     {
@@ -745,8 +809,11 @@ struct Viewer final : runtime::View
         pages.pointer.hits.clear();
         const alpine::Brush brush(canvas_,cmd,GetLogicalWidth(),GetLogicalHeight(),pages.pointer);
         if(hud && race.phase!=alpine::Race::Off) display.draw(brush,race);
-        if(hud && showRate && race.phase!=alpine::Race::Off && !film.on) alpine::Hud::rate(brush,pictures);
+        if(hud && showRate && race.phase!=alpine::Race::Off && !film.on && !race.watching) alpine::Hud::rate(brush,pictures);
         if(hud && race.phase==alpine::Race::Off && !pages.open) tour(brush);
+        if(clean) brush.rule(-1,-1,brush.W+2,alpine::Brush::H+2,{0,0,0,1-watch.light()});
+        else if(hud || watch.job.on || watch.sheet) watch.draw(brush,race);
+        runs.draw(brush,race);
         pages.draw(brush,race,input);
         alpine::Hud::poster(brush,front(),opening,race.summary(),"LOADING");
     }
@@ -778,7 +845,7 @@ struct Viewer final : runtime::View
     {
         auto &taps = input.taps;
         auto &keys = input.keys;
-        window=h;
+        window=watch.window=h;
         pages.attach(h);
         // The program draws by itself now.
         if(travel<0 && frames>=3) curtain.close();
@@ -804,7 +871,11 @@ struct Viewer final : runtime::View
         if(readyFrames>45 || unattended()) opening=std::max(0.f,opening-(unattended()?1.f:std::min(1/std::max(fps,20.f),.05f)*2.2f));
         // The cover is not shown again.
         if(opening<=0) canvas_.posters[alpine::Map::Places]={};
-        if(race.waiting && travel<0 && readyFrames>45) {race.waiting=false; race.begin(*scene);}
+        if(race.waiting && travel<0 && readyFrames>45) {
+            race.waiting=false;
+            if(tapeWish.empty()) race.begin(*scene);
+            else play(std::filesystem::path(race.shelf)/std::exchange(tapeWish,{}),alpine::Map::chosen,tapeVideo);
+        }
         if(bench) {
             using Clock=std::chrono::steady_clock;
             if(readyFrames==30) {
@@ -991,6 +1062,26 @@ struct Viewer final : runtime::View
                         PostMessage(h,WM_CLOSE,0,0);
                     }
                 }
+                return;
+            }
+            // A run that "racetest replay keep" has left on the other circuit: this program ends, the next one shows it.
+            if(wi::arguments::HasArgument("tape")) {
+                const bool there=watch.on && readyFrames>=300;
+                if(readyFrames==200 && !watch.on) {
+                    for(auto &run:alpine::Replay::list(race.shelf)) if(run.head.circuit!=alpine::Map::chosen) {log<<"replay: a run of the other circuit"<<std::endl; runs.act(run,alpine::Runs::Show); return;}
+                    log<<"replay: no run of the other circuit FAILED"<<std::endl;
+                    PostMessage(h,WM_CLOSE,0,0);
+                }
+                if(there) {
+                    runtime::capture("tape-there.jpg");
+                    log<<"replay: shown on "<<alpine::Map::now().name<<" at "<<watch.t<<" s"<<(race.watching && race.headline.empty() && !race.waiting?" ok":" FAILED")<<std::endl;
+                    PostMessage(h,WM_CLOSE,0,0);
+                }
+                return;
+            }
+            if(wi::arguments::HasArgument("replay")) {
+                if(readyFrames==200) replayTest.start(race,*scene,watch,runs,pages,input,log);
+                if(readyFrames>200 && !replayTest.step(race)) PostMessage(h,WM_CLOSE,0,0);
                 return;
             }
             if(wi::arguments::HasArgument("garage")) {
@@ -1243,19 +1334,31 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR args, int)
     DisableProcessWindowsGhosting();
     {
         std::wistringstream words(args);
-        for(std::wstring word;words>>word;) if(word.rfind(L"wish=",0)==0) view.wish.assign(word.begin()+5,word.end());
+        for(std::wstring word;words>>word;) {
+            if(word.rfind(L"wish=",0)==0) view.wish.assign(word.begin()+5,word.end());
+            if(word.rfind(L"replay=",0)==0 || word.rfind(L"video=",0)==0) {
+                // Only the name of a file in the folder of the runs.
+                view.tapeVideo=word[0]==L'v';
+                view.tapeWish=std::filesystem::path(word.substr(word.find(L'=')+1)).filename().string();
+                view.race.headline="REPLAY";
+            }
+        }
     }
-    if(!Viewer::unattended() || wi::arguments::HasArgument("travel")) {
+    if(!Viewer::unattended() || wi::arguments::HasArgument("travel") || wi::arguments::HasArgument("tape")) {
         alpine::Map::start(Viewer::unattended(),alpine::Pages::file,[](const char *word) {return wi::arguments::HasArgument(word);});
         view.race.obey(view.wish);
         view.raise(view.front(),wi::arguments::HasArgument("fullscreen"));
     }
     const int result=runtime::run(L"Lac Serein   /   Alpine Grand Prix", view, args);
+    // What was driven last is written before the program ends, and half a video is no video.
+    if(view.watch.job.on) view.watch.cinema.close(false);
+    view.race.conclude();
+    view.race.saved();
     if(view.travel<0) return result;
     // The same words as before, with the other circuit and what the menu said.
     std::wistringstream words(args);
     std::wstring line=L"\""+std::wstring(path)+L"\"";
-    for(std::wstring word;words>>word;) if(word!=L"race" && word!=L"serein" && word!=L"momiji" && word!=L"fullscreen" && word.rfind(L"wish=",0)) line+=L" "+word;
+    for(std::wstring word;words>>word;) if(word!=L"race" && word!=L"serein" && word!=L"momiji" && word!=L"fullscreen" && word.rfind(L"wish=",0) && word.rfind(L"replay=",0) && word.rfind(L"video=",0)) line+=L" "+word;
     if(!view.boxed) line+=L" fullscreen";
     for(const char *c=alpine::Map::at(view.travel).word;;c++) {
         if(c==alpine::Map::at(view.travel).word) line+=L" race ";
@@ -1263,6 +1366,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR args, int)
         line+=wchar_t(*c);
     }
     line+=L" wish="+std::wstring(view.wish.begin(),view.wish.end());
+    if(!view.tapeWish.empty()) line+=(view.tapeVideo?L" video=":L" replay=")+std::wstring(view.tapeWish.begin(),view.tapeWish.end());
     STARTUPINFOW info{sizeof(info)};
     PROCESS_INFORMATION started{};
     if(!CreateProcessW(path,line.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&info,&started)) return 1;

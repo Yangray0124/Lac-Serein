@@ -50,6 +50,12 @@ struct Sound final : Mixer, IXAudio2VoiceCallback {
         fill(out.data(),frames);
         for(float s:out) tape.push_back(int16_t(std::clamp(s,-1.f,1.f)*32767));
     }
+    // Back to the sound card after a film.
+    void live() {
+        taping=false;
+        tape.clear();
+        if(voice) voice->Start();
+    }
     void save(const std::string &path) {
         if(!taping.exchange(false)) return;
         if(voice) voice->Stop();

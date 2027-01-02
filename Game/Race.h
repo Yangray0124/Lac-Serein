@@ -4,8 +4,11 @@
 #include "Effects.h"
 #include "Hall.h"
 #include "Raceway.h"
+#include "Replay.h"
 #include "Sound.h"
 #include "Vegetation.h"
+#include <ctime>
+#include <future>
 #include <random>
 #include <sstream>
 #include <runtime/Runtime.h>
@@ -19,7 +22,7 @@ struct Race {
     enum Phase { Off, Menu, Grid, Run, Done };
     enum Mode { Duel, Trial, Free };
     enum View { Chase, Far_, Roll, Helmet, Trackside, Views };
-    enum Row { Kind, Paint, Laps, Rivals, Start, Leave, Land, Sky };
+    enum Row { Kind, Paint, Laps, Rivals, Start, Leave, Land, Sky, Tapes };
     struct Driver {
         Machine car;
         Pilot pilot;
@@ -375,8 +378,99 @@ struct Race {
     void say(const std::string &text,float seconds,Color color=Canvas::white,float delay=0) {note=text; message=seconds+delay; noteAge=-delay; noteColor=color;}
     // Short ones are the tick of a menu, long ones the horn of the start lamps, high or low.
     void beep(float pitch,float seconds) {if(seconds>=.1f) sound.lamp=pitch>1000?2.f:1.f; else if(seconds>0) sound.tick=1;}
-    Driver &me() {return field.front();}
-    const Driver &me() const {return field.front();}
+    // The driver that the camera and the display belong to. Only when a run is shown again can it be another one than the player.
+    int seat=0;
+    Driver &me() {return field[seat];}
+    const Driver &me() const {return field[seat];}
+
+    // Every run is recorded while it is driven, see Replay.h, and written when it ends. Tests keep theirs apart or none at all.
+    Replay tape;
+    bool taping=false,keeping=true;
+    std::string shelf="Replays",lastRun;
+    std::vector<Replay::Event> told;
+    int toldSky=0;
+    std::future<bool> saving;
+    // Seconds that the recording goes on after the last line, and the shortest run that is worth keeping.
+    static constexpr float rollOut=12,least=15;
+    void roll() {
+        Replay::Head h;
+        h.date=int64_t(std::time(nullptr)); h.circuit=Map::chosen; h.mode=mode; h.laps=lapChoice[laps]; h.level=level; h.cars=int(field.size());
+        h.mood=toldSky=sky?sky():0; h.length=track.length(); h.lightsOut=mode==Duel?lightsOut:0;
+        for(size_t k=0;k<field.size();k++) h.team[k]=field[k].team;
+        tape.start(h);
+        told.assign(field.size(),{});
+        taping=true;
+    }
+    void expose() {
+        const float length=track.length();
+        tape.clocks.push_back(clock);
+        for(size_t k=0;k<field.size();k++) {
+            const auto &d=field[k];
+            tape.cars.push_back(Replay::pack(d.car,d.progress(length)));
+            auto &old=told[k];
+            if(d.began==old.began && d.best==old.best && d.last==old.last && d.finish==old.finish) continue;
+            old={clock,int(k),0,d.began,d.best,d.last,d.finish};
+            tape.events.push_back(old);
+        }
+        if(const int now=sky?sky():0;now!=toldSky) tape.events.push_back({clock,-1,toldSky=now});
+    }
+    // Ends the recording. The file is written beside the game, which goes on meanwhile.
+    void conclude() {
+        if(!std::exchange(taping,false)) return;
+        auto &h=tape.head;
+        h.moments=int(tape.clocks.size()); h.events=int(tape.events.size()); h.seconds=tape.seconds(); h.done=field[0].finish>0;
+        for(size_t k=0;k<field.size();k++) {h.finish[k]=field[k].finish; h.best[k]=field[k].best; h.place[k]=field[k].place;}
+        if(!h.sane() || (!h.done && h.seconds-h.lightsOut<least)) {tape={}; return;}
+        char day[32];
+        std::tm when{};
+        const std::time_t date=h.date;
+        localtime_s(&when,&date);
+        std::strftime(day,sizeof day,"%Y-%m-%d_%H-%M-%S",&when);
+        lastRun=std::string(day)+"_"+Map::now().word+Replay::ending;
+        const auto path=std::filesystem::path(shelf)/lastRun;
+        saving=std::async(std::launch::async,[run=std::make_shared<Replay>(std::move(tape)),path] {
+            const bool good=run->write(path);
+            Replay::tidy(path.parent_path());
+            return good;
+        });
+        tape={};
+    }
+    bool saved() {return !saving.valid() || saving.get();}
+
+    // A run is shown again. Watch.h puts the cars where they were and says how much of the run went by since the last picture.
+    bool watching=false;
+    float passed=0;
+    struct Choice { Mode mode=Duel; int laps=1,level=1,team=0,sky=0,shown=0; View view=Chase; } before;
+    void stage(Scene &s,const Replay::Head &h) {
+        conclude();
+        before={mode,laps,level,team,sky?sky():0,shown,view};
+        leaving=-1; waiting=false; card=dim=0;
+        hall.show(s,false);
+        mode=Mode(h.mode%3); level=std::clamp(h.level,0,2);
+        for(int k=0;k<int(std::size(lapChoice));k++) if(lapChoice[k]==h.laps) laps=k;
+        field.assign(std::min(h.cars,most),{});
+        for(size_t k=0;k<field.size();k++) {
+            field[k].human=k==0; field[k].team=std::clamp(h.team[k],0,Garage::teams-1);
+            garage.dress(s,int(k),field[k].team);
+        }
+        for(int k=0;k<=most;k++) garage.show(s,k,k<int(field.size()));
+        ride(0);
+        watching=true; passed=0; lightsOut=h.lightsOut; clock=0; phase=Run;
+        paused=board=back=false; after=0; tempo=1; message=wrong=shake=0; sector=0; delta=0;
+        fx.clear(s,track);
+    }
+    // The car that is followed comes first in the list of the effects, which are made for it.
+    void ride(int k) {
+        seat=std::clamp(k,0,int(field.size())-1);
+        all.assign(1,&me().car);
+        for(auto &d:field) if(&d!=&me()) all.push_back(&d.car);
+    }
+    void strike(Scene &s) {
+        watching=false; passed=0; near_=false; outside={}; still={};
+        mode=before.mode; laps=before.laps; level=before.level; team=before.team; shown=before.shown; view=before.view;
+        open(s);
+        if(weather) weather(before.sky);
+    }
 
     // The menu is a place of its own, a garage without a view of the circuit, except in tests and films. Between the garage and the road
     // stands the picture of the circuit. It also covers the time in which another circuit loads.
@@ -396,13 +490,17 @@ struct Race {
         mode=Mode(v[0]%3); laps=v[1]%int(std::size(lapChoice)); level=v[2]%3; team=v[3]%Garage::teams;
         return v[4];
     }
+    // Stands below the picture of a circuit in place of the menu's choice.
+    std::string headline;
     std::string summary() const {
+        if(!headline.empty()) return headline;
         std::string out=modes[mode];
         if(mode==Duel) out+="     "+std::to_string(lapChoice[laps])+(laps?" LAPS":" LAP")+"     "+levels[level]+" RIVALS";
         return out+(skies.empty() || !sky?"":"     "+skies[sky()%skies.size()]);
     }
     void open(Scene &s) {
-        phase=Menu;
+        conclude();
+        phase=Menu; seat=0;
         leaving=-1;
         if(staged && !waiting) dim=1;
         hall.show(s,staged && !waiting);
@@ -418,6 +516,7 @@ struct Race {
         for(auto id:lamps) s.objects.GetComponent(id)->SetRenderable(false);
     }
     void close(Scene &s) {
+        conclude();
         phase=Off;
         leaving=-1; card=dim=0;
         hall.show(s,false);
@@ -429,7 +528,8 @@ struct Race {
         for(auto id:line) s.objects.GetComponent(id)->SetRenderable(false);
     }
     void begin(Scene &s) {
-        leaving=-1;
+        conclude();
+        leaving=-1; seat=0;
         hall.show(s,false);
         const int cars=mode==Duel?most:1;
         field.assign(cars,{});
@@ -462,6 +562,7 @@ struct Race {
         yaw=behind=me().car.yaw;
         if(mode==Trial) say("FLYING START",2.5f);
         if(mode==Free) say("FREE DRIVE",2.5f);
+        if(keeping) roll();
     }
     static std::string stamp(float t) {
         if(!(t>0)) return "-:--.---";
@@ -584,6 +685,7 @@ struct Race {
                 if((!d.human || automatic) && d.pilot.stuck>3) {d.car.put(track,d.car.at.s,0,14); d.pilot.stuck=0;}
             }
             if(phase!=Grid) timing();
+            if(taping && tape.due(clock)) expose();
         }
         if(phase==Grid && clock>=lightsOut) {
             phase=Run;
@@ -592,6 +694,7 @@ struct Race {
             beep(1320,.5f);
         }
         order();
+        if(taping && me().finish && clock>me().finish+rollOut) conclude();
         if(mode==Duel && phase==Run && me().finish) {
             // The car passes between the camera and the middle of the road.
             phase=Done; after=0; board=false; message=0;
@@ -626,7 +729,9 @@ struct Race {
 
     bool pressed(runtime::Input &input,int key,wi::input::BUTTON pad) const {return input.taps[key] || wi::input::Press(pad);}
     // Numbers of the places that react to the mouse: rows of the menu, then the two buttons below the results.
-    static constexpr int touchRow=400,touchNext=450,touchAgain=451;
+    static constexpr int touchRow=400,touchNext=450,touchAgain=451,touchTape=452;
+    // Opens the list of recent runs, and shows the last one again.
+    std::function<void()> browse,rerun;
     // The circuit that the menu shows. Another one than that around the car needs a new start of the program.
     int land=Map::chosen;
     std::function<void()> leave;
@@ -635,11 +740,11 @@ struct Race {
     std::vector<std::string> skies;
     std::function<int()> sky;
     std::function<void(int)> weather;
-    int rows() const {return (mode==Duel?6:4)+several()+!skies.empty();}
+    int rows() const {return (mode==Duel?7:5)+several()+!skies.empty();}
     void menu(Scene &s,runtime::Input &input,const Pointer &mouse) {
         const int rows=this->rows();
         const auto *hit=mouse.under();
-        const bool over=hit && hit->id>=touchRow && hit->id<touchRow+8;
+        const bool over=hit && hit->id>=touchRow && hit->id<=touchRow+Tapes;
         auto up=[&] {return pressed(input,VK_UP,wi::input::GAMEPAD_BUTTON_UP) || input.taps['W'];};
         auto down=[&] {return pressed(input,VK_DOWN,wi::input::GAMEPAD_BUTTON_DOWN) || input.taps['S'];};
         const int step=int(pressed(input,VK_RIGHT,wi::input::GAMEPAD_BUTTON_RIGHT) || input.taps['D'])-int(pressed(input,VK_LEFT,wi::input::GAMEPAD_BUTTON_LEFT) || input.taps['A']);
@@ -661,13 +766,15 @@ struct Race {
         }
         const bool enter=pressed(input,VK_RETURN,wi::input::GAMEPAD_BUTTON_XBOX_A);
         if((enter && what==Leave) || (over && mouse.click && what==Leave) || pressed(input,VK_BACK,wi::input::GAMEPAD_BUTTON_XBOX_B)) close(s);
+        else if(what==Tapes && (enter || (over && mouse.click))) {if(browse) browse();}
         else if(enter || (over && mouse.click && what==Start)) {beep(1320,.12f); if(hall.shown) leaving=0; else if(land!=Map::chosen && leave) leave(); else begin(s);}
     }
     // What a row of the menu is. Laps and rivals only matter in a race.
     int item(int r) const {
         if(several() && --r<0) return Land;
         if(!skies.empty() && --r<0) return Sky;
-        return mode==Duel || r<2?r:r+2;
+        const int what=mode==Duel || r<2?r:r+2;
+        return what<=Start?what:what==Start+1?Tapes:Leave;
     }
 
     static float ease(float now,float goal,float rate,float dt) {return now+(goal-now)*(1-expf(-rate*dt));}
@@ -867,7 +974,7 @@ struct Race {
             garage.around(s,track.lap(c.at.s)/track.length()*96);
         }
         // The helmet fills the view from inside.
-        const bool shadow=mode==Trial && phase==Run && !ghost.empty() && me().laps>=0;
+        const bool shadow=mode==Trial && phase==Run && !watching && !ghost.empty() && me().laps>=0;
         bool visible=false;
         if(shadow) {
             const float t=clock-me().began;
@@ -892,7 +999,7 @@ struct Race {
     }
     void lead(Scene &s) {
         const auto &c=me().car;
-        const bool on=guide && (phase==Grid || phase==Run) && (view==Chase || view==Far_ || view==Roll || view==Helmet);
+        const bool on=guide && !watching && (phase==Grid || phase==Run) && (view==Chase || view==Far_ || view==Roll || view==Helmet);
         // A whole number of rounds of the arrows, so each one stays where it is until the car has passed it.
         const int whole=int(track.length()/8)/arrows*arrows,first=int(c.at.s/arrowGap)+1;
         arrowGap=track.length()/whole;
@@ -942,8 +1049,8 @@ struct Race {
         if(dt>0) quiet+=((view_?.5f:1.f)-quiet)*(1-expf(-2.5f*dt));
         sound.volume=muted || phase==Off?0.f:(phase==Menu || paused?.55f:1.f)*loud*.1f*quiet;
         // A pause silences everything but the menu. Slow motion lowers every pitch.
-        sound.hush=paused;
-        const float low=.5f+.5f*tempo;
+        sound.hush=paused || (watching && tempo<=0);
+        const float low=.5f+.5f*std::min(tempo,1.3f);
         const auto &c=me().car;
         const bool inside=phase!=Done && outside.fov<=0 && (view==Roll || view==Helmet);
         const P eye=view_?P{float(c.x)-6*sinf(c.yaw),this->eye.y,float(c.z)-6*cosf(c.yaw)}:this->eye;
@@ -973,7 +1080,8 @@ struct Race {
         // The nearest rivals.
         // A voice stays with its car while others overtake it. It fades out before it goes to another one.
         std::vector<std::pair<float,int>> around;
-        for(size_t k=1;k<field.size();k++) {
+        for(size_t k=0;k<field.size();k++) {
+            if(int(k)==seat) continue;
             float d=hypotf(float(field[k].car.x)-eye.x,float(field[k].car.z)-eye.z);
             for(int e=1;e<Sound::voices;e++) if(ears[e].car==int(k)) d*=.75f;
             around.push_back({d,int(k)});
@@ -985,12 +1093,12 @@ struct Race {
             const bool wanted=std::any_of(around.begin(),around.end(),[&](auto &a) {return a.second==ear.car;});
             ear.open=std::clamp(ear.open+(wanted?dt:-dt)*3,0.f,1.f);
             if(!wanted && ear.open<=0) {
-                ear.car=0;
+                ear.car=-1;
                 for(auto &a:around) if(std::none_of(std::begin(ears),std::end(ears),[&](auto &o) {return o.car==a.second;})) {ear.car=a.second; break;}
             }
             // Two engines at nearly the same pitch throb against each other. No two cars are geared quite alike.
             static constexpr float tune[6]={1,.957f,1.038f,.982f,1.061f,.935f};
-            if(ear.car>0 && size_t(ear.car)<field.size()) hear(sound.engine[e],field[ear.car].car,.62f*ear.open,6,tune[ear.car%6]);
+            if(ear.car>=0 && ear.car!=seat && size_t(ear.car)<field.size()) hear(sound.engine[e],field[ear.car].car,.62f*ear.open,6,tune[ear.car%6]);
             else sound.engine[e].gain=0;
         }
         const float v=fabsf(c.speed)/92;
@@ -1014,13 +1122,13 @@ struct Race {
         }
         lastHit=c.hit;
         wi::input::ControllerFeedback shakeIt{};
-        shakeIt.vibration_left=paused?0:std::min(1.f,c.hit+c.rumble*.5f);
-        shakeIt.vibration_right=paused?0:std::min(1.f,.6f*skid+.4f*c.rumble);
+        shakeIt.vibration_left=paused || watching?0:std::min(1.f,c.hit+c.rumble*.5f);
+        shakeIt.vibration_right=paused || watching?0:std::min(1.f,.6f*skid+.4f*c.rumble);
         wi::input::SetControllerFeedback(shakeIt);
     }
     float lastHit=0;
     // Which car of the field each engine voice plays, and how far it is turned up.
-    struct Ear { int car=0; float open=0; } ears[Sound::voices];
+    struct Ear { int car=-1; float open=0; } ears[Sound::voices];
     // Where the camera was and how fast it moves, for the pitch of cars that come and go.
     XMFLOAT3 lastEye{},drift{};
 
@@ -1029,8 +1137,8 @@ struct Race {
     void update(Scene &s,runtime::Input &input,float dt,const Pointer &mouse,Lighting &lights) {
         dt=std::min(dt,.1f);
         orbitGuard();
-        if(phase!=Done || paused) tempo=1;
-        wi::renderer::SetGameSpeed(tempo);
+        if((phase!=Done || paused) && !watching) tempo=1;
+        wi::renderer::SetGameSpeed(std::max(tempo,1e-4f));
         if(phase==Off) {sound.volume=0; focus(s,0,-499,0,0); return;}
         if(paused) {
             // The picture stands still below the page of Pages.h.
@@ -1041,6 +1149,14 @@ struct Race {
             return;
         }
         if(input.taps['M']) muted=!muted;
+        if(watching) {
+            message=std::max(0.f,message-dt); noteAge+=dt;
+            if(passed>0) fx.update(s,track,all,eye,mood?mood->wet:0,passed,sound);
+            camera(passed);
+            draw(s,lights);
+            noise(passed);
+            return;
+        }
         if(input.taps['L']) guide=!guide;
         if(input.taps['H']) {
             beams=lit()?2:1;
@@ -1077,6 +1193,7 @@ struct Race {
             const auto *hit=board && mouse.click?mouse.under():nullptr;
             if(board && (enter || (hit && hit->id==touchNext))) {open(s); camera(dt); draw(s,lights); return;}
             if(board && (pressed(input,'R',wi::input::GAMEPAD_BUTTON_XBOX_X) || (hit && hit->id==touchAgain))) {begin(s); return;}
+            if(board && rerun && (pressed(input,'V',wi::input::GAMEPAD_BUTTON_XBOX_Y) || (hit && hit->id==touchTape))) {rerun(); return;}
             // The results wait until the car has passed. Enter brings them at once.
             if(enter) after=std::max(after,4.61f);
             board=after>4.6f;

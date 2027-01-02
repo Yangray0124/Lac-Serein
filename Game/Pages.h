@@ -8,7 +8,7 @@ struct Pages {
     using Color=Canvas::Color;
     static constexpr Color white=Canvas::white,mint=Canvas::mint,amber=Canvas::amber,sky{.62f,.84f,1,1};
     static constexpr Color dim{.80f,.88f,.90f,.70f};
-    enum Act { Resume, Begin, Restart, Controls, Settings, Lobby, Tour, Quit, Acts };
+    enum Act { Resume, Begin, Restart, Controls, Settings, Lobby, Tour, Tapes, Quit, Acts };
     // One row of the settings. save rows keep their value in settings.txt.
     struct Setting {
         std::string icon,name,about;
@@ -27,6 +27,8 @@ struct Pages {
     static inline Pages *active=nullptr;
     static inline WNDPROC chain=nullptr;
     bool escape=false,hide=false;
+    // While a video is made the program goes on behind other windows and keeps its size.
+    bool busy=false;
     static constexpr const char *file="settings.txt";
     // The circuit of the next start.
     int land=Map::chosen;
@@ -34,6 +36,7 @@ struct Pages {
 
     static LRESULT CALLBACK listen(HWND h,UINT msg,WPARAM w,LPARAM l) {
         auto &me=*active;
+        if(me.busy && (msg==WM_KILLFOCUS || (msg==WM_SYSKEYDOWN && w==VK_RETURN))) return 0;
         if(msg==WM_KEYDOWN && w==VK_ESCAPE) {
             if(!(l&(1<<30))) me.escape=true;
             return 0;
@@ -73,19 +76,19 @@ struct Pages {
     static std::string key(std::string name) {std::replace(name.begin(),name.end(),' ','_'); return name;}
 
     static std::vector<Act> items(const Race &r) {
-        if(r.phase==Race::Off) return {Resume,Begin,Controls,Settings,Quit};
-        if(r.phase==Race::Menu) return {Resume,Controls,Settings,Tour,Quit};
+        if(r.phase==Race::Off) return {Resume,Begin,Controls,Settings,Tapes,Quit};
+        if(r.phase==Race::Menu) return {Resume,Controls,Settings,Tapes,Tour,Quit};
         return {Resume,Restart,Controls,Settings,Lobby,Quit};
     }
     static const char *title(Act a,const Race &r) {
         switch(a) {
         case Resume: return r.phase==Race::Off?"BACK TO TOUR":r.phase==Race::Menu?"BACK TO MENU":"RESUME";
         case Begin: return "RACE"; case Restart: return "RESTART"; case Controls: return "CONTROLS"; case Settings: return "SETTINGS";
-        case Lobby: return "RACE MENU"; case Tour: return "LEAVE FOR TOUR"; default: return "QUIT GAME";
+        case Lobby: return "RACE MENU"; case Tour: return "LEAVE FOR TOUR"; case Tapes: return "REPLAYS"; default: return "QUIT GAME";
         }
     }
     static const char *icon(Act a) {
-        static constexpr const char *names[]={"resume","race","restart","controls","settings","race","tour","quit"};
+        static constexpr const char *names[]={"resume","race","restart","controls","settings","race","tour","film","quit"};
         return names[a];
     }
     void start(const Race &r) {

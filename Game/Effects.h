@@ -381,7 +381,8 @@ struct Effects {
             e.size=earth?.42f:.34f+.16f*c.drift; e.scaleX=e.scaleY=earth?4.f:5.2f;
             const float carry=earth?.35f:.22f;
             e.velocity={vx*carry,.55f+.35f*c.drift,vz*carry};
-            const auto [px,pz]=c.point(k?.79f:-.79f,-1.78f);
+            // Behind the tyre, as the dust in Debris.h.
+            const auto [px,pz]=c.point(k?.79f:-.79f,-2.04f);
             auto &tr=*s.transforms.GetComponent(smoke[k]);
             tr.ClearTransform();
             // Fills the way of one frame, so a fast car leaves no beads.

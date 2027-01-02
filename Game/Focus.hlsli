@@ -36,4 +36,15 @@ inline bool rtOnCar(float3 at) {
 	sincos(car.w,s,c);
 	return abs(d.x*c-d.z*s)<1.25 && abs(d.x*s+d.z*c)<4.6 && d.y>-.2 && d.y<1.4;
 }
+// How much of a puff of smoke or dust shows at a place. None below the car: no light gets there, and a pale puff in the gap between tyre and road
+// makes the wheel look as if it floated.
+inline float rtBeside(float3 at) {
+	const float4 car=rtFocus();
+	const float3 d=at-car.xyz;
+	[branch] if(dot(d.xz,d.xz)>9 || d.y>.45) return 1;
+	float s,c;
+	sincos(car.w,s,c);
+	const float2 here=abs(float2(d.x*c-d.z*s,d.x*s+d.z*c));
+	return max(smoothstep(0,.25,max(here.x-.95,here.y-1.95)),smoothstep(.16,.45,d.y));
+}
 #endif

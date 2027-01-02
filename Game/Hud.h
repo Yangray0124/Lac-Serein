@@ -23,13 +23,13 @@ struct Hud {
     void update(const Race &r,float dt) {
         bool drive=(r.phase==Race::Grid || r.phase==Race::Run) && !r.paused;
         // Everything leaves the picture just before the car crosses the last line.
-        if(drive && r.phase==Race::Run && r.mode==Race::Duel) {
+        if(drive && r.phase==Race::Run && r.mode==Race::Duel && !r.watching) {
             const auto &d=r.me();
             if(Race::lapChoice[r.laps]*r.track.length()-d.progress(r.track.length())<d.car.speed*.3f) drive=false;
         }
         shown=toward(shown,drive?1.f:0.f,dt*(drive?3.f:7.f));
         wash=toward(wash,!r.paused && ((r.phase==Race::Menu && r.leaving<0) || (r.phase==Race::Done && r.board))?1.f:0.f,dt*3.5f);
-        hints=toward(hints,drive && r.clock<9?1.f:0.f,dt*2);
+        hints=toward(hints,drive && !r.watching && r.clock<9?1.f:0.f,dt*2);
         dial+=(std::clamp((r.phase==Race::Off || r.field.empty()?0.f:r.me().car.rpm-2000)/(Machine::limit-2000.f),0.f,1.f)-dial)*(1-expf(-22*dt));
     }
     // Text column on the left of the menu and of the results.
@@ -67,12 +67,13 @@ struct Hud {
                 y+=88;
                 continue;
             }
-            if(what==Race::Leave) {
-                q.icon("tour",x,y-1,30,on?mint:dim);
-                const float w=q.text(x+44,y+3,21,"BACK TO TOUR",on?mint:dim,Brush::Left,on?.2f:.05f);
+            if(what==Race::Leave || what==Race::Tapes) {
+                const bool runs=what==Race::Tapes;
+                q.icon(runs?"film":"tour",x,y-1,30,on?mint:dim);
+                const float w=q.text(x+44,y+3,21,runs?"REPLAYS":"BACK TO TOUR",on?mint:dim,Brush::Left,on?.2f:.05f);
                 if(on) q.rule(x+44,y+30,w,2,mint);
-                q.touch(x-10,y-14,260,52,id);
-                y+=58;
+                q.touch(x-10,y-10,260,46,id);
+                y+=48;
                 continue;
             }
             if(on) {
@@ -161,6 +162,11 @@ struct Hud {
         q.text(x+326,y+17,22,"RACE AGAIN",white,Brush::Left,.12f);
         q.key("R",x+524,y+16,26);
         q.touch(x+300,y,276,58,Race::touchAgain);
+        if(!r.rerun) return;
+        q.round("frame",x+600,y,276,58,Brush::faded(white,.6f),13);
+        q.text(x+626,y+17,22,"REPLAY",white,Brush::Left,.12f);
+        q.key("V",x+824,y+16,26);
+        q.touch(x+600,y,276,58,Race::touchTape);
     }
     void standing(const Brush &q,const Race &r) const {
         const auto &d=r.me();
@@ -189,11 +195,11 @@ struct Hud {
         const bool running=d.laps>=0;
         q.text(x,38,17,Race::modes[r.mode],mint,Brush::Left,.1f,3);
         q.text(x-3,58,70,running?Race::stamp(r.clock-d.began):"0:00.000",d.clean?white:amber,Brush::Left,.10f);
-        if(r.mode==Race::Trial && running && r.bestLap && r.delta) {
+        if(r.mode==Race::Trial && running && !r.watching && r.bestLap && r.delta) {
             snprintf(line,sizeof line,"%+.2f",r.delta);
             q.text(x+286,74,38,line,r.delta>0?amber:mint,Brush::Left,.16f);
         }
-        const float best=r.mode==Race::Trial?r.bestLap:d.best;
+        const float best=r.mode==Race::Trial && !r.watching?r.bestLap:d.best;
         float a=x;
         for(auto [name,value,tone]:{std::tuple{"LAST LAP",d.last,white},std::tuple{"BEST LAP",best,amber}}) {
             if(!(value>0)) continue;
@@ -219,7 +225,7 @@ struct Hud {
             q.text(x+16,y,19,line,white,Brush::Right,.12f);
             q.round("pill",x+28,y,6,20,paint(o->team),3);
             q.text(x+46,y,19,o->human?"YOU":Garage::liveries[o->team].name,white,Brush::Left,o->human?.22f:.04f);
-            if(!o->human) {
+            if(o!=&d) {
                 const float gap=(o->progress(r.track.length())-d.progress(r.track.length()))/std::max(20.f,.5f*(d.car.speed+o->car.speed));
                 if(fabsf(gap)<200) {snprintf(line,sizeof line,"%+.1f",-gap); q.text(x+238,y,19,line,Brush::faded(white,.9f),Brush::Right,.04f);}
             }
@@ -238,7 +244,7 @@ struct Hud {
             q.picture("dot",px-s,py-s,2*s,2*s,tone);
             return std::pair{px,py};
         };
-        for(size_t k=r.field.size();k-->1;) dot(r.field[k].car,4.6f,paint(r.field[k].team));
+        for(size_t k=r.field.size();k-->0;) if(int(k)!=r.seat) dot(r.field[k].car,4.6f,paint(r.field[k].team));
         const auto &c=r.me().car;
         const float px=x+float((c.x-r.track.west)/r.track.span)*size,py=y+(1-float((c.z-r.track.south)/r.track.span))*size;
         q.picture("glow",px-26,py-26,52,52,Brush::faded(mint,.75f));

@@ -1,6 +1,7 @@
 #pragma once
 #include "Boats.h"
 #include "Race.h"
+#include "Reel.h"
 #include <fstream>
 #include <functional>
 #include <set>
@@ -18,7 +19,7 @@ namespace alpine {
 // then the field of view and, if the train and the cable car matter, their clock.
 struct Film {
     using P=DirectX::XMFLOAT3;
-    static constexpr int width=1920,height=1080,ring=3;
+    static constexpr int width=Reel::width,height=Reel::height;
     // The start lamps go out this long after the race has begun, and the race begins after a look at the place.
     static constexpr float opening=30,lamps=8.3f,go=opening+lamps,dip=.36f;
     // World: from a to b in metres. Road: metres along the lap, to the side and up, looking away from the road's heading by at.x and up by at.y.
@@ -171,7 +172,7 @@ struct Film {
                 if(change) weather(shots[k].mood);
                 settle=draft?24:change?110:60;
             }
-            cuts<<k<<' '<<frames<<' '<<(shown()?taken:-1)<<std::endl;
+            cuts<<k<<' '<<frames<<' '<<(shown()?reel.taken:-1)<<std::endl;
             frame(race,boats,input);
             return {0,0};
         }
@@ -230,41 +231,13 @@ struct Film {
     bool taking() const {return cover?due:rolling && settle==0 && index>=0 && shown();}
     bool done() const {return cover?index>=int(photos.size()):over>=0 && now>=over+end;}
 
-    // The picture with everything that is written on it, copied to where the processor can read it two frames later.
-    wi::graphics::Texture target,copies[ring];
-    int taken=0,given=0;
-    void shoot(const std::function<void(wi::graphics::CommandList)> &compose) {
-        using namespace wi::graphics;
-        auto *gpu=GetDevice();
-        if(!target.IsValid()) {
-            TextureDesc d;
-            d.width=width; d.height=height; d.format=Format::R8G8B8A8_UNORM;
-            d.bind_flags=BindFlag::RENDER_TARGET|BindFlag::SHADER_RESOURCE; d.layout=ResourceState::COPY_SRC;
-            gpu->CreateTexture(&d,nullptr,&target);
-            d.bind_flags=BindFlag::NONE; d.usage=Usage::READBACK; d.layout=ResourceState::COPY_DST;
-            for(auto &c:copies) gpu->CreateTexture(&d,nullptr,&c);
-        }
-        if(taken-given==ring) give();
-        auto cmd=gpu->BeginCommandList();
-        Viewport view;
-        view.width=width; view.height=height;
-        gpu->BindViewports(1,&view,cmd);
-        const RenderPassImage pass[]={RenderPassImage::RenderTarget(&target,RenderPassImage::LoadOp::CLEAR,RenderPassImage::StoreOp::STORE,ResourceState::COPY_SRC,ResourceState::COPY_SRC)};
-        gpu->RenderPassBegin(pass,1,cmd);
-        compose(cmd);
-        gpu->RenderPassEnd(cmd);
-        gpu->CopyResource(&copies[taken%ring],&target,cmd);
-        taken++;
-    }
-    void give() {
-        const auto &c=copies[given%ring];
-        if(!c.mapped_subresources) throw std::runtime_error("The film has no picture to read");
-        const auto &m=c.mapped_subresources[0];
+    Reel reel;
+    void shoot(const std::function<void(wi::graphics::CommandList)> &compose) {reel.shoot(compose);}
+    void give(const uint8_t *from,uint32_t pitch) {
         rows.resize(size_t(width)*4*height);
-        for(int y=0;y<height;y++) std::memcpy(&rows[size_t(y)*width*4],(const uint8_t*)m.data_ptr+size_t(y)*m.row_pitch,size_t(width)*4);
+        for(int y=0;y<height;y++) std::memcpy(&rows[size_t(y)*width*4],from+size_t(y)*pitch,size_t(width)*4);
         DWORD n=0;
         for(size_t at=0;at<rows.size();at+=n) if(!WriteFile(pipe,&rows[at],DWORD(rows.size()-at),&n,nullptr) || !n) throw std::runtime_error("ffmpeg stopped, see film.log");
-        given++;
     }
     std::vector<uint8_t> rows;
     HANDLE pipe=nullptr,encoder=nullptr;
@@ -282,6 +255,7 @@ struct Film {
     }
     void launch() {
         DeleteFileA("film.log");
+        reel.start([this](const uint8_t *from,uint32_t pitch) {give(from,pitch);});
         SECURITY_ATTRIBUTES open{sizeof open,nullptr,TRUE};
         HANDLE in=nullptr;
         if(!CreatePipe(&in,&pipe,&open,1<<24)) throw std::runtime_error("No pipe for the film");
@@ -298,8 +272,8 @@ struct Film {
     }
     // Waits for the pictures on their way and joins them with the sound.
     void finish(Race &race,std::ostream &log) {
-        wi::graphics::GetDevice()->WaitForGPU();
-        while(given<taken) give();
+        reel.rest();
+        const int taken=reel.taken;
         CloseHandle(pipe); pipe=nullptr;
         WaitForSingleObject(encoder,120000); CloseHandle(encoder);
         if(cover) {

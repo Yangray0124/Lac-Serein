@@ -95,8 +95,10 @@ swap(temporalaaCS.hlsl 1 "	blendfactor = is_saturated(prevUV) ? blendfactor : 1.
 swap(emittedparticlePS_soft_lighting.hlsl 1 "//#define DISABLE_SOFT_SHADOWMAP" "#define DISABLE_SOFT_SHADOWMAP")
 swap(emittedparticlePS_soft.hlsl 1 "	opacity = saturate(opacity);" "	if (material.userdata.x == 0x44555354u)
 		opacity *= smoothstep(0.8, 3.2, input.pos.w);
-	opacity = saturate(opacity);
-	if (opacity < 0.003)
+	// Nothing is worked out for what is too thin to see. The rest starts from zero there: a step would draw a rim around each puff
+	// in front of the dark below a car.
+	opacity = saturate(opacity) * rtBeside(pos3D) - 0.003;
+	if (opacity <= 0)
 		return 0;")
 # The shadow of a car begins at its wheels, see Sunward.hlsli.
 swap(objectHF.hlsli 1 "	Out.pos = mul(camera.view_projection, Out.pos);" "	Out.pos = mul(camera.view_projection, Out.pos);
@@ -112,7 +114,7 @@ swap(lightingHF.hlsli 2 "			shadow_pos.xyz /= shadow_pos.w;" "			[branch]
 			if (rtNearer > 0)
 				shadow_pos.z = rtSunward(shadow_pos, load_entitymatrix(light.GetMatrixIndex() + 0));
 			shadow_pos.xyz /= shadow_pos.w;")
-foreach(file motionblurCS temporalaaCS)
+foreach(file motionblurCS temporalaaCS emittedparticlePS_soft)
     swap(${file}.hlsl 1 "#include \"globals.hlsli\"" "#include \"globals.hlsli\"\n#include \"Focus.hlsli\"")
 endforeach()
 # Dust close to a car takes the same step as the car, or the car would seem to stand between it and the sun.

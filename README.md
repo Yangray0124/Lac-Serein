@@ -15,7 +15,13 @@ All recorded in the game.
 
 ## Play
 
-**[Download LacSerein.zip](https://github.com/Yangray0124/Lac-Serein/releases/download/v0.3/LacSerein.zip)** (519 MB), unpack the whole folder and start `Play.cmd`. Do not take Source code from the [releases](https://github.com/Yangray0124/Lac-Serein/releases), which holds no game to start. Nothing has to be installed. The first start takes a minute or two.
+The short way: open PowerShell from the Start menu and paste this line. It downloads the newest release, unpacks it and puts a shortcut on the desktop. The same line later brings the game up to date and leaves settings, records and replays as they are.
+
+```powershell
+irm https://raw.githubusercontent.com/Yangray0124/Lac-Serein/main/Tools/install.ps1 | iex
+```
+
+Or **[download LacSerein.zip](https://github.com/Yangray0124/Lac-Serein/releases/latest/download/LacSerein.zip)**, unpack the whole folder and start `Play.cmd`. Do not take Source code from the [releases](https://github.com/Yangray0124/Lac-Serein/releases), which holds no game to start. Nothing has to be installed. The first start takes a minute or two.
 
 It needs Windows 10 or 11, 64 bit, a processor with AVX and F16C, as in most since 2012, and graphics with DirectX 12 and shader model 6. The game looks at the graphics card and chooses one of three qualities. QUALITY in the settings changes it, and `Play in low quality.cmd` starts in the lightest one.
 
@@ -43,7 +49,7 @@ The program is not signed, so Windows may warn about an unknown publisher. Choos
 4. Run build.cmd in Engine once. It fetches Wicked Engine.
 5. Run build.cmd here, then run.cmd. The first build also makes the terrain, plants and pictures.
 
-`python -B Tools/package.py` packs the built game into Build/LacSerein.zip for a release.
+`python -B Tools/package.py` packs the built game into Build/LacSerein.zip for a release, with the parts of the C++ runtime the program asks for. `Tools/install.ps1` takes the newest release from GitHub and installs or updates it. Add `-Zip` with a LacSerein.zip to install that one, and `-Folder` for another place.
 
 ## Looking around
 
@@ -76,6 +82,23 @@ A key turns the car only while it is down. When it is let go the car goes straig
 
 The guard rail stands only along the lake, above steep ground, on bridges and in the shelters. Everywhere else the car can leave the road and drive over the land until a trunk, a rock, a building or a steep bank stops it. A time trial lap does not count once the car is more than 9.3 m from the middle of the road. A shortcut of over 120 m puts the car back where it left the road, except in free driving, and so does the lake after a moment.
 
+Every race, time trial and free drive of more than 15 seconds is recorded in Build/Replays, about 1.8 MB for a lap with six cars. REPLAYS in the menu lists the last 30 runs with place, times, speeds and the way of the car. K keeps a run beyond those 30. REPLAY on the page after the finish opens the run that has just ended.
+
+| Key in a replay | Action |
+| --- | --- |
+| Space | Play or pause |
+| Left, right | Five seconds back or on. The line at the bottom can be dragged as well |
+| Up, down | Speed, from an eighth to four times |
+| C | Camera: automatic, chase, far, roll hoop, helmet, roadside, aerial, front, side, orbit with the mouse |
+| Tab | The next car |
+| D, F1 | Display of the race, all display |
+| T | Weather |
+| I, O | Beginning and end of a part |
+| E | Save a video: the whole run, the best lap or the marked part |
+| Esc | Back |
+
+A video has 1920 x 1080 pixels, 60 pictures a second and sound, as H.264 in an MP4 of about 2.3 MB a second. It goes to the folder Lac Serein in the Videos folder of the account. Nothing has to be installed for it. The speed of the computer changes only how long it takes, not the video.
+
 Escape opens the same page everywhere, during the tour, in the race menu and in a race. CONTROLS shows all keys on a keyboard and a gamepad, SETTINGS holds racing line, camera, sound, display, weather, headlights, motion blur, quality and window, and QUIT GAME asks once before it closes the program. Arrow keys, mouse and gamepad all work. Settings are kept in Build/settings.txt, except weather and window. QUALITY changes the size of the picture, the shadows and the reflections at once. Grass, trees and textures follow at the next start.
 
 Engine, wind, tyres, gravel and crowd are [recordings](Assets/Audio/README.md). The engine is by EvanBoyerman under CC BY 4.0, everything else is CC0. The typeface is drawn by Tools/typeface.py.
@@ -105,6 +128,7 @@ Run these commands separately from Build after a successful Release build. Each 
 | `SereinViewer.exe dx12 alwaysactive racetest car` | The parked car from close up as car-*.jpg, and the foot of a rear tyre in every weather as foot-*.jpg. Add `momiji` for the other circuit. |
 | `SereinViewer.exe dx12 alwaysactive racetest dust` | What the tyres lift from the road, the shoulder and the meadow, as dust-*.jpg. Add `storm` for the spray, `night`, or `momiji` for the leaves. |
 | `SereinViewer.exe dx12 alwaysactive racetest garage` | The garage, the picture of the circuit and the grid, as garage-*.jpg. |
+| `SereinViewer.exe dx12 alwaysactive racetest replay` | Drives a race by itself, plays its recording and compares every car with where it was, looks through each camera, saves five seconds as replay-test.mp4 and deletes the recording. Pictures as replay-*.jpg. Add `quick` for the first part of a race only, `trial` for a time trial, or `momiji`. With `keep` the recording stays, and `racetest tape` then shows it from the other circuit. |
 | `SereinViewer.exe dx12 alwaysactive racetest travel` | Chooses the other circuit in the garage and starts the game again with the same menu, as travel-*.jpg. |
 | `SereinViewer.exe dx12 alwaysactive racetest pace` | Time per picture at twelve moments of the same race, in viewer.log. Add `stills` for a picture of each moment as pace-*.jpg, which shows the same instant in every version, `profile` for the timings of the engine, `cost` to leave out one part of the scene after the other, `brief` for every third moment, or `full` for the whole race in real time with every picture in pace.csv (`full brief` ends six seconds after the start) |
 | `SereinViewer.exe dx12 alwaysactive film` | Records film.mp4, 1080p at 60 pictures a second with sound: a computer-driven race of one lap through all six moods, every camera and views of the land. Takes several minutes. Add `draft` for ten pictures a second as film-draft.mp4, or `patch` to take only the shots numbered in film-shots.txt, which `python -B Tools/film_join.py` then puts into film.mp4. `film cover` takes the still pictures listed in cover.txt, without the display. Needs ffmpeg on the PATH |

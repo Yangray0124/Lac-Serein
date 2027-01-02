@@ -95,4 +95,8 @@ Game/Momiji.h 蓋溫泉街、旅館、湯屋、神社、茶屋、四座紅橋、
 著色器的程序雜訊（rtNoise）很貴，瑞士全部拿掉會少 1.4 ms。SurfacePolicy.hlsli 裡乘上 0 的雜訊要用 [branch] 跳過，新寫的圖樣也要這樣做。
 引擎的工作執行緒偶爾會漏接最後一個工作，畫面會永遠停在載入，Main.cpp 每 30 格用空的工作叫醒它們。
 載入時間寫在 viewer.log 的 pipeline ready 那行，每一段各花幾秒（Main.cpp 的 stage）。可以分開做的工作用 Quality.h 的 each 交給所有核心，各工作不可互相依賴，結果要依原本的順序寫回，否則碰撞與網格會每次不同。圖片由 Quality::Early 先讀，只在 HIGH 與 MEDIUM 有作用，車輛由 Car.h 的 prepare 在背景讀取與簡化。地形用 Sectors::read 讀，引擎的讀法會多上傳一次用不到的資料。實體要在主執行緒先建好，each 裡只填內容。
+輪胎與影子之間的「縫」有兩個來源，都是煙塵。一是剛產生的煙塵出現在胎面下方（Debris.h 與 Effects.h 已改在輪胎後 2.04 到 2.08 公尺產生，Focus.hlsli 的 rtBeside 讓車底下不顯示煙塵）。二是 bodywork.cmake 省略極淡煙塵的門檻，必須用減的讓它從 0 開始，直接截斷會在車底暗處畫出一圈硬邊。
+回放：Replay.h（不依賴引擎）每秒存 30 次、每台車 62 位元組，存在 Build/Replays，留最近 30 場加上按 K 保留的。Race.h 的 roll、expose、conclude、saved 負責錄，stage、ride、strike 負責播放。Watch.h 是播放畫面與影片輸出，Runs.h 是最近比賽的列表，Reel.h 是 Film.h 與 Watch.h 共用的取像，Cinema.h 用 Windows 內建的 Media Foundation 寫 MP4，不需要 ffmpeg。改車輛狀態的欄位時要提高 Replay 的版本號。改完從 Build 執行 racetest replay（可加 quick、trial、momiji）；racetest replay quick keep momiji 之後接 racetest tape serein，檢查從另一張地圖播放。測試用 Replays-test，不會碰到玩家的紀錄。
+Sectors.h 的 pare 會保護兩種顏色相接的頂點，否則黑白格會被簡化成漸層和三角形（LOW 近看就看得到）。起跑線與發車格用標線的材質（Raceway.h 的 marks），不可改回 coat，它朝上的面有灰塵雜訊，黑格會像沒擦乾淨。
+下載：Tools/install.ps1 從 GitHub 取最新版，安裝到 %LOCALAPPDATA%\Programs\LacSerein，再跑一次就是更新，設定、成績與回放會留下。Tools/package.py 自己從執行檔找出需要的 C++ 元件，v0.3 的壓縮檔少了 msvcp140_2.dll。多人連線的設計在 MULTIPLAYER.md，尚未實作。
 楓葉山道的灰色護欄在紅橋前 0.3 公尺結束，收成往外彎的圓頭並有自己的立柱（Circuit.h 的 curl、apart）。橋的欄杆在 Momiji.h，改橋的起訖或欄杆柱的位置時兩邊要一起看，用 shots 拍四座橋的兩端檢查。

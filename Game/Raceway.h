@@ -25,6 +25,8 @@ struct Raceway {
     Batches parts;
     // Printed faces share one picture and are drawn last.
     std::vector<uint32_t> printed;
+    // Paint on the road. It looks like the lines, without the dust that lies on painted steel and would smear the black squares.
+    std::vector<uint32_t> marks;
     // Glasses of the floodlights.
     std::vector<uint32_t> bright;
     const Circuit *road=nullptr;
@@ -101,6 +103,8 @@ struct Raceway {
         auto patch=[&](float s0,float s1,float v0,float v1,P tone,float lift=.021f) {
             auto p=[&](float s,float v) {const auto q=track.place(s,v,lift); return P{q.x,q.y,q.z};};
             Circuit::coat(m,p(s0,v0),p(s0,v1),p(s1,v0),p(s1,v1),tone);
+            marks.insert(marks.end(),m.indices.end()-6,m.indices.end());
+            m.indices.resize(m.indices.size()-6);
         };
         // Chequered band across the road, three rows of half-metre squares.
         const float in=Track::slim;
@@ -772,7 +776,7 @@ struct Raceway {
         glass.SetDoubleSided(true);
         glass.SetEmissiveColor({1,.93f,.82f,0});
         Lighting::panes.push_back({glassMat,30.f});
-        for(auto [id,list]:{std::pair{sheetMat,&printed},std::pair{glassMat,&bright}}) {
+        for(auto [id,list]:{std::pair{sheetMat,&printed},std::pair{glassMat,&bright},std::pair{route.shaded[1],&marks}}) {
             auto &part=m.subsets.emplace_back();
             part.indexOffset=uint32_t(m.indices.size());
             part.indexCount=uint32_t(list->size());
@@ -783,6 +787,7 @@ struct Raceway {
         m=Mesh{};
         printed.clear();
         bright.clear();
+        marks.clear();
     }
 };
 }

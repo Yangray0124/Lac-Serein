@@ -23,6 +23,12 @@ inline void pare(SceneMesh &m) {
     struct Piece { unsigned count=0; float widest=0; P low{9e9f,9e9f,9e9f},high{-9e9f,-9e9f,-9e9f}; };
     struct Shape { std::vector<unsigned> piece; std::vector<float> width,longest; std::vector<Piece> pieces; };
     std::vector<Shape> shapes(base.size());
+    // Where two colours meet, as in the chequered line, the simplifier must not run one into the other.
+    std::vector<unsigned char> seam(m.vertex_positions.size());
+    auto apart=[&](unsigned a,unsigned b) {
+        for(int k=0;k<24;k+=8) if(std::abs(int(m.vertex_colors[a]>>k&255)-int(m.vertex_colors[b]>>k&255))>40) return true;
+        return false;
+    };
     for(size_t q=0;q<base.size();q++) {
         const auto *from=m.indices.data()+base[q].indexOffset;
         const size_t n=base[q].indexCount;
@@ -30,6 +36,10 @@ inline void pare(SceneMesh &m) {
         // Faces of one piece meet in the same places without sharing vertices.
         std::vector<unsigned> same(n);
         meshopt_generateShadowIndexBuffer(same.data(),from,n,&at[0].x,m.vertex_positions.size(),sizeof(P),sizeof(P));
+        if(!m.vertex_colors.empty()) {
+            for(size_t i=0;i<n;i++) if(apart(from[i],same[i])) seam[same[i]]=meshopt_SimplifyVertex_Protect;
+            for(size_t i=0;i<n;i++) seam[from[i]]|=seam[same[i]];
+        }
         for(auto i:same) root[i]=i;
         auto find=[&](unsigned i) {while(root[i]!=i) i=root[i]=root[root[i]]; return i;};
         for(size_t i=0;i<n;i+=3) {root[find(same[i])]=find(same[i+1]); root[find(same[i+1])]=find(same[i+2]);}
@@ -72,7 +82,7 @@ inline void pare(SceneMesh &m) {
         if(!kept.empty()) {
             std::vector<unsigned> less(kept.size());
             less.resize(meshopt_simplifyWithAttributes(less.data(),kept.data(),kept.size(),&at[0].x,m.vertex_positions.size(),sizeof(P),
-                traits[0].data(),sizeof(traits[0]),std::array<float,5>{.012f,.012f,.012f,.5f,.5f}.data(),5,nullptr,0,level.error,
+                traits[0].data(),sizeof(traits[0]),std::array<float,5>{.012f,.012f,.012f,.5f,.5f}.data(),5,seam.data(),0,level.error,
                 meshopt_SimplifyErrorAbsolute|meshopt_SimplifyPermissive|meshopt_SimplifyPrune|meshopt_SimplifySparse,nullptr));
             out.insert(out.end(),less.begin(),less.end());
         }
