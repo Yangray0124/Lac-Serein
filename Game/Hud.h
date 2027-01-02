@@ -332,17 +332,19 @@ struct Hud {
         }
         scene(b,r);
     }
-    // The picture of a circuit fills the screen. Its name stands in the lower left corner, so another shape of screen loses the other edges.
+    // The picture of a circuit or the cover fills the screen. The name of a circuit stands in the lower left corner, the title of the cover
+    // in the middle of the foot, so another shape of screen loses the other edges.
     static void poster(const Brush &b,int land,float strength,const std::string &line,const std::string &below) {
         if(strength<=0) return;
-        const auto &picture=b.art.posters[land%Map::Places];
+        const auto &picture=b.art.posters[land];
         b.rule(-1,-1,b.W+2,Brush::H+2,{.024f,.039f,.047f,strength});
         if(picture.IsValid()) {
             const float w=std::max(b.W,Brush::H*16/9),h=w*9/16;
-            wi::image::Params p(0,(Brush::H-h)*b.u,w*b.u,h*b.u,{1,1,1,strength});
+            wi::image::Params p((land==Map::Places?(b.W-w)/2:0)*b.u,(Brush::H-h)*b.u,w*b.u,h*b.u,{1,1,1,strength});
             p.blendFlag=wi::enums::BLENDMODE_ALPHA;
             wi::image::Draw(&picture.GetTexture(),p,b.cmd);
         }
+        if(land==Map::Places) return;
         b.text(b.W-96,930,30,line,Brush::faded(white,strength),Brush::Right,.1f,1);
         b.text(b.W-96,982,30,below,Brush::faded(mint,strength),Brush::Right,.1f,3);
     }

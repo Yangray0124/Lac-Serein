@@ -248,7 +248,8 @@ add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Momiji/Ready.txt"
 add_custom_target(Momiji DEPENDS "${CMAKE_BINARY_DIR}/Momiji/Ready.txt")
 add_dependencies(Momiji BiomeMaps Skyline RaceData)
 add_dependencies(LakeViewer Momiji)
-# Pictures on the screens of the garage.
+# Pictures on the screens of the garage, and the cover that the game starts with.
 foreach(land Serein Momiji)
     configure_file("Assets/Posters/${land}.jpg" "${land}/Poster.jpg" COPYONLY)
 endforeach()
+configure_file("Assets/Posters/Cover.jpg" "Serein/Cover.jpg" COPYONLY)

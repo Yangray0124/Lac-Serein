@@ -237,19 +237,24 @@ struct Vegetation {
         m.indices.insert(m.indices.end(),{k,k+1,k+2,k+2,k+1,k+3,k+2,k+1,k,k+3,k+1,k+2});
     }
     void groves(Scene &s,ID mat) {
+        std::vector<Grove*> all;
         for(auto &[cell,g]:forest) {
             g.coarse=s.Entity_CreateMesh("Forest");
+            g.object=object(s,g.coarse);
+            s.objects.GetComponent(g.object)->draw_distance=4200;
+            g.mass=s.Entity_CreateMesh("Canopy");
+            all.push_back(&g);
+        }
+        // References stay valid from here on: no more meshes are added.
+        each(all.size(),[&](size_t k) {
+            auto &g=*all[k];
             auto &m=*s.meshes.GetComponent(g.coarse);
             for(auto &tree:g.trees) {
                 const auto &model=models[tree.model];
                 float tall=model.height*tree.scale;
                 for(uint32_t v=0;v<views;v++) card(m,tree,v,model.half*tall,tall,-tree.turn,0,true);
             }
-            upload(m,mat,true);
-            g.object=object(s,g.coarse);
-            s.objects.GetComponent(g.object)->draw_distance=4200;
             // Far groves use fewer, broader and lower crowns that overlap into one mass.
-            g.mass=s.Entity_CreateMesh("Canopy");
             auto &mass=*s.meshes.GetComponent(g.mass);
             for(size_t i=0;i<g.trees.size();i+=g.trees.size()>5?2:1) {
                 const auto &tree=g.trees[i];
@@ -257,8 +262,8 @@ struct Vegetation {
                 float tall=model.height*tree.scale*.42f+7.2f, wide=std::max(model.half*1.35f,.34f)*tall;
                 for(uint32_t v=0;v<2;v++) card(mass,tree,v,wide,tall,v?XM_PI/6-tree.turn:-tree.turn,1.2f,false);
             }
-            upload(mass,mat,true);
-        }
+            for(ID id:{g.coarse,g.mass}) upload(*s.meshes.GetComponent(id),mat,true);
+        });
     }
     void create(Scene &s,const Circuit &road) {
         groveSize=Quality::made().grove;

@@ -84,7 +84,7 @@ struct Race {
     float yaw=0,pitch=0,fov=57,tilt=0,behind=0,orbit=0,closeUp=.3f,pull=0,cut=0;
     int seen=-1;
     // A fixed place beside the car for close pictures, in the axes of the car. No field of view means that it is off.
-    struct Still { P eye{},at{}; float fov=0; } still;
+    struct Still { P eye{},at{}; float fov=0; bool tied=false; } still;
     // A place in the world to look from instead, for Film.h.
     Still outside;
     // Such a view keeps the sound of the car, at half the strength, so that nothing breaks off at a cut.
@@ -103,13 +103,15 @@ struct Race {
             const auto [cx,cz]=key(track.line[i].x,track.line[i].z);
             for(int z=-1;z<=1;z++) for(int x=-1;x<=1;x++) around.emplace(std::pair{cx+x,cz+z},i);
         }
-        size_t found=0;
-        for(size_t k=0;k<s.objects.GetCount();k++) {
+        // All cores look for places, each in objects of its own. Afterwards the places are taken over one after the other.
+        struct Place { int i; float out; bool right; };
+        std::vector<std::vector<Place>> places(s.objects.GetCount());
+        each(places.size(),[&](size_t k) {
             const auto &o=s.objects[k];
-            if(o.IsNotVisibleInMainCamera()) continue;
+            if(o.IsNotVisibleInMainCamera()) return;
             const auto *m=s.meshes.GetComponent(o.meshID);
             const auto *name=s.names.GetComponent(o.meshID);
-            if(!m || !name || (name->name!="Village sector" && name->name.find("Raceway")==std::string::npos)) continue;
+            if(!m || !name || (name->name!="Village sector" && name->name.find("Raceway")==std::string::npos)) return;
             for(auto &part:detailed(*m)) for(uint32_t i=0;i+2<part.indexCount;i+=3) {
                 P v[3];
                 for(int j=0;j<3;j++) v[j]=m->vertex_positions[m->indices[part.indexOffset+i+j]];
@@ -130,12 +132,16 @@ struct Race {
                         hint=spot.i;
                         const float up=y-spot.level,out=fabsf(spot.side);
                         if(up<.3f || up>1.1f || out<5.9f-Track::slim || out>9.6f-Track::slim) continue;
-                        auto &edge=spot.side>0?track.high:track.low;
-                        edge[spot.i]=spot.side>0?std::min(edge[spot.i],out-.03f):std::max(edge[spot.i],.03f-out);
-                        found++;
+                        places[k].push_back({spot.i,out,spot.side>0});
                     }
                 }
             }
+        });
+        size_t found=0;
+        for(auto &list:places) for(auto &p:list) {
+            auto &edge=p.right?track.high:track.low;
+            edge[p.i]=p.right?std::min(edge[p.i],p.out-.03f):std::max(edge[p.i],.03f-p.out);
+            found++;
         }
         // Rails and walls have vertices only every few metres.
         for(auto *edge:{&track.high,&track.low}) {
@@ -169,9 +175,11 @@ struct Race {
             }
         }
         // First the floors beside the road that a car can roll onto. Benches and walls are too narrow to count.
-        for(size_t k=0;k<s.meshes.GetCount();k++) {
+        struct Step { int a,b; float y; };
+        std::vector<std::vector<Step>> steps(s.meshes.GetCount());
+        each(steps.size(),[&](size_t k) {
             const auto *name=s.names.GetComponent(s.meshes.GetEntity(k));
-            if(!name || (name->name!="Village sector" && name->name.find("Raceway")==std::string::npos)) continue;
+            if(!name || (name->name!="Village sector" && name->name.find("Raceway")==std::string::npos)) return;
             const auto &m=s.meshes[k];
             for(auto &part:detailed(m)) for(uint32_t i=0;i+2<part.indexCount;i+=3) {
                 P v[3];
@@ -194,22 +202,28 @@ struct Race {
                     const float y=v[0].y+uy*f+wy*g,land=track.ground(a*c,b*c);
                     // The road and its shoulder have their own height.
                     if(y<land+.04f || y>land+1.9f || fabsf(track.locate(a*c,b*c,spot.i).side)<7.1f-Track::slim) continue;
-                    track.floors.raise(a,b,y);
+                    steps[k].push_back({a,b,y});
                 }
             }
-        }
+        });
+        for(auto &list:steps) for(auto &q:list) track.floors.raise(q.a,q.b,q.y);
+        // The cores look for points, each in objects of its own. Whether a point of a wall is needed depends on those before it,
+        // so the points are added in the order of the objects, a batch at a time to save memory.
+        struct Point { float x,z,r; bool beside,wall; };
+        constexpr size_t batch=256;
+        std::vector<std::vector<Point>> points(batch);
         size_t found=0;
-        for(size_t k=0;k<s.objects.GetCount();k++) {
+        const auto search=[&](size_t k,std::vector<Point> &out_) {
             const auto &o=s.objects[k];
-            if(o.IsNotVisibleInMainCamera()) continue;
+            if(o.IsNotVisibleInMainCamera()) return;
             const auto *m=s.meshes.GetComponent(o.meshID);
             const auto *name=s.names.GetComponent(o.meshID),*own=s.names.GetComponent(s.objects.GetEntity(k));
-            if(!m || !name || m->vertex_positions.empty()) continue;
+            if(!m || !name || m->vertex_positions.empty()) return;
             if(own && (own->name=="Outcrop" || own->name=="Prop")) {
                 const bool prop=own->name=="Prop";
                 const auto *t=s.transforms.GetComponent(s.objects.GetEntity(k));
                 const auto world=t->GetLocalMatrix();
-                if(around.find(key(t->translation_local.x,t->translation_local.z))==around.end()) continue;
+                if(around.find(key(t->translation_local.x,t->translation_local.z))==around.end()) return;
                 const size_t step=std::max<size_t>(1,m->vertex_positions.size()/900);
                 for(size_t i=0;i<m->vertex_positions.size();i+=step) {
                     P p;
@@ -217,12 +231,11 @@ struct Race {
                     const float up=p.y-track.ground(p.x,p.z);
                     // The car rolls over low stones.
                     if(up<(prop?.28f:.5f) || up>1.3f) continue;
-                    track.rest.add(p.x,p.z,prop?.08f:.16f);
-                    found++;
+                    out_.push_back({p.x,p.z,prop?.08f:.16f,false,false});
                 }
-                continue;
+                return;
             }
-            if(name->name!="Village sector" && name->name.find("Raceway")==std::string::npos) continue;
+            if(name->name!="Village sector" && name->name.find("Raceway")==std::string::npos) return;
             for(auto &part:detailed(*m)) for(uint32_t i=0;i+2<part.indexCount;i+=3) {
                 P v[3];
                 for(int j=0;j<3;j++) v[j]=m->vertex_positions[m->indices[part.indexOffset+i+j]];
@@ -269,11 +282,20 @@ struct Race {
                             const bool level=fabsf(track.ground(x,z)-spot.level)<2;
                             if(beside?out<5.9f-Track::slim || out>9.6f-Track::slim:out<9.6f-Track::slim && level && up==land) continue;
                             if(up==deck && out<7.1f-Track::slim) continue;
-                            auto &layer=beside?track.rails:track.rest;
-                            if(layer.at(x,z)>-.03f) {layer.add(x,z,.12f); found++;}
+                            out_.push_back({x,z,.12f,beside,true});
                         }
                     }
                 }
+            }
+        };
+        for(size_t from=0;from<s.objects.GetCount();from+=batch) {
+            const size_t n=std::min(batch,s.objects.GetCount()-from);
+            each(n,[&](size_t k) {points[k].clear(); search(from+k,points[k]);});
+            for(size_t k=0;k<n;k++) for(auto &p:points[k]) {
+                auto &layer=p.beside?track.rails:track.rest;
+                if(p.wall && layer.at(p.x,p.z)<=-.03f) continue;
+                layer.add(p.x,p.z,p.r);
+                found++;
             }
         }
         for(auto &[at,grove]:plants.forest) for(auto &tree:grove.trees) {
@@ -667,6 +689,15 @@ struct Race {
             eye=local(still.eye.x,still.eye.y,still.eye.z,c.yaw);
             look(local(still.at.x,still.at.y,still.at.z,c.yaw));
             fov=still.fov; closeUp=.04f;
+            if(still.tied) {
+                // The camera leans with the road under the car. The same numbers show the same car then, wherever it drives.
+                Garage::Pose p=Garage::pose(c);
+                p.pitch=p.roll=p.heave=0;
+                eye=Garage::fix(p,still.eye); look(Garage::fix(p,still.at));
+                const P foot=Garage::fix(p,{}),head=Garage::fix(p,{0,1,0});
+                const P ahead{sinf(yaw)*cosf(pitch),sinf(pitch),cosf(yaw)*cosf(pitch)},up{head.x-foot.x,head.y-foot.y,head.z-foot.z};
+                tilt=-atan2f(ahead.x*up.z-ahead.z*up.x,up.y-ahead.y*(ahead.x*up.x+ahead.y*up.y+ahead.z*up.z));
+            }
             return;
         }
         // For a moment after a jump the camera still settles.

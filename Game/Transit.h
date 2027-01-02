@@ -138,6 +138,25 @@ struct Transit {
     }
     // Finished ground of every building site. Triangles are split wherever they stray more than a few centimetres from it,
     // so kerbs, walls and banks meet the grass in a clean line.
+    static constexpr unsigned gone=~0u;
+    // Takes the triangles with a corner in some area out of a mesh. They leave gaps, which close() removes.
+    template<class In> static std::vector<unsigned> cut(SceneMesh &m,In in) {
+        constexpr size_t part=3*65536;
+        std::vector<std::vector<size_t>> found((m.indices.size()+part-1)/part);
+        each(found.size(),[&](size_t k) {
+            for(size_t i=k*part;i<std::min(m.indices.size(),(k+1)*part);i+=3) {
+                const unsigned *v=&m.indices[i];
+                if(v[0]!=gone && (in(m.vertex_positions[v[0]]) || in(m.vertex_positions[v[1]]) || in(m.vertex_positions[v[2]]))) found[k].push_back(i);
+            }
+        });
+        std::vector<unsigned> out;
+        for(auto &list:found) for(size_t i:list) for(int j=0;j<3;j++) {out.push_back(m.indices[i+j]); m.indices[i+j]=gone;}
+        return out;
+    }
+    static void close(SceneMesh &m) {
+        m.indices.erase(std::remove(m.indices.begin(),m.indices.end(),gone),m.indices.end());
+        m.subsets[0].indexCount=uint32_t(m.indices.size());
+    }
     void grade(SceneMesh &m) {
         std::ifstream in("Serein/Sites.bin",std::ios::binary);
         in.exceptions(std::ios::failbit|std::ios::badbit);
@@ -160,14 +179,7 @@ struct Transit {
                 const float s=u-i,t=v-j,*row=&level[j*n[0]+i],*next=row+n[0];
                 return (row[0]*(1-s)+row[1]*s)*(1-t)+(next[0]*(1-s)+next[1]*s)*t;
             };
-            std::vector<unsigned> rest,patch;
-            rest.reserve(m.indices.size());
-            for(size_t i=0;i<m.indices.size();i+=3) {
-                bool close=false;
-                for(int j=0;j<3;j++) close|=within(m.vertex_positions[m.indices[i+j]],0);
-                auto &out=close?patch:rest;
-                out.insert(out.end(),m.indices.begin()+i,m.indices.begin()+i+3);
-            }
+            std::vector<unsigned> patch=cut(m,[&](const P &p) {return within(p,0);});
             divide(m,patch,6,[&](P p,P q,P &c) {
                 const float l=hypotf(p.x-q.x,p.z-q.z);
                 if(l<.34f || !within(c,.3f)) return false;
@@ -199,10 +211,9 @@ struct Transit {
                 spot=p;
             }
             for(auto &[i,n]:normals) XMStoreFloat3(&m.vertex_normals[i],XMVector3Normalize(XMLoadFloat3(&n)+XMVectorSet(0,1e-5f,0,0)));
-            m.indices=std::move(rest);
             m.indices.insert(m.indices.end(),patch.begin(),patch.end());
         }
-        m.subsets[0].indexCount=uint32_t(m.indices.size());
+        close(m);
         added=(m.indices.size()-before)/3;
     }
 
@@ -218,17 +229,7 @@ struct Transit {
                 return Local{s*g.way,p.y-c.y,(p.z-c.z)*e.x-(p.x-c.x)*e.z};
             };
             auto inside=[](Local q) {return q.s>-21 && q.s<14 && fabsf(q.v)<13;};
-            std::vector<unsigned> rest,patch;
-            rest.reserve(m.indices.size());
-            for(size_t i=0;i<m.indices.size();i+=3) {
-                bool close=false;
-                for(int j=0;j<3;j++) {
-                    const P &p=m.vertex_positions[m.indices[i+j]];
-                    close|=fabsf(p.x-mouth.x)<36 && fabsf(p.z-mouth.z)<36;
-                }
-                auto &out=close?patch:rest;
-                out.insert(out.end(),m.indices.begin()+i,m.indices.begin()+i+3);
-            }
+            std::vector<unsigned> patch=cut(m,[&](const P &p) {return fabsf(p.x-mouth.x)<36 && fabsf(p.z-mouth.z)<36;});
             divide(m,patch,7,[&](P p,P q,P &c) {
                 const auto l=local(c);
                 const bool sharp=fabsf(l.s)<2.6f || (l.s>0 && fabsf(fabsf(l.v)-retain)<1.6f);
@@ -264,10 +265,9 @@ struct Transit {
                 if(fabsf(mean.s)<12 && fabsf(mean.v)<1.7f && mean.y>-.3f && mean.y<5.2f) throw std::runtime_error("Ground left in a tunnel mouth");
             }
             for(auto &[i,n]:normals) XMStoreFloat3(&m.vertex_normals[i],XMVector3Normalize(XMLoadFloat3(&n)+XMVectorSet(0,1e-5f,0,0)));
-            m.indices=std::move(rest);
             m.indices.insert(m.indices.end(),kept.begin(),kept.end());
-            m.subsets[0].indexCount=uint32_t(m.indices.size());
         }
+        close(m);
     }
     // Ground beside these points keeps its full detail at any distance.
     std::vector<P> anchors(std::vector<P> road) const {

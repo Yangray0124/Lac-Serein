@@ -55,7 +55,7 @@ Run python -B Tools/validate_serein.py for offline mesh, route and vegetation ch
 
 ## Racing
 
-Press Enter in the viewer, or start with `SereinViewer.exe dx12 race`. The menu opens in the garage. CIRCUIT chooses between Lac Serein and Momiji Pass. START shows a picture of the circuit and then the grid. For the other circuit the game starts again behind that picture, which takes up to a minute, and goes straight to the race. The words `momiji` and `serein` do the same on the command line. The menu offers a race against five cars over 1, 2, 3 or 5 laps, a time trial with the ghost of your best lap, and free driving.
+Press Enter in the viewer, or start with `SereinViewer.exe dx12 race`. The game loads behind a cover that shows one car on both circuits. The menu opens in the garage. CIRCUIT chooses between Lac Serein and Momiji Pass. START shows a picture of the circuit and then the grid. For the other circuit the game starts again behind that picture, which takes up to a minute, and goes straight to the race. The words `momiji` and `serein` do the same on the command line. The menu offers a race against five cars over 1, 2, 3 or 5 laps, a time trial with the ghost of your best lap, and free driving.
 
 | Key | Gamepad | Action |
 | --- | --- | --- |

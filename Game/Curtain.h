@@ -9,7 +9,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #pragma comment(lib,"gdiplus.lib")
 
 namespace alpine {
-// The picture of a circuit while the program loads, which takes too long to answer Windows. Windows keeps a layered window by itself.
+// The cover or the picture of a circuit while the program loads, which takes too long to answer Windows. Windows keeps a layered window by itself.
 struct Curtain {
     HWND h{};
     HDC ink{};
@@ -18,8 +18,9 @@ struct Curtain {
     ULONG_PTR token{};
     static constexpr const wchar_t *kind=L"SereinCurtain";
 
-    // whole covers the screen, otherwise a card in its middle. The lines stand in the lower right corner.
-    void open(const std::wstring &poster,bool whole,const std::wstring &line,const std::wstring &below) {
+    // whole covers the screen, otherwise a card in its middle. The lines stand in the lower right corner. Where the screen is narrower than the
+    // picture, side says how much of what is lost goes on the left: nothing when a name stands there, half for a title in the middle.
+    void open(const std::wstring &poster,float side,bool whole,const std::wstring &line,const std::wstring &below) {
         if(h) return;
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         Gdiplus::GdiplusStartupInput input;
@@ -54,9 +55,9 @@ struct Curtain {
             g.SetSmoothingMode(SmoothingModeAntiAlias);
             Image picture(poster.c_str());
             if(picture.GetLastStatus()==Ok && picture.GetWidth()) {
-                // The name stands in the lower left corner, so a screen of another shape loses the other edges.
+                // All words stand at the foot, so a wider screen loses the top.
                 const float k=std::max(size.cx/float(picture.GetWidth()),size.cy/float(picture.GetHeight()));
-                g.DrawImage(&picture,RectF(0,size.cy-k*picture.GetHeight(),k*picture.GetWidth(),k*picture.GetHeight()));
+                g.DrawImage(&picture,RectF(side*(size.cx-k*picture.GetWidth()),size.cy-k*picture.GetHeight(),k*picture.GetWidth(),k*picture.GetHeight()));
             }
             PrivateFontCollection fonts;
             fonts.AddFontFile(L"Serein/Serein.ttf");

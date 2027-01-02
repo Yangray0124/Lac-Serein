@@ -4,6 +4,14 @@
 #if defined(TERRAINBLENDED) || defined(ENVMAPRENDERING)
 #define RT_GUEST
 #endif
+// Ground and roads have shaders of their own as well, in two more kinds that the engine offers and nothing uses. The block of the ground is by
+// far the longest here, and grass, trees and buildings would pay for it in every pixel. Tools/bodywork.cmake turns those kinds into RT_GROUND.
+#if !defined(RT_GROUND) || defined(ENVMAPRENDERING)
+#define RT_THINGS
+#endif
+#if defined(RT_GROUND) || defined(ENVMAPRENDERING) || defined(PREPASS) || defined(DEPTHONLY)
+#define RT_LAND
+#endif
 // Mood values set by Game/Mood.h: x wetness, y cloud shadow strength, z night.
 float3 rtMood=GetZenithColor();
 #ifdef RT_GUEST
@@ -28,6 +36,7 @@ if(rtMood.x>1.5) rtMood.x-=2;
 // Baked masks cover the 5 km square around the lake. Row 0 is the northern edge.
 float2 reliefUV=(float2(surface.P.x,-surface.P.z)/5000+.5)*(1023./1024.)+.5/1024.;
 bool charted=all(abs(surface.P.xz)<2495) && !rtInside;
+#ifdef RT_THINGS
 [branch] if(material.userdata.x==0x524f434bu) {
     // Loose blocks match the walls they fell from.
     float tone=dot(surface.baseColor.rgb,float3(.30,.52,.18));
@@ -82,9 +91,12 @@ bool charted=all(abs(surface.P.xz)<2495) && !rtInside;
     float2 warp=rtWarp(xy/38);
     float variation=.58*rtNoise(xy/155+warp*.35)+.42*rtNoise(xy/18+warp*.65);
     surface.baseColor.rgb*=lerp(float3(.70,.90,.92),float3(1.26,1.10,.98),variation)*(.80+.40*variation);
-    float basin=rtNoise(surface.P.xz/230+warp*.22);
-    float dry=saturate(.48*basin+.52*rtNoise(surface.P.xz/56+float2(basin,-basin)*1.6)+.00025*surface.P.y);
-    surface.baseColor.rgb*=lerp(1,lerp(float3(.61,.80,.72),float3(1.44,1.13,.81),dry),smoothstep(28,240,dist));
+    // Here and below: noise that is multiplied by nothing is not worked out. Patterns are the costliest part of this file.
+    [branch] if(dist>28) {
+        float basin=rtNoise(surface.P.xz/230+warp*.22);
+        float dry=saturate(.48*basin+.52*rtNoise(surface.P.xz/56+float2(basin,-basin)*1.6)+.00025*surface.P.y);
+        surface.baseColor.rgb*=lerp(1,lerp(float3(.61,.80,.72),float3(1.44,1.13,.81),dry),smoothstep(28,240,dist));
+    }
     // Withered blades between green ones.
     surface.baseColor.rgb*=lerp(float3(1,1,1),lerp(float3(1.20,.98,.66),float3(1.95,1.22,.62),smoothstep(.35,.7,variation)),rtAutumn);
     [branch] if(charted) {
@@ -388,6 +400,10 @@ bool charted=all(abs(surface.P.xz)<2495) && !rtInside;
     }
 }
 #endif
+#endif
+#endif
+#ifdef RT_LAND
+#ifdef OBJECTSHADER_USE_UVSETS
 [branch] if (material.userdata.x==0x41535048u) {
     float2 roadP=surface.P.xz;
     float2 roadUV=float2(.81*roadP.x+.586*roadP.y,.81*roadP.y-.586*roadP.x)/4.64;
@@ -395,7 +411,8 @@ bool charted=all(abs(surface.P.xz)<2495) && !rtInside;
     float wear=smoothstep(.25,.75,rtNoise(roadP/5.7)+.36*(rtNoise(roadP/1.6)-.5));
     float3 repair=material.textures[BASECOLORMAP].Sample(sampler_objectshader,roadUV.xyxy).rgb;
     surface.baseColor.rgb=lerp(surface.baseColor.rgb,repair*.66,.14+.76*wear);
-    float patch=smoothstep(.67,.705,rtNoise(roadP/6.8)+.09*rtNoise(roadP/.54));
+    float patch=rtNoise(roadP/6.8);
+    [branch] if(patch>.58) patch=smoothstep(.67,.705,patch+.09*rtNoise(roadP/.54)); else patch=0;
     // The scan is cracked everywhere. Keep that for old stretches and seal most of the road.
     // Car parks and forecourts are newer than the road.
     float old=material.userdata.y==1?0:smoothstep(.55,.70,rtNoise(roadP/33+7));
@@ -408,15 +425,19 @@ bool charted=all(abs(surface.P.xz)<2495) && !rtInside;
     // zw holds the metres from the middle of that line and how much has been laid down.
     [branch] if(material.userdata.y==0) {
         float aside=uvsets.z+1.2*(rtNoise(roadP/13+3)-.5), off=abs(aside);
-        float streak=lerp(.5,rtNoise(float2(aside*5.3+2*rtNoise(roadP/19),4*rtNoise(roadP/43)))*.6+rtNoise(float2(aside*15+rtNoise(roadP/9),3*rtNoise(roadP/31)))*.4,1-smoothstep(45,150,dist));
+        float streak=.5;
+        [branch] if(dist<150 && off<4.6 && uvsets.w>0)
+            streak=lerp(.5,rtNoise(float2(aside*5.3+2*rtNoise(roadP/19),4*rtNoise(roadP/43)))*.6+rtNoise(float2(aside*15+rtNoise(roadP/9),3*rtNoise(roadP/31)))*.4,1-smoothstep(45,150,dist));
         float wide=off/1.95, rut=(off-.78)/.34;
         float laid=saturate(uvsets.w*(exp(-wide*wide*wide*wide)*(.50+.70*streak)+.40*exp(-rut*rut)));
         surface.baseColor.rgb*=lerp(float3(1.10,1.09,1.06),float3(.34,.34,.36),laid);
         surfaceMap.g=saturate(surfaceMap.g-.24*laid);
         surface.N=normalize(lerp(surface.N,normalize(input.nor),.45*laid));
         // Off the line the wind leaves grit and dust, most of it near the edges.
-        float grit=smoothstep(2.4,4.6,off)*smoothstep(.35,.75,rtNoise(roadP/2.7)*.6+rtNoise(roadP/.9)*.4);
-        surface.baseColor.rgb=lerp(surface.baseColor.rgb,float3(.135,.126,.108),.34*grit);
+        [branch] if(off>2.4) {
+            float grit=smoothstep(2.4,4.6,off)*smoothstep(.35,.75,rtNoise(roadP/2.7)*.6+rtNoise(roadP/.9)*.4);
+            surface.baseColor.rgb=lerp(surface.baseColor.rgb,float3(.135,.126,.108),.34*grit);
+        }
     }
 #endif
 #ifdef RT_GUEST
@@ -474,7 +495,7 @@ bool charted=all(abs(surface.P.xz)<2495) && !rtInside;
     side=max(side/(side.x+side.y+side.z)-.14,0);
     side/=side.x+side.y+side.z;
     float3 dPdx=ddx(P),dPdy=ddy(P);
-    #define RT_SIDE(wide,tall) (side.x*rtNoise(P.zy/float2(wide,tall)+warp)+side.y*rtNoise(P.xz/float2(wide,wide)+warp)+side.z*rtNoise(P.xy/float2(wide,tall)-warp))
+    #define RT_SIDE(wide,tall) rtSide(P,side,warp,wide,tall)
     float2 xy=P.xz+float2(.31,-.46)*P.y;
     float2 warp=rtWarp(xy/38);
     float regional=rtNoise(xy/155+warp*.35);
@@ -506,11 +527,14 @@ bool charted=all(abs(surface.P.xz)<2495) && !rtInside;
     coverage.w=snow;
     float farMix=smoothstep(35,460,dist);
     // World-space features stay fixed as fine texture detail fades into mipmaps.
-    float basin=rtNoise(P.xz/230+warp*.22);
-    float drainage=rtNoise(P.xz/56+float2(basin,-basin)*1.6);
-    float dry=saturate(.48*basin+.52*drainage+dot(N.xz,float2(.29,-.32))+.00025*P.y);
-    float mineral=RT_SIDE(38,38);
     float macroMix=smoothstep(28,240,dist);
+    float dry=.5, mineral=.5;
+    [branch] if(cliff<1 && (macroMix>0 || N.y>.93)) {
+        float basin=rtNoise(P.xz/230+warp*.22);
+        float drainage=rtNoise(P.xz/56+float2(basin,-basin)*1.6);
+        dry=saturate(.48*basin+.52*drainage+dot(N.xz,float2(.29,-.32))+.00025*P.y);
+    }
+    [branch] if(macroMix>0) mineral=RT_SIDE(38,38);
     // Derivatives must be taken before branching on material coverage.
     float3 dqdx=ddx(q),dqdy=ddy(q);
     LayerSample stone=(LayerSample)0, grass=(LayerSample)0, gravel=(LayerSample)0, ice=(LayerSample)0;
@@ -536,7 +560,8 @@ bool charted=all(abs(surface.P.xz)<2495) && !rtInside;
         RT_MEAN(gravel,means[1])
         RT_MEAN(ice,means[2])
     }
-    // Retain medium-sized fractures and drifts after the close maps mip out.
+    // Retain medium-sized fractures and drifts after the close maps mip out. Nearer than that both are multiplied by nothing.
+    float mountain=smoothstep(115,670,dist);
     float2 driftUV=float2(P.x+.47*P.z-.18*P.y,P.z-.47*P.x+.55*P.y)/61+warp*.12;
     float4 fracture=float4(.45,.45,.45,.5);
     float3 broken=0;
@@ -561,11 +586,12 @@ bool charted=all(abs(surface.P.xz)<2495) && !rtInside;
             broken+=side[face]*(U*a.x+V*a.y);
             hollow+=side[face]*(large.b-.6+.75*(small.b-.6));
             shade+=side[face]*(large.a-.5+.75*(small.a-.5));
-            [branch] if(!plain) fracture+=side[face]*bindless_textures[NonUniformResourceIndex(descriptor_index(material.userdata.x & 65535u))].SampleGrad(sampler_linear_wrap,at/87+warp*.075,ax/87,ay/87);
+            [branch] if(!plain && mountain>0) fracture+=side[face]*bindless_textures[NonUniformResourceIndex(descriptor_index(material.userdata.x & 65535u))].SampleGrad(sampler_linear_wrap,at/87+warp*.075,ax/87,ay/87);
         }
     }
-    float4 drift=bindless_textures[NonUniformResourceIndex(descriptor_index(material.userdata.w & 65535u))].Sample(sampler_aniso_wrap,driftUV);
-    float mountain=smoothstep(115,670,dist);
+    float2 driftX=ddx(driftUV), driftY=ddy(driftUV);
+    float4 drift=.5;
+    [branch] if(mountain>0) drift=bindless_textures[NonUniformResourceIndex(descriptor_index(material.userdata.w & 65535u))].SampleGrad(sampler_aniso_wrap,driftUV,driftX,driftY);
     stone.albedo=lerp(stone.albedo,fracture.rgb*fracture.rgb,.22*mountain);
     ice.albedo=lerp(ice.albedo,drift.rgb*drift.rgb,.43*mountain);
     float breakup=(fracture.a-.5)*.52+(drift.a-.5)*.33+(mineral-.5)*.38;
@@ -576,14 +602,21 @@ bool charted=all(abs(surface.P.xz)<2495) && !rtInside;
     // Bedding dips and folds like Tools/massif.py, so it crosses the skyline at an angle instead of ringing the mountain.
     float bed=P.y+.19*P.x-.11*P.z+150*rtNoise(P.xz/760)+34*rtNoise(P.xz/170)+1.6*fine;
     float pixel=max(fwidth(bed),.001);
-    float thick=rtNoise(float2(bed/17,.37)), thin=rtNoise(float2(bed/3.7,P.x/310));
-    float thinFade=1-smoothstep(.9,3.2,pixel);
-    // Most faces are massive. Bedding shows on a few and fades with distance, or the range looks stacked.
-    float bedded=smoothstep(.52,.86,rtNoise(P.xz/210+float2(P.y/160,0)+warp*.3))*lerp(1,.45,mountain);
-    float layerTone=((thick-.5)*.30+(thin-.5)*.30*thinFade)*lerp(.12,1,bedded);
-    float layerEdge=(rtNoise(float2((bed+.55)/3.7,P.x/310))-rtNoise(float2((bed-.55)/3.7,P.x/310)))*thinFade
-                   +(rtNoise(float2((bed+2.6)/17,.37))-rtNoise(float2((bed-2.6)/17,.37)))*1.25;
-    layerEdge*=lerp(.10,.8,bedded);
+    float thick=.5, layerTone=0, layerEdge=0;
+    // Turf close by borrows some of the relief of the stone, see below. Farther out only rock shows its layers.
+    [branch] if(cliff>0 || dist<150) {
+        float thinFade=1-smoothstep(.9,3.2,pixel), thin=.5;
+        thick=rtNoise(float2(bed/17,.37));
+        // Most faces are massive. Bedding shows on a few and fades with distance, or the range looks stacked.
+        float bedded=smoothstep(.52,.86,rtNoise(P.xz/210+float2(P.y/160,0)+warp*.3))*lerp(1,.45,mountain);
+        [branch] if(thinFade>0) {
+            thin=rtNoise(float2(bed/3.7,P.x/310));
+            layerEdge=(rtNoise(float2((bed+.55)/3.7,P.x/310))-rtNoise(float2((bed-.55)/3.7,P.x/310)))*thinFade;
+        }
+        layerTone=((thick-.5)*.30+(thin-.5)*.30*thinFade)*lerp(.12,1,bedded);
+        layerEdge+=(rtNoise(float2((bed+2.6)/17,.37))-rtNoise(float2((bed-2.6)/17,.37)))*1.25;
+        layerEdge*=lerp(.10,.8,bedded);
+    }
     float4 w=rtHeightWeights(coverage,float4(stone.height,grass.height,gravel.height,ice.height),lerp(.33,.75,farMix));
     float wetness=1-smoothstep(.1,2.1,P.y+(fine-.5)*.7);
     // The source photo is dry upland. Shift it toward lush alpine pasture.
@@ -669,7 +702,8 @@ bool charted=all(abs(surface.P.xz)<2495) && !rtInside;
     grass.ao*=1-.32*turf*(1-grit);
     // Blades cover a grassy bank. With the sun low over it, the relief of the soil would show between them as fine slanting lines.
     grass.bump*=lerp(1,.3,under*smoothstep(.03,.14,1-N.y));
-    float gust=rtNoise(P.xz/float2(18,6)+GetTime()*float2(.24,.095)+warp);
+    float gust=.5;
+    [branch] if(w.y>0) gust=rtNoise(P.xz/float2(18,6)+GetTime()*float2(.24,.095)+warp);
     float mow=sin(dot(P.xz,float2(.32,.51))+3*warp.x);
     meadow*=1+.095*(gust-.5)+.041*mow*smoothstep(.45,.8,dry)*smoothstep(.93,.98,N.y);
     // Needle litter and shade under closed forest, so distant stands read as one mass.
@@ -685,10 +719,15 @@ bool charted=all(abs(surface.P.xz)<2495) && !rtInside;
     // Distant forest is a surface of its own: one carpet of crowns that hides the ground beneath it.
     float canopy=smoothstep(.14,.44,chart.b+(patchiness-.5)*.20+(fine-.5)*.14)*farMix;
     float crownScale=lerp(1,2.1,smoothstep(900,2600,dist));
-    float crowns=.62*rtNoise(P.xz/(6.1*crownScale)+warp)+.38*rtNoise(P.xz/(2.7*crownScale)-warp);
+    float crowns=.5;
+    float2 tops=0;
+    [branch] if(canopy>0) {
+        crowns=.62*rtNoise(P.xz/(6.1*crownScale)+warp)+.38*rtNoise(P.xz/(2.7*crownScale)-warp);
+        tops=rtWarp(P.xz/(5.3*crownScale)+warp);
+    }
     float3 leafage=float3(.036,.054,.028);
 #ifdef RT_GUEST
-    [branch] if(rtAutumn>0) {
+    [branch] if(rtAutumn>0 && canopy>0) {
         // Every crown has a colour of its own, and kinds of trees stand in groups.
         float kinds=.5*rtNoise(P.xz/88+warp*.6+31)+.5*rtNoise(P.xz/(9*crownScale)+warp*1.7);
         leafage=lerp(RT_FOLIAGE(saturate(kinds)),float3(.075,.046,.022),smoothstep(430,690,P.y));
@@ -697,7 +736,6 @@ bool charted=all(abs(surface.P.xz)<2495) && !rtInside;
     ground=lerp(ground,leafage*(.45+1.10*crowns)*lerp(float3(.86,.92,1.10),float3(1.16,1.06,.84),regional),canopy);
     float3 bump=stone.bump*w.x+grass.bump*w.y+gravel.bump*w.z+ice.bump*w.w;
     bump *= 1 + .10*w.x + .10*w.z;
-    float2 tops=rtWarp(P.xz/(5.3*crownScale)+warp);
     bump=lerp(bump,float3(tops.x,0,tops.y)*1.5,canopy);
     N=normalize(lerp(N,float3(0,1,0),canopy*.28));
     float3 relief=float3(warp.x,mineral-.5,warp.y);
@@ -712,12 +750,14 @@ bool charted=all(abs(surface.P.xz)<2495) && !rtInside;
     surface.baseColor.rgb*=1-.30*rtMood.x*(1-w.w);
     surfaceMap.g*=1-.34*rtMood.x*(1-w.w);
 }
+#endif
 // Mountain shadows beyond the last shadow map, plus drifting cloud shadows on everything outdoors.
 [branch] if(material.textures[CLEARCOATMAP].IsValid()) {
     float sunlit=1;
     [branch] if(charted) sunlit=lerp(1,material.textures[CLEARCOATMAP].SampleLevel(sampler_linear_clamp,reliefUV.xyxy,0).r,smoothstep(560,700,dist));
     float2 cloudP=(surface.P.xz+surface.P.y*float2(.63,-.41)-GetTime()*float2(6,1.4))/430;
-    float overcast=smoothstep(.47,.77,rtNoise(cloudP)*.74+.26*rtNoise(cloudP*3.1));
+    float overcast=rtNoise(cloudP)*.74;
+    [branch] if(overcast>.21) overcast=smoothstep(.47,.77,overcast+.26*rtNoise(cloudP*3.1)); else overcast=0;
     sunlit*=1-.52*rtMood.y*overcast;
     // Lamps beyond the reach of Game/Lighting.h, baked by Tools/daylight.py: first those of the circuit, then those at the houses.
     [branch] if(charted && rtMood.z>0 && dist>260) {

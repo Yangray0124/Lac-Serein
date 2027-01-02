@@ -83,6 +83,13 @@ struct Moods {
         using Mat=wi::scene::MaterialComponent;
         auto guest=[](Mat &m) {if(m.shaderType==Mat::SHADERTYPE_PBR) m.shaderType=Mat::SHADERTYPE_PBR_TERRAINBLENDED;};
         if(!Map::alps()) for(size_t k=0;k<s.materials.GetCount();k++) guest(s.materials[k]);
+        // So do ground and roads, which grass, trees and buildings should not have to carry. See SurfacePolicy.hlsli.
+        for(size_t k=0;k<s.materials.GetCount();k++) {
+            auto &m=s.materials[k];
+            const bool land=(m.userdata.x&0x80000000u)!=0 || m.userdata.x==0x41535048u;
+            if(land && (m.shaderType==Mat::SHADERTYPE_PBR || m.shaderType==Mat::SHADERTYPE_PBR_TERRAINBLENDED))
+                m.shaderType=Map::alps()?Mat::SHADERTYPE_CARTOON:Mat::SHADERTYPE_PBR_ANISOTROPIC;
+        }
         for(auto id:room) if(const auto *o=s.objects.GetComponent(id)) if(const auto *m=s.meshes.GetComponent(o->meshID))
             for(auto &part:m->subsets) if(auto *skin=s.materials.GetComponent(part.materialID)) guest(*skin);
     }

@@ -27,6 +27,27 @@ swap(SurfaceObject.hlsli 1 "surface.clearcoat.N = normalize(surface.clearcoat.N)
     "surface.clearcoat.N = normalize(surface.clearcoat.N + rtCoatBend);\n\tsurface.clearcoat.roughness += .3 * rtCoatDirt;\n\tsurface.clearcoat.factor *= rtCoatShare;")
 # SurfacePolicy.hlsli uses this kind of material for the maple pass, the garage and the cars.
 swap(SurfaceObject.hlsli 2 "#ifdef TERRAINBLENDED" "#if 0 // TERRAINBLENDED")
+# Two more kinds that nothing uses draw the ground and the roads, the second one those of the maple pass. Nothing of what the engine does with
+# them may remain, so their names go before anything else is read.
+swap(SurfaceObject.hlsli 1 "#define WI_OBJECTSHADER_HF" "#define WI_OBJECTSHADER_HF
+#ifdef CARTOON
+#undef CARTOON
+#define RT_GROUND
+#endif
+#ifdef ANISOTROPIC
+#undef ANISOTROPIC
+#define RT_GROUND
+#define RT_GUEST
+#endif")
+# Noise from three sides. A side that has no share is left out.
+swap(Projection.hlsli 1 "struct LayerSample {" "float rtSide(float3 P,float3 side,float2 warp,float wide,float tall) {
+    float sum=0;
+    [branch] if(side.x>0) sum+=side.x*rtNoise(P.zy/float2(wide,tall)+warp);
+    [branch] if(side.y>0) sum+=side.y*rtNoise(P.xz/float2(wide,wide)+warp);
+    [branch] if(side.z>0) sum+=side.z*rtNoise(P.xy/float2(wide,tall)-warp);
+    return sum;
+}
+struct LayerSample {")
 # Pictures in front of lamps have numbers that need more than 16 bits. The headlights stayed dark.
 swap(ShaderInterop_Renderer.h 1 "inline min16uint GetTextureIndex()" "inline uint GetTextureIndex()")
 # A wheel at speed looks the same from frame to frame. Antialiasing must not follow its rotation, or the tyre smears into the road.
@@ -80,3 +101,11 @@ swap(emittedparticlePS_soft.hlsl 1 "	opacity = saturate(opacity);" "	if (materia
 foreach(file motionblurCS temporalaaCS)
     swap(${file}.hlsl 1 "#include \"globals.hlsli\"" "#include \"globals.hlsli\"\n#include \"Focus.hlsli\"")
 endforeach()
+# The engine looks at every pixel for water in front of the lens. High above the lake there is none.
+swap(underwaterCS.hlsl 1 "	float2 uv = (DTid.xy + 0.5f) * postprocess.resolution_rcp;" "	[branch]
+	if (GetCamera().position.y > GetWeather().ocean.water_height + 6)
+	{
+		output[DTid.xy] = input[DTid.xy];
+		return;
+	}
+	float2 uv = (DTid.xy + 0.5f) * postprocess.resolution_rcp;")

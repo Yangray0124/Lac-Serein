@@ -1,4 +1,5 @@
 #pragma once
+#include <future>
 #include "Circuit.h"
 #include "Drive.h"
 #include <memory>
@@ -44,13 +45,13 @@ struct Garage {
     // Ten levels of detail. Every level doubles the allowed error, which stays below a pixel at the size where it is used.
     // The first two are for a camera within arm's reach. From the fifth on the edges between two finishes or pictures may move as well.
     // Without that the simplifier stops at a hundred thousand triangles, for a car that is as wide as a thumbnail.
-    static void reduce(SceneMesh &m,std::vector<uint8_t> &light,std::vector<Pile> &piles,const std::vector<Entity> &skins,float extent) {
+    static void reduce(SceneMesh &m,std::vector<uint8_t> &light,std::vector<Pile> &piles,float extent) {
         constexpr int most=10;
         const int first=Quality::waits()?3:0,levels=most-first;
         struct Slice { std::vector<uint32_t> index[most]; };
         std::vector<Slice> slices(piles.size());
         std::vector<uint32_t> base(piles.size());
-        for(size_t k=0;k<piles.size();k++) {
+        each(piles.size(),[&](size_t k) {
             auto &p=piles[k];
             std::vector<uint32_t> cut=p.index;
             // The normals keep bevels and creases from smearing, and the light keeps the shade on flat faces.
@@ -72,6 +73,9 @@ struct Garage {
                 slices[k].index[level]=out;
                 cut=std::move(out);
             }
+        });
+        for(size_t k=0;k<piles.size();k++) {
+            auto &p=piles[k];
             // Vertices that even the finest level does not use can go.
             std::vector<uint32_t> remap(p.at.size());
             auto &fine=slices[k].index[0];
@@ -89,11 +93,60 @@ struct Garage {
         m.subsets_per_lod=uint32_t(piles.size());
         for(int level=0;level<levels;level++) for(size_t k=0;k<piles.size();k++) {
             auto &part=m.subsets.emplace_back();
-            part.materialID=skins[k];
             part.indexOffset=uint32_t(m.indices.size());
             part.indexCount=uint32_t(slices[k].index[level].size());
             for(auto i:slices[k].index[level]) m.indices.push_back(base[k]+i);
         }
+    }
+    // Team colours come from the object, so painted panels need meshes of their own. The rest of a group shares one.
+    struct Lot { int group,tint; std::vector<Pile> piles; std::vector<int> finish; float extent=0; std::unique_ptr<SceneMesh> mesh; std::vector<uint8_t> light; };
+    std::future<std::map<std::pair<int,int>,Lot>> ready;
+    // Reads and simplifies the car beside the rest of the loading. load() waits for it.
+    void prepare() {ready=std::async(std::launch::async,[this] {return model();});}
+    std::map<std::pair<int,int>,Lot> model() {
+        std::ifstream in("Serein/Car.bin",std::ios::binary);
+        in.exceptions(std::ios::failbit|std::ios::badbit);
+        char magic[4]; uint32_t count=0;
+        in.read(magic,4); in.read((char*)&count,4);
+        if(std::string(magic,4)!="CAR2" || !count || count>Groups*Finishes) throw std::runtime_error("Invalid car model");
+        std::map<std::pair<int,int>,Lot> lots;
+        while(count--) {
+            uint32_t head[4];
+            in.read((char*)head,sizeof head);
+            if(head[0]>=Groups || head[1]>=Finishes || !head[2] || head[2]>4000000 || !head[3] || head[3]%3 || head[3]>9000000) throw std::runtime_error("Invalid car part");
+            Pile p;
+            p.at.resize(head[2]); p.normal.resize(head[2]); p.uv.resize(head[2]); p.color.resize(head[2]); p.index.resize(head[3]);
+            in.read((char*)p.at.data(),head[2]*12ull); in.read((char*)p.normal.data(),head[2]*12ull);
+            in.read((char*)p.uv.data(),head[2]*8ull); in.read((char*)p.color.data(),head[2]*4ull);
+            in.read((char*)p.index.data(),head[3]*4ull);
+            p.flat=head[1]==Decal;
+            // Tools/car.py keeps the daylight in the opacity.
+            p.light.resize(head[2]);
+            for(size_t i=0;i<p.color.size();i++) {p.light[i]=uint8_t(p.color[i]>>24); p.color[i]|=0xff000000u;}
+            file+=head[3]/3;
+            const int group=int(head[0]),finish=int(head[1]),tint=finish==Paint?1:finish==Accent?2:finish==Lamp?3:finish==Head?4:0;
+            auto &lot=lots[{group,tint}];
+            lot.group=group; lot.tint=tint;
+            const P c=pivot(group);
+            P low{1e9f,1e9f,1e9f},high{-1e9f,-1e9f,-1e9f};
+            for(auto &q:p.at) {
+                q={q.x-c.x,q.y-c.y,q.z-c.z};
+                low={std::min(low.x,q.x),std::min(low.y,q.y),std::min(low.z,q.z)};
+                high={std::max(high.x,q.x),std::max(high.y,q.y),std::max(high.z,q.z)};
+            }
+            lot.extent=std::max({lot.extent,high.x-low.x,high.y-low.y,high.z-low.z});
+            lot.piles.push_back(std::move(p));
+            lot.finish.push_back(finish);
+        }
+        std::vector<std::thread> crew;
+        std::atomic<bool> failed=false;
+        for(auto &[key,lot]:lots) crew.emplace_back([&failed,&lot=lot] {
+            try {lot.mesh=std::make_unique<SceneMesh>(); reduce(*lot.mesh,lot.light,lot.piles,lot.extent);}
+            catch(...) {failed=true;}
+        });
+        for(auto &t:crew) t.join();
+        if(failed) throw std::runtime_error("The car model could not be simplified");
+        return lots;
     }
     void load(Scene &s) {
         const char *names[Finishes]={"paint","paint","paint","carbon","metal","matt","rubber","matt","matt","matt","matt"};
@@ -123,54 +176,13 @@ struct Garage {
             if(k==Lamp) mat.SetEmissiveColor({1,.012f,.004f,2.2f});
             materials.push_back(id);
         }
-        std::ifstream in("Serein/Car.bin",std::ios::binary);
-        in.exceptions(std::ios::failbit|std::ios::badbit);
-        char magic[4]; uint32_t count=0;
-        in.read(magic,4); in.read((char*)&count,4);
-        if(std::string(magic,4)!="CAR2" || !count || count>Groups*Finishes) throw std::runtime_error("Invalid car model");
-        // Team colours come from the object, so painted panels need meshes of their own. The rest of a group shares one.
-        struct Lot { int group,tint; std::vector<Pile> piles; std::vector<Entity> skins; float extent=0; std::unique_ptr<SceneMesh> mesh; std::vector<uint8_t> light; };
-        std::map<std::pair<int,int>,Lot> lots;
-        while(count--) {
-            uint32_t head[4];
-            in.read((char*)head,sizeof head);
-            if(head[0]>=Groups || head[1]>=Finishes || !head[2] || head[2]>4000000 || !head[3] || head[3]%3 || head[3]>9000000) throw std::runtime_error("Invalid car part");
-            Pile p;
-            p.at.resize(head[2]); p.normal.resize(head[2]); p.uv.resize(head[2]); p.color.resize(head[2]); p.index.resize(head[3]);
-            in.read((char*)p.at.data(),head[2]*12ull); in.read((char*)p.normal.data(),head[2]*12ull);
-            in.read((char*)p.uv.data(),head[2]*8ull); in.read((char*)p.color.data(),head[2]*4ull);
-            in.read((char*)p.index.data(),head[3]*4ull);
-            p.flat=head[1]==Decal;
-            // Tools/car.py keeps the daylight in the opacity.
-            p.light.resize(head[2]);
-            for(size_t i=0;i<p.color.size();i++) {p.light[i]=uint8_t(p.color[i]>>24); p.color[i]|=0xff000000u;}
-            file+=head[3]/3;
-            const int group=int(head[0]),finish=int(head[1]),tint=finish==Paint?1:finish==Accent?2:finish==Lamp?3:finish==Head?4:0;
-            auto &lot=lots[{group,tint}];
-            lot.group=group; lot.tint=tint;
-            const P c=pivot(group);
-            P low{1e9f,1e9f,1e9f},high{-1e9f,-1e9f,-1e9f};
-            for(auto &q:p.at) {
-                q={q.x-c.x,q.y-c.y,q.z-c.z};
-                low={std::min(low.x,q.x),std::min(low.y,q.y),std::min(low.z,q.z)};
-                high={std::max(high.x,q.x),std::max(high.y,q.y),std::max(high.z,q.z)};
-            }
-            lot.extent=std::max({lot.extent,high.x-low.x,high.y-low.y,high.z-low.z});
-            lot.piles.push_back(std::move(p));
-            lot.skins.push_back(materials[finish]);
-        }
-        std::vector<std::thread> crew;
-        std::atomic<bool> failed=false;
-        for(auto &[key,lot]:lots) crew.emplace_back([&failed,&lot=lot] {
-            try {lot.mesh=std::make_unique<SceneMesh>(); reduce(*lot.mesh,lot.light,lot.piles,lot.skins,lot.extent);}
-            catch(...) {failed=true;}
-        });
-        for(auto &t:crew) t.join();
-        if(failed) throw std::runtime_error("The car model could not be simplified");
+        if(!ready.valid()) prepare();
+        auto lots=ready.get();
         for(auto &[key,lot]:lots) {
             const auto id=s.Entity_CreateMesh("Car part");
             auto &m=*s.meshes.GetComponent(id);
             m=std::move(*lot.mesh);
+            for(size_t k=0;k<m.subsets.size();k++) m.subsets[k].materialID=materials[lot.finish[k%m.subsets_per_lod]];
             m.SetQuantizedPositionsDisabled(true);
             m.SetDoubleSided(true);
             m.CreateRenderData();

@@ -26,6 +26,8 @@ struct Map {
     static float narrow() {return now().slim;}
     // Where the street of the maple pass has its stone pavement, in metres along the road.
     static constexpr float street[2]={52,628};
+    // The picture that fills the screen for a circuit. Places stands for the cover, which shows all of them.
+    static std::string picture(int k) {return k==Places?"Serein/Cover.jpg":std::string(at(k).folder)+"/Poster.jpg";}
     // A file of this circuit.
     static std::string own(const std::string &name) {return std::string(now().folder)+"/"+name;}
     // A file of this circuit, or the one that all share.

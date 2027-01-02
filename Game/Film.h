@@ -39,7 +39,7 @@ struct Film {
     struct Try { int shot=0; std::vector<float> values; };
     std::vector<Try> trials;
     std::ofstream cuts,cars;
-    struct Photo { float clock=0; std::string mood; P eye{},at{}; float fov=40,trains=-1; };
+    struct Photo { float clock=0; std::string mood; P eye{},at{}; float fov=40,trains=-1; bool tied=false; };
     bool cover=false,posed=false,due=false;
     std::vector<Photo> photos;
     static constexpr int run_up=12;
@@ -55,7 +55,9 @@ struct Film {
                 std::istringstream words(line);
                 Photo p;
                 if(!(words>>p.clock>>p.mood>>p.eye.x>>p.eye.y>>p.eye.z>>p.at.x>>p.at.y>>p.at.z>>p.fov)) continue;
+                // A last word "tied" lets the camera lean with the car.
                 if(!(words>>p.trains)) p.trains=-1;
+                else if(std::string word;words>>word) p.tied=word=="tied";
                 photos.push_back(p);
             }
             if(photos.empty()) throw std::runtime_error("cover.txt is missing or empty");
@@ -119,7 +121,7 @@ struct Film {
         race.sound.manual();
         launch();
         rolling=true;
-        if(cover) {index=0; race.quiet=0; return;}
+        if(cover) {cars.open("cover-cars.txt"); index=0; race.quiet=0; return;}
         cuts.open("film-cuts.txt"); cars.open("film-cars.txt");
     }
     // Runs the race up to shortly before a picture, lets the view settle, and drives the last frames so that wheels and road have their speed.
@@ -132,12 +134,17 @@ struct Film {
             if(p.trains>=0) trains(p.trains);
             const bool change=index==0 || photos[index-1].mood!=p.mood;
             if(change) weather(p.mood);
-            race.still={p.eye,p.at,p.fov};
+            race.still={p.eye,p.at,p.fov,p.tied};
             posed=true; settle=change?140:60; left=run_up;
             return {0,0};
         }
         frames++;
-        if(posed && --left==0) due=true;
+        if(posed && --left==0) {
+            due=true;
+            // How the wheels stand and the body leans, to find moments in which the car looks the same.
+            const auto car=Garage::pose(race.me().car);
+            cars<<index+1<<' '<<p.clock<<" steer "<<car.angle<<" pitch "<<car.pitch<<" roll "<<car.roll<<" heave "<<car.heave<<" road "<<car.roadPitch<<' '<<car.roadRoll<<std::endl;
+        }
         return {1.f/fps,1.f/fps};
     }
     int left=0;

@@ -266,27 +266,77 @@ struct Circuit {
                 bed(bridge,side*(6-slim),side*(6.6f-slim),0,-.028f,.3f,bridge?.95f:.9f);
                 bed(1,side*(6.6f-slim),side*(6.85f-slim),-.028f,-.04f,.9f,bridge?.95f:.52f);
                 bed(1,side*(6.85f-slim),side*(6.85f-slim),-.04f,bridge?-1.65f:-.40f,1.15f,.95f);
-                // The red bridges of the pass bring a parapet of their own, see Momiji.h.
-                const bool own=bridge && !Map::alps();
-                const float tall=own?0:rail[i][sgn>0]/255.f,next=own?0:rail[(i+1)%count][sgn>0]/255.f;
+                // The red bridges of the pass bring a parapet of their own, see Momiji.h. The rail stops in front of its first post, where the
+                // beam curls away from the road and has a post of its own.
+                constexpr float curl=.13f,apart=.10f+.07f+curl;
+                float cut[2]={arc[i],arc[i+1]};
+                bool ends[2]={};
+                if(!Map::alps()) for(auto &b:bridges) {
+                    if(cut[0]<b[0] && cut[1]>b[0]-apart) {cut[1]=b[0]-apart; ends[1]=true;}
+                    else if(cut[1]>b[1] && cut[0]<b[1]+apart) {cut[0]=b[1]+apart; ends[0]=true;}
+                    else if(cut[0]>=b[0] && cut[1]<=b[1]) cut[1]=cut[0];
+                }
+                if(cut[1]<=cut[0]) continue;
+                const float tall=rail[i][sgn>0]/255.f,next=rail[(i+1)%count][sgn>0]/255.f;
                 if(tall>0 || next>0) {
                     // Corrugated steel W-beam, folded return, posts and reflectors.
                     constexpr float y[]={.49f,.53f,.615f,.695f,.78f,.815f};
                     constexpr float x[]={6.47f,6.375f,6.458f,6.365f,6.46f,6.505f};
+                    const float whole=arc[i+1]-arc[i];
+                    const auto high=[&](float d) {return d<=arc[i]?tall:d>=arc[i+1]?next:tall+(next-tall)*(d-arc[i])/whole;};
+                    const auto between=[&](float d,float side_,float y_) {
+                        if(d==arc[i]) return at(i,side_,y_);
+                        if(d==arc[i+1]) return at(i+1,side_,y_);
+                        const P p=at(i,side_,y_),q=at(i+1,side_,y_);
+                        const float t=(d-arc[i])/whole;
+                        return P{p.x+(q.x-p.x)*t,p.y+(q.y-p.y)*t,p.z+(q.z-p.z)*t};
+                    };
                     // The end of a rail leads down into the ground and a little away from the road.
-                    auto spot=[&](size_t at_,int j,float t) {return at(at_,side*(x[j]-slim+.35f*(1-t)*(1-t)),y[j]-.88f*(1-t)*(1-t));};
-                    for(int j=0;j<5;j++)
-                        coat(m,spot(i,j,tall),spot(i,j+1,tall),spot(i+1,j,next),spot(i+1,j+1,next),j==1||j==3?P{.195f,.22f,.23f}:steel);
-                    if(post && tall>.72f) {
-                        auto plate=[&](float u,float v,float low,float high,float width,P color){
-                            P p=at(i,(u-slim)*side,0),q=at(i,(v-slim)*side,0);
+                    auto spot=[&](float d,int j,float out=0) {
+                        const float t=high(d);
+                        return between(d,side*(x[j]-slim+out+.35f*(1-t)*(1-t)),y[j]-.88f*(1-t)*(1-t));
+                    };
+                    const auto shade=[&](int j) {return j==1||j==3?P{.195f,.22f,.23f}:steel;};
+                    for(int j=0;j<5;j++) coat(m,spot(cut[0],j),spot(cut[0],j+1),spot(cut[1],j),spot(cut[1],j+1),shade(j));
+                    // A post at the end of a rail that is already on its way down stands lower as well.
+                    auto stand=[&](float d,float low_) {
+                        const float sink=.88f*low_*low_,out=.35f*low_*low_;
+                        auto plate=[&](float u,float v,float low,float top,float width,P color){
+                            P p=between(d,(u-slim+out)*side,-sink),q=between(d,(v-slim+out)*side,-sink);
                             auto offset=[&](P r,float dy,float w){return P{r.x-right[i].z*w,r.y+dy,r.z+right[i].x*w};};
-                            coat(m,offset(p,low,-width),offset(p,low,width),offset(q,high,-width),offset(q,high,width),color);
+                            coat(m,offset(p,low,-width),offset(p,low,width),offset(q,top,-width),offset(q,top,width),color);
                         };
                         plate(6.51f,6.51f,-.14f,.79f,.072f,stone);
                         plate(6.35f,6.36f,.586f,.63f,.027f,{.092f,.115f,.12f});
                         if(int(postAt/3.9f)%4==0)
                             plate(6.352f,6.357f,.688f,.766f,.109f,side>0?white:P{.84f,.079f,.022f});
+                    };
+                    const auto reach=[&](float d) {
+                        float least=1e9f;
+                        if(!Map::alps()) for(auto &b:bridges) least=std::min(least,d<b[0]?b[0]-d:d>b[1]?d-b[1]:0.f);
+                        return least;
+                    };
+                    if(post && tall>.72f && reach(arc[i])>1.6f) stand(arc[i],0);
+                    for(int e:{0,1}) {
+                        // The post of a sleeve stands where the rail has its full shape, which may be one segment away from the cut.
+                        if(!Map::alps()) for(auto &b:bridges) {
+                            const float d=e?b[0]-apart-.42f:b[1]+apart+.42f;
+                            if(d>=arc[i] && d<arc[i+1] && high(d)>.5f) stand(d,1-high(d));
+                        }
+                        if(!ends[e]) continue;
+                        constexpr int parts=6;
+                        for(int k=0;k<parts;k++) {
+                            auto bow=[&](int n,int j) {
+                                const float a=1.9f*n/parts,way=(e?1.f:-1.f)*curl*sinf(a),t=high(cut[e]);
+                                const float ahead=(cut[e]+way-arc[i])/whole,out=side*(x[j]-slim+curl*(1-cosf(a))+.35f*(1-t)*(1-t)),up=y[j]-.88f*(1-t)*(1-t);
+                                const P p=at(i,out,up),q=at(i+1,out,up);
+                                return P{p.x+(q.x-p.x)*ahead,p.y+(q.y-p.y)*ahead,p.z+(q.z-p.z)*ahead};
+                            };
+                            for(int j=0;j<5;j++) {
+                                if(e) coat(m,bow(k,j),bow(k,j+1),bow(k+1,j),bow(k+1,j+1),shade(j));
+                                else coat(m,bow(k+1,j),bow(k+1,j+1),bow(k,j),bow(k,j+1),shade(j));
+                            }
+                        }
                     }
                 }
             }

@@ -20,6 +20,19 @@ void stbi_image_free(void *data);
 }
 
 namespace alpine {
+// Runs job(i) for every i below n on all processor cores and comes back when all of them are done. Jobs must not depend on each other.
+// The first failure is thrown again here, because one that leaves a worker thread would end the program without a message.
+template<class Job> inline void each(size_t n,Job job) {
+    std::exception_ptr failure;
+    std::mutex lock;
+    wi::jobsystem::context work;
+    wi::jobsystem::Dispatch(work,uint32_t(n),1,[&](wi::jobsystem::JobArgs args) {
+        try {job(size_t(args.jobIndex));}
+        catch(...) {std::scoped_lock hold(lock); if(!failure) failure=std::current_exception();}
+    });
+    wi::jobsystem::Wait(work);
+    if(failure) std::rethrow_exception(failure);
+}
 // How much of the picture is drawn. HIGH is the game as it is meant to look: all of its shares are one and nothing below touches it.
 // MEDIUM and LOW are for weaker computers. They give up sharpness, shadows, grass and detail far away, never anything a car can hit.
 struct Quality {
@@ -182,7 +195,7 @@ struct Quality {
             const auto end=f.path().extension().string(),name=f.path().filename().string();
             // Letters and signs stay sharp. The second pair of surface pictures is only the source of the first.
             bool skip=end!=".png" && end!=".jpg";
-            for(const char *word:{"Hud","Keyboard","Gamepad","Font","Minimap","Grade","-Diffuse","-nor_gl"}) skip|=name.find(word)!=std::string::npos;
+            for(const char *word:{"Hud","Keyboard","Gamepad","Font","Minimap","Cover","Grade","-Diffuse","-nor_gl"}) skip|=name.find(word)!=std::string::npos;
             // Pictures of which this circuit has its own.
             skip|=folder!=Map::now().folder && fs::exists(Map::own(name));
             if(!skip) names.push_back(folder+"/"+name);
@@ -241,6 +254,36 @@ struct Quality {
         wi::jobsystem::Wait(jobs);
         for(size_t i=0;i<made.size();i++) if(made[i].IsValid()) kept[names[i]]=made[i];
     }
+    // Unpacks the pictures that both circuits need while the land is being prepared. Later each of them is asked for by its name and is there.
+    // One that is missing in this rule is read at that moment, one that is too many costs a moment here. In the lower qualities shrink() has done it.
+    struct Early {
+        std::vector<std::string> names;
+        std::vector<wi::Resource> held;
+        std::vector<std::thread> crew;
+        std::atomic<size_t> next=0;
+        void start() {
+            namespace fs=std::filesystem;
+            if(made().picture<8192) return;
+            const auto has=[](const std::string &name,std::initializer_list<const char*> words) {
+                return std::any_of(words.begin(),words.end(),[&](const char *w) {return name.find(w)!=std::string::npos;});
+            };
+            for(auto &f:fs::directory_iterator("Surfaces")) if(const auto n=f.path().filename().string();has(n,{"-ColorHeight","-NormalRA"})) names.push_back("Surfaces/"+n);
+            for(auto &f:fs::directory_iterator("Serein")) if(const auto n=f.path().filename().string();has(n,{".jpg"}) && !has(n,{"Fabric030","Metal038","fir_tree","rock_face_01","Poster","Cover"}))
+                names.push_back("Serein/"+n);
+            for(const char *n:{"Boards.png","Rock.png","Relief.png"}) names.push_back(Map::any(n));
+            for(const char *n:{"Serein/Blocks.png","Vegetation/Shrubs.png"}) names.push_back(n);
+            // The largest first, so that none of them is left over at the end.
+            std::sort(names.begin(),names.end(),[](auto &a,auto &b) {return fs::file_size(a)>fs::file_size(b);});
+            held.resize(names.size());
+            // Every thread leaves a buffer for its largest picture behind, so there are only a few.
+            for(int k=0;k<4;k++) crew.emplace_back([this] {
+                for(size_t i;(i=next++)<names.size();) held[i]=wi::resourcemanager::Load(names[i]);
+            });
+        }
+        // Nobody else may ask for a picture while it is being read.
+        void wait() {for(auto &t:crew) t.join(); crew.clear();}
+        ~Early() {wait();}
+    };
     // The mountains around the map are one mesh without levels of detail. Its edge meets the land and stays.
     static void pare(wi::scene::Scene &s,wi::ecs::Entity id) {
         if(made().ridge<=0) return;

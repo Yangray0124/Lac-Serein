@@ -261,7 +261,7 @@ struct Hall {
             for(float e:{-1.f,1.f}) {r.box(mid+e*(wide/2+.025f),y-.05f,v+.005f,.05f,tall+.10f,.05f,dark); r.box(mid,y+(e>0?tall:-.05f),v+.005f,wide+.1f,.05f,.05f,dark);}
             screen[k]=s.Entity_CreateMaterial("Hall screen");
             auto &mat=*s.materials.GetComponent(screen[k]);
-            const std::string file=std::string(Map::at(k).folder)+"/Poster.jpg";
+            const std::string file=Map::picture(k);
             for(int slot:{wi::scene::MaterialComponent::BASECOLORMAP,wi::scene::MaterialComponent::EMISSIVEMAP}) {
                 auto &tex=mat.textures[slot];
                 tex.name=std::filesystem::exists(file)?file:"Serein/Mist.png";

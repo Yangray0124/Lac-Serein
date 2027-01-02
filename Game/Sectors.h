@@ -191,21 +191,20 @@ struct Sectors {
                 tile.count=int(m.vertex_colors.size());
                 tile.peak=1000;
                 tile.colors.assign(m.vertex_colors.begin(),m.vertex_colors.end());
-                std::vector<unsigned char> fixed;
-                for(auto p:m.vertex_positions) fixed.push_back(nearRoad(p)?meshopt_SimplifyVertex_Lock:0);
-                simplify(m,.31f,.002f,true,fixed);
-                simplify(m,.085f,.008f,true,fixed);
-                simplify(m,.035f,.013f,true,fixed);
             }
             made.push_back(id);
             if(road) Quality::roads.insert(id);
         }
         // References stay valid from here on: no more meshes are added.
-        wi::jobsystem::context work;
-        wi::jobsystem::Dispatch(work,uint32_t(made.size()),1,[&](wi::jobsystem::JobArgs args) {
-            if(!land) road?thin(*scene.meshes.GetComponent(made[args.jobIndex])):pare(*scene.meshes.GetComponent(made[args.jobIndex]));
+        each(made.size(),[&](size_t k) {
+            auto &m=*scene.meshes.GetComponent(made[k]);
+            if(!land) return road?thin(m):pare(m);
+            std::vector<unsigned char> fixed;
+            for(auto p:m.vertex_positions) fixed.push_back(nearRoad(p)?meshopt_SimplifyVertex_Lock:0);
+            simplify(m,.31f,.002f,true,fixed);
+            simplify(m,.085f,.008f,true,fixed);
+            simplify(m,.035f,.013f,true,fixed);
         });
-        wi::jobsystem::Wait(work);
         for(auto id:made) {
             if(!Quality::waits() || road) scene.meshes.GetComponent(id)->CreateRenderData();
             auto obj=scene.Entity_CreateObject(land?"Rock sector":"Village sector");
@@ -225,6 +224,67 @@ struct Sectors {
             m.SetCastShadow(false);
             if(!land) m.draw_distance=1200;
         }
+    }
+    // Reads a TRI1 file as runtime::Terrain::createIndexed does. That one also sends the whole land to the graphics card,
+    // only for split() to replace it by its tiles a moment later.
+    static void read(wi::scene::Scene &s,runtime::Terrain &base,const std::string &path) {
+        using namespace DirectX;
+        std::ifstream in(path,std::ios::binary);
+        in.exceptions(std::ios::badbit|std::ios::failbit);
+        struct Header { char magic[4]; uint32_t vertices,indices; float span; } header;
+        in.read((char*)&header,sizeof header);
+        if(memcmp(header.magic,"TRI1",4) || !header.vertices || header.vertices>16777216 || !header.indices || header.indices>100663296 ||
+            header.indices%3 || !std::isfinite(header.span) || header.span<=0) throw std::runtime_error("Invalid indexed terrain: "+path);
+        const size_t count=header.vertices,faces=header.indices/3;
+        base.count=int(count);
+        base.materialID=s.Entity_CreateMaterial("Terrain");
+        auto &mat=*s.materials.GetComponent(base.materialID);
+        mat.SetUseVertexColors(true);
+        mat.SetRoughness(.94f);
+        mat.SetCastShadow(true);
+        base.meshID=s.Entity_CreateMesh("Terrain");
+        auto &m=*s.meshes.GetComponent(base.meshID);
+        m.SetQuantizedPositionsDisabled(true);
+        m.vertex_positions.resize(count);
+        m.vertex_colors.resize(count);
+        m.indices.resize(header.indices);
+        in.read((char*)m.vertex_positions.data(),count*sizeof(XMFLOAT3));
+        in.read((char*)m.vertex_colors.data(),count*sizeof(uint32_t));
+        in.read((char*)m.indices.data(),m.indices.size()*sizeof(uint32_t));
+        m.vertex_normals.resize(count,XMFLOAT3{0,0,0});
+        m.vertex_tangents.resize(count);
+        m.vertex_uvset_0.resize(count);
+        constexpr size_t part=65536;
+        std::vector<XMFLOAT3> slope(faces);
+        each((faces+part-1)/part,[&](size_t k) {
+            for(size_t t=k*part;t<std::min(faces,(k+1)*part);t++) {
+                const auto *ids=&m.indices[t*3];
+                if(std::max({ids[0],ids[1],ids[2]})>=count) throw std::runtime_error("Terrain index out of range");
+                const auto a=XMLoadFloat3(&m.vertex_positions[ids[0]]);
+                const auto face=XMVector3Cross(XMLoadFloat3(&m.vertex_positions[ids[2]])-a,XMLoadFloat3(&m.vertex_positions[ids[1]])-a);
+                if(!(XMVectorGetY(face)>0)) throw std::runtime_error("Invalid terrain winding");
+                XMStoreFloat3(&slope[t],face);
+            }
+        });
+        // In the order of the file, because the sum of floating point numbers depends on it.
+        for(size_t t=0;t<faces;t++) for(int k=0;k<3;k++) {
+            auto &normal=m.vertex_normals[m.indices[t*3+k]];
+            XMStoreFloat3(&normal,XMLoadFloat3(&normal)+XMLoadFloat3(&slope[t]));
+        }
+        each((count+part-1)/part,[&](size_t k) {
+            for(size_t i=k*part;i<std::min(count,(k+1)*part);i++) {
+                auto &normal=m.vertex_normals[i];
+                XMStoreFloat3(&normal,XMVector3Normalize(XMLoadFloat3(&normal)));
+                XMStoreFloat4(&m.vertex_tangents[i],XMVectorSetW(XMVector3Normalize(XMVectorSet(normal.y,-normal.x,0,0)),1));
+                const auto &p=m.vertex_positions[i];
+                m.vertex_uvset_0[i]={.5f+p.x/header.span,.5f-p.z/header.span};
+            }
+        });
+        base.peak=m.vertex_positions[0].y;
+        for(auto &p:m.vertex_positions) base.peak=std::max(base.peak,p.y);
+        m.subsets.resize(1);
+        m.subsets[0].materialID=base.materialID;
+        m.subsets[0].indexCount=header.indices;
     }
     static SceneMesh take(wi::scene::Scene &s,runtime::Terrain &base) {
         // Moving the CPU mesh out first keeps references valid across registry growth.

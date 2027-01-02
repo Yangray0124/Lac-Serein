@@ -1,5 +1,6 @@
 #pragma once
 #include "Pages.h"
+#include <chrono>
 #include <functional>
 
 namespace alpine {
@@ -10,7 +11,10 @@ struct PagesTest {
     std::vector<Step> steps;
     unsigned frame=0;
     size_t next=0;
+    // Every step lasts this many pictures and seconds. The circuit's picture stands for a time, however fast the computer is.
     static constexpr unsigned gap=34;
+    static constexpr float least=.56f;
+    std::chrono::steady_clock::time_point since;
 
     void create(HWND h,Pages &p,Race &r,runtime::Input &input,std::ostream &log,wi::RenderPath3D &path) {
         r.records="records-test.bin";
@@ -77,11 +81,14 @@ struct PagesTest {
         on=true;
     }
     void step(HWND h) {
-        if(frame++%gap==0) {
+        const auto now=std::chrono::steady_clock::now();
+        if(frame++==0) {
             if(next>=steps.size()) {on=false; PostMessage(h,WM_CLOSE,0,0); return;}
+            since=now;
             steps[next].go();
         }
-        if(frame%gap==0) {
+        if(frame>=gap && std::chrono::duration<float>(now-since).count()>=least) {
+            frame=0;
             if(steps[next].name) runtime::capture((std::string(steps[next].name)+".jpg").c_str());
             next++;
         }
